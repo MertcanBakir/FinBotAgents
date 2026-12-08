@@ -79,7 +79,7 @@ class TestCliSkipsPromptsFromEnv(unittest.TestCase):
 
 @pytest.mark.unit
 class TestResearchDepthSkippedFromEnv(unittest.TestCase):
-    def test_both_round_envs_skip_depth_prompt(self):
+    def test_depth_prompt_remains_visible_with_round_envs(self):
 
         env = {
             "TRADINGAGENTS_MAX_DEBATE_ROUNDS": "2",
@@ -89,12 +89,13 @@ class TestResearchDepthSkippedFromEnv(unittest.TestCase):
         fake_cfg.update({"max_debate_rounds": 2, "max_risk_discuss_rounds": 4})
 
         with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch.object(cli_selections.sys.stdin, "isatty", return_value=True), \
              mock.patch.object(cli_selections, "DEFAULT_CONFIG", fake_cfg), \
              mock.patch.object(cli_selections, "get_ticker", return_value="AAPL"), \
              mock.patch.object(cli_selections, "get_analysis_date", return_value="2026-05-29"), \
              mock.patch.object(cli_selections, "get_analysis_horizon", return_value="medium_3m"), \
              mock.patch.object(cli_selections, "select_analysts", return_value=[]), \
-             mock.patch.object(cli_selections, "select_research_depth") as prompt_depth, \
+             mock.patch.object(cli_selections, "select_research_depth", return_value=2) as prompt_depth, \
              mock.patch.object(cli_selections, "ensure_api_key"), \
              mock.patch.object(cli_selections, "select_llm_provider", return_value=("openai", None)), \
              mock.patch.object(cli_selections, "ask_output_language", return_value="English"), \
@@ -103,8 +104,8 @@ class TestResearchDepthSkippedFromEnv(unittest.TestCase):
              mock.patch.object(cli_selections, "ask_openai_reasoning_effort", return_value=None):
             sel = cli_selections.get_user_selections()
 
-        # The research-depth prompt is skipped; the value comes from the env config.
-        prompt_depth.assert_not_called()
+        # The prompt remains visible even with environment overrides.
+        prompt_depth.assert_called_once()
         self.assertEqual(sel["research_depth"], 2)
 
 

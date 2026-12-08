@@ -157,7 +157,8 @@ def test_server_config_is_bounded_and_deeply_isolated(
     a["data_vendors"]["news_data"] = "changed"
     assert b["data_vendors"] != a["data_vendors"]
     assert before == DEFAULT_CONFIG
-    assert a["max_debate_rounds"] == a["max_risk_discuss_rounds"] == 1
+    assert a["max_debate_rounds"] == 1
+    assert a["max_risk_discuss_rounds"] == 1
     assert a["backend_url"] is a["memory_log_path"] is None
     assert a["checkpoint_enabled"] is False
     assert a["results_dir"] != b["results_dir"]

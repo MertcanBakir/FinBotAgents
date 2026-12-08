@@ -83,6 +83,7 @@ class ServiceSettings(Contract):
 
     quick: LLMChoice
     deep: LLMChoice
+    max_debate_rounds: int = Field(default=1, ge=1, le=5, strict=True)
     llm_max_retries: int = Field(default=1, ge=0, le=2, strict=True)
     memory_context_chars: int = Field(default=8000, ge=500, le=16000, strict=True)
     evaluation_trading_days: int = Field(default=5, ge=1, le=252, strict=True)
@@ -94,7 +95,7 @@ class ServiceSettings(Contract):
 class EffectiveConfig(Contract):
     quick: LLMChoice
     deep: LLMChoice
-    research_rounds: Literal[1] = 1
+    research_rounds: int = Field(default=1, ge=1, le=5, strict=True)
     risk_rounds: Literal[1] = 1
     analysts: tuple[Analyst, ...]
     language: Literal["tr", "en"]

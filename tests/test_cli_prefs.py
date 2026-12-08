@@ -159,3 +159,7 @@ def test_a_remembered_endpoint_is_offered_back(monkeypatch):
     cli_selections.get_user_selections()
 
     assert offered["default"] == "http://localhost:1234/v1"
+
+
+def test_two_round_depth_is_preserved():
+    assert sanitize({"research_depth": 2}, "stock")["research_depth"] == 2

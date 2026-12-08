@@ -8,6 +8,12 @@ from finbotagents.horizons import AnalysisHorizon
 
 # Researcher team state
 class InvestDebateState(TypedDict):
+    bull_update: str
+    bear_update: str
+    bull_initial: str
+    bear_initial: str
+    bull_response: str
+    bear_response: str
     bull_history: Annotated[
         str, "Bullish Conversation history"
     ]
@@ -56,6 +62,13 @@ class AgentState(MessagesState):
     macro_report: Annotated[str, "Report from the Macro Analyst"]
     news_report: Annotated[str, "Report from the News Analyst on company and world news"]
     fundamentals_report: Annotated[str, "Report from the Fundamentals Analyst"]
+
+    bull_initial: str
+    bear_initial: str
+    bull_response: str
+    bear_response: str
+    bull_update: str
+    bear_update: str
 
     # researcher team discussion step
     investment_debate_state: Annotated[

@@ -456,6 +456,13 @@ class FinBotAgentsGraph:
             "news_report": final_state["news_report"],
             "fundamentals_report": final_state["fundamentals_report"],
             "investment_debate_state": {
+                "rounds": final_state["investment_debate_state"].get("rounds", []),
+                "bull_update": final_state["investment_debate_state"].get("bull_update", ""),
+                "bear_update": final_state["investment_debate_state"].get("bear_update", ""),
+                "bull_initial": final_state["investment_debate_state"].get("bull_initial", ""),
+                "bear_initial": final_state["investment_debate_state"].get("bear_initial", ""),
+                "bull_response": final_state["investment_debate_state"].get("bull_response", ""),
+                "bear_response": final_state["investment_debate_state"].get("bear_response", ""),
                 "bull_history": final_state["investment_debate_state"]["bull_history"],
                 "bear_history": final_state["investment_debate_state"]["bear_history"],
                 "history": final_state["investment_debate_state"]["history"],

@@ -1,24 +1,12 @@
-"""Shared-router / path_map completeness (#1088).
-
-Both `should_continue_risk_analysis` (three risk edges) and
-`should_continue_debate` (two research-debate edges) are single routers whose
-return set is larger than any one edge previously mapped. Each edge now shares a
-complete path map (`RISK_ANALYSIS_PATH_MAP` / `DEBATE_PATH_MAP`), so a
-fall-through return can never hit a missing entry -- which would crash LangGraph
-mid-run on prompt/i18n/refactor drift in the speaker labels.
-"""
+"""Risk router path-map completeness (#1088)."""
 import pytest
 
 from finbotagents.graph.conditional_logic import ConditionalLogic
-from finbotagents.graph.setup import DEBATE_PATH_MAP, RISK_ANALYSIS_PATH_MAP
+from finbotagents.graph.setup import RISK_ANALYSIS_PATH_MAP
 
 
 def _state(latest_speaker, count=0):
     return {"risk_debate_state": {"latest_speaker": latest_speaker, "count": count}}
-
-
-def _debate_state(current_response, count=0):
-    return {"investment_debate_state": {"current_response": current_response, "count": count}}
 
 
 @pytest.mark.unit
@@ -57,25 +45,3 @@ def test_path_map_covers_full_router_range():
     assert "Portfolio Manager" in returns
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize("current_response", [
-    "Bull", "Bull Researcher", "Bear", "Bear Researcher",
-    "",                       # drift: empty label
-    "Optimista",              # drift: i18n / translated label
-])
-def test_debate_router_return_always_routable(current_response):
-    logic = ConditionalLogic(max_debate_rounds=1)
-    target = logic.should_continue_debate(_debate_state(current_response))
-    assert target in DEBATE_PATH_MAP
-
-
-@pytest.mark.unit
-def test_debate_path_map_covers_full_router_range():
-    logic = ConditionalLogic(max_debate_rounds=1)
-    returns = {
-        logic.should_continue_debate(_debate_state(s, c))
-        for s in ("Bull", "Bear", "drift")
-        for c in (0, 99)
-    }
-    assert returns <= set(DEBATE_PATH_MAP)
-    assert "Research Manager" in returns  # terminal reachable

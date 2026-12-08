@@ -16,7 +16,11 @@ def create_research_manager(llm):
 
     def research_manager_node(state) -> dict:
         instrument_context = get_instrument_context_from_state(state)
-        history = state["investment_debate_state"].get("history", "")
+        debate = state["investment_debate_state"]
+        keys = ("bull_initial", "bear_initial", "bull_response", "bear_response", "bull_update", "bear_update")
+        if not all(debate.get(key) for key in keys):
+            raise ValueError("Incomplete research debate")
+        history = debate.get("history") or "\n\n".join(f"{key}:\n{debate[key]}" for key in keys)
 
         investment_debate_state = state["investment_debate_state"]
 
@@ -36,6 +40,8 @@ def create_research_manager(llm):
 The debate always contains conflicting arguments; deciding which side is stronger is the job, so conflict alone is not a reason to Hold. Commit to the side with the stronger case, sized by how decisively it wins. Choose Hold only when the evidence is still balanced after that weighing, or too thin to support a call; do not manufacture a direction to appear decisive. Weigh the bull and bear cases on their merits, independent of which side spoke first or last.
 
 ---
+
+Briefly identify each side's strongest supported argument and the main unresolved disagreement in the rationale. Evaluate the underlying evidence rather than repetition or speaking order. Distinguish observed evidence, missing data and hypothetical scenarios; missing evidence does not prove either direction. Explain the decisive evidence and what would change the thesis. Do not invent missing data.
 
 **Debate History:**
 {history}
@@ -59,6 +65,7 @@ Write these sections, in this order, starting with the recommendation on its own
         )
 
         new_investment_debate_state = {
+            **investment_debate_state,
             "history": investment_debate_state.get("history", ""),
             "bear_history": investment_debate_state.get("bear_history", ""),
             "bull_history": investment_debate_state.get("bull_history", ""),

@@ -204,7 +204,7 @@ def test_a_decision_prompt_states_the_shape_of_its_answer(module, factory, must_
         "instrument_context": "", "market_report": "M", "macro_report": "S",
         "news_report": "N", "fundamentals_report": "F", "investment_plan": "P",
         "trader_investment_plan": "T", "past_context": "", "portfolio_context": "",
-        "investment_debate_state": {"bull_history": "b", "bear_history": "r", "history": "h",
+        "investment_debate_state": {"bull_update": "bu", "bear_update": "be", "bull_initial": "b", "bear_initial": "r", "bull_response": "br", "bear_response": "rr","bull_history": "b", "bear_history": "r", "history": "h",
                                     "current_response": "", "count": 2},
         "risk_debate_state": {"history": "h", "latest_speaker": "", "count": 3,
                               "aggressive_history": "", "conservative_history": "", "neutral_history": "",

@@ -1,6 +1,7 @@
 """The interactive choices for a run: ticker, date, analysts, depth, provider and models."""
 
 import datetime
+import sys
 from pathlib import Path
 
 import typer
@@ -229,24 +230,18 @@ def _prompt_selections(prefs, flags):
         f"[green]Selected analysts:[/green] {', '.join(analyst.value for analyst in selected_analysts)}"
     )
 
-    # Step 6: Research depth (skipped when both round counts are set via env).
-    # Research depth maps to the debate + risk round counts; when both are
-    # supplied through TRADINGAGENTS_MAX_DEBATE_ROUNDS / _MAX_RISK_ROUNDS we keep
-    # the run non-interactive and honor the env values (#977).
-    if depth_from_env():
+    # In unattended mode both environment settings answer this question.
+    if depth_from_env() and (not (sys.stdin and sys.stdin.isatty()) or not unattended_gaps(flags)):
         selected_research_depth = DEFAULT_CONFIG["max_debate_rounds"]
         console.print(
-            f"[green]✓ Research depth from environment:[/green] "
-            f"{DEFAULT_CONFIG['max_debate_rounds']} debate / "
-            f"{DEFAULT_CONFIG['max_risk_discuss_rounds']} risk rounds"
+            f"Research rounds from environment: {DEFAULT_CONFIG['max_debate_rounds']} debate / "
+            f"{DEFAULT_CONFIG['max_risk_discuss_rounds']} risk"
         )
     else:
-        console.print(
-            create_question_box(
-                "Step 6: Research Depth", "Select your research depth level"
-            )
-        )
-        selected_research_depth = select_research_depth(prefs.get("research_depth"))
+        console.print(create_question_box(
+            "Step 6: Research Depth", "Select the number of research and risk discussion rounds"
+        ))
+        selected_research_depth = select_research_depth(prefs.get("research_depth", 1))
 
     # Step 7: LLM Provider (skipped when set via TRADINGAGENTS_LLM_PROVIDER).
     # The backend URL comes from TRADINGAGENTS_LLM_BACKEND_URL when set,

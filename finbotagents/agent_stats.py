@@ -74,6 +74,8 @@ class AgentStatsHandler(BaseCallbackHandler):
         with self._lock:
             owner = self._owners.get(parent_run_id)
             node = (metadata or {}).get("langgraph_node")
+            node = {"Bull Response": "Bull Researcher", "Bear Response": "Bear Researcher",
+                    "Bull Update": "Bull Researcher", "Bear Update": "Bear Researcher"}.get(node, node)
             if owner is None and node in AGENTS:
                 owner = run_id
                 self._runs[owner] = {

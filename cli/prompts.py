@@ -213,9 +213,10 @@ def select_research_depth(default=None) -> int:
     """Select research depth using an interactive selection."""
 
     DEPTH_OPTIONS = [
-        ("Shallow - Quick research, few debate and strategy discussion rounds", 1),
-        ("Medium - Middle ground, moderate debate rounds and strategy discussion", 3),
-        ("Deep - Comprehensive research, in depth debate and strategy discussion", 5),
+        ("Shallow — 1 round", 1),
+        ("Standard — 2 rounds", 2),
+        ("Extended — 3 rounds", 3),
+        ("Deep — 5 rounds", 5),
     ]
 
     choice = questionary.select(

@@ -247,10 +247,10 @@ def test_the_analysts_run_at_the_same_time(tmp_path, monkeypatch, offline):
         factory_name = f'create_{name}_analyst'
         monkeypatch.setattr(setup, factory_name, observe_analyst(name, getattr(setup, factory_name)))
 
-    bull_factory = setup.create_bull_researcher
+    bull_factory = setup.create_researcher
 
-    def observe_research(llm):
-        agent = bull_factory(llm)
+    def observe_research(llm, side, phase):
+        agent = bull_factory(llm, side, phase)
 
         def run(state):
             with lock:
@@ -260,7 +260,7 @@ def test_the_analysts_run_at_the_same_time(tmp_path, monkeypatch, offline):
 
         return run
 
-    monkeypatch.setattr(setup, 'create_bull_researcher', observe_research)
+    monkeypatch.setattr(setup, 'create_researcher', observe_research)
     model = ScriptedModel()
     graph = _graph(tmp_path, monkeypatch, model)
 
@@ -518,7 +518,7 @@ def test_agent_stats_cover_parallel_nodes_tools_and_reset(tmp_path, monkeypatch,
     }
     assert rows["Macro Analyst"]["data_outcomes"]["FRED cpi"] == "received"
     assert len(news["data_outcomes"]) == 4
-    assert rows["Bull Researcher"]["llm_calls"] == 1
+    assert rows["Bull Researcher"]["llm_calls"] == 3
     # Reusing a graph must not carry measurements from the previous run.
     again, _ = graph.propagate("NVDA", TRADE_DATE)
     next_rows = {r["agent"]: r for r in again["agent_stats"]}
@@ -530,8 +530,8 @@ def test_agent_stats_accumulate_real_debate_rounds(tmp_path, monkeypatch, offlin
     state, _ = graph.propagate("NVDA", TRADE_DATE)
     rows = {r["agent"]: r for r in state["agent_stats"]}
     for agent in ("Bull Researcher", "Bear Researcher", "Aggressive Analyst", "Conservative Analyst", "Neutral Analyst"):
-        assert rows[agent]["llm_calls"] == 2
-        assert len(rows[agent]["runs"]) == 2
+        assert rows[agent]["llm_calls"] == (5 if agent in ("Bull Researcher", "Bear Researcher") else 2)
+        assert len(rows[agent]["runs"]) == (5 if agent in ("Bull Researcher", "Bear Researcher") else 2)
 
 
 @pytest.mark.unit
