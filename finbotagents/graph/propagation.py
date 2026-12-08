@@ -42,6 +42,12 @@ class Propagator:
             "portfolio_context": portfolio_context,
             "investment_debate_state": InvestDebateState(
                 {
+                    "bull_update": "",
+                    "bear_update": "",
+                    "bull_initial": "",
+                    "bear_initial": "",
+                    "bull_response": "",
+                    "bear_response": "",
                     "bull_history": "",
                     "bear_history": "",
                     "history": "",

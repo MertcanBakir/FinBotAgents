@@ -50,8 +50,6 @@ def test_an_analyst_is_not_asked_for_a_trade_call_nothing_reads(name):
 
 @pytest.mark.unit
 @pytest.mark.parametrize("module, factory", [
-    ("finbotagents.agents.researchers.bull_researcher", "create_bull_researcher"),
-    ("finbotagents.agents.researchers.bear_researcher", "create_bear_researcher"),
     ("finbotagents.agents.risk_mgmt.aggressive_debator", "create_aggressive_debator"),
     ("finbotagents.agents.risk_mgmt.conservative_debator", "create_conservative_debator"),
     ("finbotagents.agents.risk_mgmt.neutral_debator", "create_neutral_debator"),

@@ -111,8 +111,8 @@ class ResearchPlan(BaseModel):
     )
     rationale: str = Field(
         description=(
-            "Conversational summary of the key points from both sides of the "
-            "debate, ending with which arguments led to the recommendation. "
+            "Identify the strongest supported argument from each side, the main "
+            "unresolved disagreement, and which evidence led to the recommendation. "
             "Speak naturally, as if to a teammate."
         ),
     )

@@ -199,9 +199,8 @@ def test_decision_agents_see_the_portfolio(module, factory, monkeypatch):
 def test_research_team_stays_blind_to_the_portfolio():
     import inspect
 
-    from finbotagents.agents.researchers import bear_researcher, bull_researcher
-    for mod in (bull_researcher, bear_researcher):
-        assert "portfolio_context" not in inspect.getsource(mod)
+    from finbotagents.agents.researchers import common
+    assert "portfolio_context" not in inspect.getsource(common)
 
 
 @pytest.mark.unit

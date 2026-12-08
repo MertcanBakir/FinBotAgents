@@ -283,6 +283,9 @@ def _make_rm_state():
     return {
         "company_of_interest": "NVDA",
         "investment_debate_state": {
+            "bull_update": "bull update", "bear_update": "bear update",
+            "bull_initial": "bull thesis", "bear_initial": "bear thesis",
+            "bull_response": "bull reply", "bear_response": "bear reply",
             "history": "Bull and bear arguments here.",
             "bull_history": "Bull says...",
             "bear_history": "Bear says...",

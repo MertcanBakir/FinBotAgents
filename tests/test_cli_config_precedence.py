@@ -118,3 +118,12 @@ def test_a_tier_s_thinking_setting_survives_a_main_provider_that_has_none(monkey
                                     checkpoint=None)
     assert (cfg["openai_reasoning_effort"], cfg["anthropic_effort"], cfg["google_thinking_level"]) == \
         ("high", "low", "high")
+
+
+@pytest.mark.parametrize("depth", [1, 2, 3, 5])
+def test_each_selected_depth_applies_to_both_discussions(monkeypatch, depth):
+    for var in ("TRADINGAGENTS_MAX_DEBATE_ROUNDS", "TRADINGAGENTS_MAX_RISK_ROUNDS",
+                "FINBOTAGENTS_MAX_DEBATE_ROUNDS", "FINBOTAGENTS_MAX_RISK_ROUNDS"):
+        monkeypatch.delenv(var, raising=False)
+    cfg = cli_run._build_run_config({**SELECTIONS, "research_depth": depth}, checkpoint=None)
+    assert cfg["max_debate_rounds"] == cfg["max_risk_discuss_rounds"] == depth

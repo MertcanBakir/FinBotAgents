@@ -68,7 +68,7 @@ def test_research_manager_prompt_states_constraint():
     )
     create_research_manager(llm)({
         "company_of_interest": "NVDA",
-        "investment_debate_state": {
+        "investment_debate_state": {"bull_update": "bu", "bear_update": "be", "bull_initial": "b", "bear_initial": "r", "bull_response": "br", "bear_response": "rr",
             "history": "h", "bull_history": "b", "bear_history": "r",
             "current_response": "", "count": 1,
         },

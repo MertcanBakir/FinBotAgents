@@ -13,8 +13,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from finbotagents.agents.context import opponent_argument_or_opening
-from finbotagents.agents.researchers.bear_researcher import create_bear_researcher
-from finbotagents.agents.researchers.bull_researcher import create_bull_researcher
+from finbotagents.agents.researchers.common import create_researcher
 from finbotagents.agents.risk_mgmt.aggressive_debator import create_aggressive_debator
 from finbotagents.agents.risk_mgmt.conservative_debator import create_conservative_debator
 from finbotagents.agents.risk_mgmt.neutral_debator import create_neutral_debator
@@ -67,20 +66,20 @@ def test_helper_marks_empty_and_passes_through():
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "factory,opponent",
-    [(create_bull_researcher, "bear"), (create_bear_researcher, "bull")],
+    "side", ["bull", "bear"],
 )
-def test_researcher_opening_has_no_phantom_opponent(factory, opponent):
+def test_researcher_opening_has_no_phantom_opponent(side):
     captured = {}
-    factory(_capturing_llm(captured))(_investment_state(""))
-    assert "has not spoken yet" in captured["prompt"]
+    create_researcher(_capturing_llm(captured), side, "initial")(_investment_state(""))
+    assert "independent initial thesis" in captured["prompt"]
 
 
 @pytest.mark.unit
 def test_researcher_passes_real_opponent_argument():
     captured = {}
     state = _investment_state("Bear Analyst: valuation is stretched")
-    create_bull_researcher(_capturing_llm(captured))(state)
+    state["investment_debate_state"].update(count=2, bull_initial="bull thesis", bear_initial="valuation is stretched")
+    create_researcher(_capturing_llm(captured), "bull", "response")(state)
     assert "valuation is stretched" in captured["prompt"]
     assert "has not spoken yet" not in captured["prompt"]
 
