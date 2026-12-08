@@ -112,6 +112,6 @@ def test_default_is_none(monkeypatch):
 
 @pytest.mark.unit
 def test_env_override_sets_config(monkeypatch):
-    config = _config_with_env(monkeypatch, TRADINGAGENTS_MAX_TOKENS="8192")
+    config = _config_with_env(monkeypatch, FINBOTAGENTS_MAX_TOKENS="8192")
     assert config["max_tokens"] == "8192"
     assert _coerce_max_tokens(config["max_tokens"]) == 8192

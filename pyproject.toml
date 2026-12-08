@@ -57,9 +57,6 @@ bedrock = [
 finbotagents = "cli.main:app"
 finbotagents-analyze = "finbotagents.service.cli:main"
 finbotagents-backend = "finbotagents.service.backend.runtime:main"
-tradingagents = "cli.main:app"
-tradingagents-analyze = "finbotagents.service.cli:main"
-tradingagents-backend = "finbotagents.service.backend.runtime:main"
 
 [tool.setuptools.dynamic]
 version = {attr = "finbotagents.__version__"}

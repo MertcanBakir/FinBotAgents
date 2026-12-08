@@ -82,7 +82,7 @@ def test_complete_report_shows_each_available_team(monkeypatch):
     text = stream.getvalue()
     for expected in ("Market Analyst", "Macro Analyst", "News Analyst", "Fundamentals Analyst",
                      "Bull Researcher", "Bear Researcher", "Research Manager", "Trader",
-                     "Aggressive Analyst", "Conservative Analyst", "Neutral Analyst", "Portfolio Manager"):
+                     "Portfolio Manager"):
         assert expected in text
 
 

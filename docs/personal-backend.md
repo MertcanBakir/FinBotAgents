@@ -1,9 +1,8 @@
 # Personal self-hosted backend (single owner)
 
 This mode is **not** a hosted ChatGPT login product for other users. It runs
-TradingAgents in the owner's remote environment using that owner's ChatGPT
-registration. API-key hosted mode remains available and unchanged by default.
-No AWS resource or remote migration is created by these files.
+FinBotAgents in the owner's remote environment using that owner's ChatGPT
+registration. API-key hosted mode is also supported.
 
 ## Configuration and identity
 
@@ -14,8 +13,9 @@ The example UUID is fabricated; it is not an enrolled account or compiled defaul
 Changing it requires restarting **all** API, worker and maintenance services,
 after stopping/draining active work. It never reassigns previous jobs or memory.
 Do not auto-enroll new anonymous users. Auth verifies the bearer at Supabase's
-`/auth/v1/user`; only this exact owner may use an anonymous authenticated session.
-Other users get `ACCESS_DENIED`, even if their session is otherwise valid.
+`/auth/v1/user`; only the configured owner may use an anonymous authenticated
+session. Other signed-in users can use their own API-key connections but cannot
+access the owner's personal ChatGPT session or data.
 
 Store settings in a 0600 file owned by runtime UID 1000, with its parent directory
 0700. Set `LUCRARI_BACKEND_SETTINGS_FILE` to its absolute path. Remote PostgreSQL
@@ -36,11 +36,8 @@ FinBot instrument catalog and Supabase prerequisites:
 2. `20261022000000_personal_analysis_auth.sql`
 3. `20261024000000_dynamic_chatgpt_model_catalog.sql`
 
-The second adds `jobs.auth_type` and permits a null `connection_id` only for
-personal ChatGPT jobs with both tiers set to `chatgpt`. Existing API-key jobs
-retain their connection ownership FK. No user UID or OAuth secret is put into
-the migration. The third adds a private, RLS-protected model catalog containing
-model IDs, display names and a refresh timestamp, with no session credentials.
+The backend uses private job, connection and model-catalog data. The catalog
+contains model IDs, display names and a refresh timestamp, not session credentials.
 
 The API commits a reservation and returns 202. `DatabaseDispatcher` deliberately
 does not spawn a process: `serve-worker` discovers committed reservations and
@@ -54,17 +51,17 @@ failure. Owner changes never allow reading a previous owner's history.
 
 Official procedure: https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms
 
-The existing upstream `chatgpt_auth` implements OAuth/PKCE, validated identity,
+The `chatgpt_auth` module implements OAuth/PKCE, validated identity,
 rotation, atomic 0600 writes and cross-process refresh locking. The backend
 selects a dedicated absolute `personal_chatgpt_auth_file`; it does not patch
-upstream OAuth or mix this registration with another local account.
+the OAuth implementation or mix this registration with another local account.
 
 1. Prepare a dedicated 0700 ChatGPT directory owned by runtime UID 1000 on an
    encrypted, persistent host disk (not the container layer).
 2. Run the admin command `session --action init` on that host. This saves only a
    stable host ID; no network or login occurs. Only the worker/admin container
    mounts this directory, never the API or maintenance containers.
-3. Complete OAuth **locally** with the same TradingAgents version/client and the
+3. Complete OAuth **locally** with the same FinBotAgents version/client and the
    same selected account/workspace. Transfer the protected credential file over
    SSH to a separate private import directory on the server. Stop using this
    transferred refresh session on the laptop: the server owns later refreshes.
@@ -82,9 +79,9 @@ upstream OAuth or mix this registration with another local account.
 
 Admin commands use `python -m finbotagents.service.backend.runtime session ...`
 with the settings file configured. `session --action login` also supports the
-upstream remote terminal/pasted-redirect flow, but must be interactive and must
+remote terminal/pasted-redirect flow, but must be interactive and must
 not be captured in shared logs. Prefer the documented local OAuth/secure import
-procedure. `session --action logout` explicitly revokes using upstream behavior;
+procedure. `session --action logout` explicitly revokes using the provider session;
 it is never called automatically by cleanup/restarts.
 
 Never paste credential file contents into chat, mobile requests or dashboard SQL.
@@ -125,9 +122,8 @@ metadata from PostgreSQL.
 
 ## Deployment packaging (not executed automatically)
 
-The optional [CD pipeline](../deploy/personal/CD.md) documents image handoff,
-GitHub OIDC, restricted SSM deployment and rollback. Live deployment remains
-disabled until explicitly enabled after first-release approval.
+The [CD pipeline](../deploy/personal/CD.md) documents image handoff, GitHub
+OIDC, restricted deployment and rollback.
 
 `compose.personal.yml` runs API, worker, maintenance and Caddy HTTPS on one EC2.
 Set `LUCRARI_IMAGE` to a versioned ECR image/tag (prefer a digest),
@@ -148,15 +144,11 @@ industry P/E benchmark, and `SEC_EDGAR_USER_AGENT` for SEC requests. FRED is
 optional, FMP can fall back to Yahoo Finance, and SEC uses the application
 identity when no custom value is configured.
 
-Production stores these three values in the `/finbot/tradingagents/production/data-providers`
-AWS Systems Manager SecureString parameter in `eu-west-1`. After updating a
-private local `.env` file (mode 0600), upload the three values with
-`python deploy/personal/upload_data_providers.py` from the project environment.
-The EC2 timer checks the parameter every five minutes and after boot. It updates
-the private host `.env` file and recreates only the worker when needed, deferring
-while an analysis is active. Every main deployment reads the current AWS
-settings on EC2 and verifies the running worker received them before reporting
-success. Values stay out of GitHub and the image.
+Deployments can store the data-provider settings in a protected AWS Systems
+Manager parameter. The operator configures the parameter and access for the
+instance role. The host timer synchronizes the private worker environment and
+recreates the worker when appropriate; active analyses are allowed to finish.
+Keep parameter values out of Git, CI logs and container images.
 
 On a replacement EC2 host, install the updated `compose.personal.yml`, the
 root-owned `sync_data_providers.py` beside the existing `deploy.py` helper, and
@@ -182,89 +174,12 @@ times out rather than running unexpectedly much later. Running analyses are
 not resumed mid-graph or automatically rerun after crashes. DB/storage persistence
 uses lease fencing and compensating cleanup; it is not a distributed transaction.
 
-## Tests and next gates
+## Tests and operational checks
 
-Use offline unit tests and the real temporary PostgreSQL acceptance suite. Never
-run `session login/models/import`, real analysis, `supabase db push`, AWS create
-commands or Compose deployment merely as an automated unit test. After explicit
-deployment approval, still verify real Supabase Auth/Storage, Linux bind-mount
-permissions, a real ChatGPT registration, model access and one end-to-end report.
-
-### Local verification — 2026-10-22
-
-- `python -m pytest -p no:cacheprovider -q tests/test_personal_backend.py
-  tests/test_hosted_backend.py tests/test_analysis_service.py`: 134 passed.
-- `FINBOT_ROOT=... python -m pytest -p no:cacheprovider -q -m integration
-  tests/test_hosted_backend_postgres.py`: 28 passed on an ephemeral loopback
-  PostgreSQL 17 cluster, applying the complete FinBot migration chain and SQL
-  acceptance files. Auth/Storage HTTP and graph generation remain mocked.
-- FinBot full Python suite: 918 passed, 1 warning.
-- Full TradingAgents suite on macOS/Python 3.14: 1493 passed, 3 failed, 1 skipped
-  before the additional personal roundtrip parameter was added (integration
-  tests are deselected in this command). The three failures are unchanged
-  upstream Windows-lock simulation tests referencing `errno.EDEADLOCK`, which
-  macOS does not define. Neither that implementation nor those tests was edited.
-- Ruff checks and formatting, migration prefix uniqueness, Compose configuration
-  validation and `git diff --check` passed. FinBot production jobs unchanged.
-- Docker was initially unavailable. Later the same day, launching the installed
-  nested Desktop app with the required local execution permission succeeded;
-  Linux container verification below supersedes that earlier limitation.
-- No real OAuth login/refresh, OpenAI generation, remote Supabase writes, AWS
-  resource creation, commit or push was performed.
-
-### Linux production-container verification — 2026-10-22
-
-- Built `tradingagents-personal-test:20261022` from `Dockerfile.worker --target test`:
-  **1496 passed, 1 skipped, 29 deselected, 100 subtests passed** on Linux ARM64 /
-  Python 3.13. The skip is optional `langchain_aws`; PostgreSQL/integration tests
-  require the separate real-database test command above. The three macOS
-  Windows-lock simulation failures do not occur on Linux.
-- Re-ran that full suite with `docker run --rm --network none`: same result.
-- Built `tradingagents-personal-worker:20261022`, the actual non-root runtime
-  image. `python -m pip check` reports no broken requirements.
-- Ran `deploy/personal/container_smoke.py` against that runtime with
-  `--network none --read-only --tmpfs /tmp:mode=1777,size=256m --cap-drop ALL
-  --security-opt no-new-privileges:true`. It passed with UID 1000, a read-only
-  root filesystem, private 0600 host-ID initialization, empty-session status,
-  real Uvicorn `/healthz`, and a 401/no-store response on a private route without
-  authentication. The API boots with its worker-only credential path absent.
-- The smoke test uses fabricated settings and no OAuth credentials; only
-  container loopback HTTP is used. It does not validate a real ChatGPT account
-  or remote Supabase Auth/Storage. Temporary containers remove themselves.
-- Images remain local; nothing was pushed to ECR. Tested architecture is
-  **linux/arm64**. Choose matching EC2 architecture or rebuild and test for
-  `linux/amd64` before deploying to an x86 instance.
-
-Repeat the production smoke test after building the runtime image:
-
-```sh
-docker run --rm --network none --read-only \
-  --tmpfs /tmp:mode=1777,size=256m --cap-drop ALL \
-  --security-opt no-new-privileges:true \
-  --mount "type=bind,source=$PWD/deploy/personal/container_smoke.py,target=/opt/container_smoke.py,readonly" \
-  --entrypoint python tradingagents-personal-worker:20261022 /opt/container_smoke.py
-```
-
-### Remote Supabase deployment — 2026-10-22 (explicitly authorized)
-
-After the local/container acceptance checks, the owner explicitly authorized the
-Supabase deployment. On the operator's linked FinBot project, only these
-two pending migrations were applied with `supabase db push --yes`:
-
-- `20261019000000_analysis_backend.sql`
-- `20261022000000_personal_analysis_auth.sql`
-
-Read-only remote verification confirmed all four analysis tables have RLS,
-`anon`/`authenticated` have no schema usage, table privileges or backend-role
-membership, and the dedicated backend role is NOLOGIN/non-superuser/non-BYPASSRLS.
-The `analysis-reports` bucket is private, JSON-only, with a 2 MiB file limit.
-The personal-auth check constraint and reservation discovery index exist. The
-configured owner's Auth UID exists; no user was created or modified. Job and
-memory tables were empty after deployment, and a subsequent push dry-run reported
-`Remote database is up to date.` No fixture writes or SQL acceptance fixtures
-were run against production. No portfolio data, ChatGPT credentials or AWS
-resources were changed, and no commit/push was performed.
-
-The CLI's two role-membership revoke warnings were benign: neither mobile role
-had the membership to begin with; remote privilege checks confirmed it is absent.
-AWS deployment and a real ChatGPT/Supabase Storage roundtrip remain separate gates.
+Run the repository test suite and the focused backend and deployment tests in an
+isolated environment. Integration tests require separately configured services.
+Before deployment, verify the current migration manifest, image, host Compose
+configuration, credentials, permissions and health checks using the reviewed
+[CI](../deploy/personal/CI.md), [CD](../deploy/personal/CD.md) and
+[migration](../deploy/personal/MIGRATIONS.md) procedures. Test results in a
+local environment do not establish the state of a remote deployment.

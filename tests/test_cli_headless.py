@@ -10,11 +10,10 @@ from cli import prompts, run, selections
 from cli.models import AnalystType, AssetType
 
 UNATTENDED_ENV = {
-    "TRADINGAGENTS_OUTPUT_LANGUAGE": "English",
-    "TRADINGAGENTS_MAX_DEBATE_ROUNDS": "1",
-    "TRADINGAGENTS_MAX_RISK_ROUNDS": "1",
-    "TRADINGAGENTS_LLM_PROVIDER": "openai",
-    "TRADINGAGENTS_QUICK_THINK_LLM": "gpt-6-luna",
+    "FINBOTAGENTS_OUTPUT_LANGUAGE": "English",
+    "FINBOTAGENTS_MAX_DEBATE_ROUNDS": "1",
+    "FINBOTAGENTS_LLM_PROVIDER": "openai",
+    "FINBOTAGENTS_QUICK_THINK_LLM": "gpt-6-luna",
 }
 FLAGS = {"ticker": "NVDA", "date": "2026-09-23", "horizon": "long_12m", "analysts": "market,news", "save": True, "show": False}
 
@@ -104,9 +103,9 @@ def test_save_and_show_answer_the_questions_after_the_run(monkeypatch, tmp_path)
     monkeypatch.setattr(run, "_graphical_browser", lambda: _Browser())   # even at a desktop
     shown = []
     monkeypatch.setattr(run, "display_complete_report", lambda state, **kwargs: shown.append(state))
-    from finbotagents.graph.trading_graph import TradingAgentsGraph
+    from finbotagents.graph.trading_graph import FinBotAgentsGraph
 
-    graph = object.__new__(TradingAgentsGraph)
+    graph = object.__new__(FinBotAgentsGraph)
     graph.config = {"results_dir": str(tmp_path)}
     graph.run_settings = lambda: {}
     state = {"market_report": "M", "final_trade_decision": "**Rating**: Hold"}
@@ -165,8 +164,7 @@ def test_a_closed_stdin_counts_as_no_terminal(monkeypatch, capsys):
 @pytest.mark.unit
 def test_rounds_from_the_environment_do_not_claim_a_depth_was_chosen(monkeypatch, capsys):
     """With both round counts set, the depth question never appeared."""
-    monkeypatch.setenv("TRADINGAGENTS_MAX_DEBATE_ROUNDS", "1")
-    monkeypatch.setenv("TRADINGAGENTS_MAX_RISK_ROUNDS", "1")
+    monkeypatch.setenv("FINBOTAGENTS_MAX_DEBATE_ROUNDS", "1")
     selections = {"analysis_horizon": "short_1m", "research_depth": 3, "quick_think_llm": "q", "deep_think_llm": "d", "backend_url": None,
                   "llm_provider": "openai", "google_thinking_level": None, "openai_reasoning_effort": None,
                   "anthropic_effort": None, "output_language": "English"}
@@ -196,18 +194,18 @@ def test_a_tier_on_another_provider_needs_its_own_model(monkeypatch, capsys):
     """Otherwise the CLI would take the main provider's model for it (#1440)."""
     _selections_with_env(monkeypatch)
     monkeypatch.setitem(selections.DEFAULT_CONFIG, "deep_think_provider", "anthropic")
-    monkeypatch.delenv("TRADINGAGENTS_DEEP_THINK_LLM", raising=False)
+    monkeypatch.delenv("FINBOTAGENTS_DEEP_THINK_LLM", raising=False)
 
     with pytest.raises(typer.Exit):
         selections._prompt_selections({}, FLAGS)
-    assert "TRADINGAGENTS_DEEP_THINK_LLM" in capsys.readouterr().out
+    assert "FINBOTAGENTS_DEEP_THINK_LLM" in capsys.readouterr().out
 
 
 @pytest.mark.unit
 def test_each_tier_provider_s_key_is_checked_before_the_run(monkeypatch):
     checked = _selections_with_env(monkeypatch)
     monkeypatch.setitem(selections.DEFAULT_CONFIG, "deep_think_provider", "anthropic")
-    monkeypatch.setenv("TRADINGAGENTS_DEEP_THINK_LLM", "claude-opus-5-5")
+    monkeypatch.setenv("FINBOTAGENTS_DEEP_THINK_LLM", "claude-opus-5-5")
 
     selections._prompt_selections({}, FLAGS)
 
@@ -215,9 +213,9 @@ def test_each_tier_provider_s_key_is_checked_before_the_run(monkeypatch):
 
 
 def _report_graph(tmp_path):
-    from finbotagents.graph.trading_graph import TradingAgentsGraph
+    from finbotagents.graph.trading_graph import FinBotAgentsGraph
 
-    graph = object.__new__(TradingAgentsGraph)
+    graph = object.__new__(FinBotAgentsGraph)
     graph.config = {"results_dir": str(tmp_path)}
     graph.run_settings = lambda: {}
     return graph
@@ -340,7 +338,7 @@ def test_only_the_providers_the_tiers_use_need_a_key(monkeypatch):
     checked = _selections_with_env(monkeypatch)
     for tier in ("quick", "deep"):
         monkeypatch.setitem(selections.DEFAULT_CONFIG, f"{tier}_think_provider", "anthropic")
-        monkeypatch.setenv(f"TRADINGAGENTS_{tier.upper()}_THINK_LLM", "claude-test")
+        monkeypatch.setenv(f"FINBOTAGENTS_{tier.upper()}_THINK_LLM", "claude-test")
 
     selections._prompt_selections({}, FLAGS)
 

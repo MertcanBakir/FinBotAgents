@@ -12,13 +12,13 @@ from __future__ import annotations
 import pytest
 
 import cli.run as cli_run
-from finbotagents.graph.trading_graph import TradingAgentsGraph
+from finbotagents.graph.trading_graph import FinBotAgentsGraph
 from finbotagents.memory import TradingMemoryLog
 
 
 def _bare_graph(tmp_path):
     """A graph without __init__ (no LLM clients), wired to a temp log."""
-    graph = object.__new__(TradingAgentsGraph)
+    graph = object.__new__(FinBotAgentsGraph)
     graph.config = {"memory_log_path": str(tmp_path / "trading_memory.md")}
     graph.memory_log = TradingMemoryLog(graph.config)
     graph._log_state = lambda *a: None   # these tests are about the memory log
@@ -210,9 +210,9 @@ def test_cli_stream_handles_messages_debates_and_each_team(tmp_path, monkeypatch
 @pytest.mark.unit
 def test_recording_a_run_writes_its_state_log(tmp_path):
     """The CLI records a run through record_decision, so the state log is written there."""
-    graph = object.__new__(TradingAgentsGraph)
+    graph = object.__new__(FinBotAgentsGraph)
     graph.config = {"results_dir": str(tmp_path), "llm_provider": "openai", "deep_think_llm": "d",
-                    "quick_think_llm": "q", "max_debate_rounds": 1, "max_risk_discuss_rounds": 1,
+                    "quick_think_llm": "q", "max_debate_rounds": 1,
                     "output_language": "English", "data_vendors": {}, "tool_vendors": {}}
     graph.selected_analysts = ("market",)
     graph.memory_log = TradingMemoryLog({"memory_log_path": str(tmp_path / "m.md")})
@@ -227,4 +227,4 @@ def test_recording_a_run_writes_its_state_log(tmp_path):
 
     graph.record_decision("NVDA", "2026-09-23", state)
 
-    assert list(tmp_path.glob("NVDA/TradingAgentsStrategy_logs/full_states_log_2026-09-23_medium_3m.json"))
+    assert list(tmp_path.glob("NVDA/FinBotAgentsStrategy_logs/full_states_log_2026-09-23_medium_3m.json"))

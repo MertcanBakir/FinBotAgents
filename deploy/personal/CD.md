@@ -1,11 +1,11 @@
-> Schema v2 multi-user rollout: see [manual transition](../transitions/README.md).
-> Automatic production deployment is held until `BACKEND_SCHEMA_VERSION=2`.
+> Production delivery requires `BACKEND_SCHEMA_VERSION=2`. For a database that
+> needs schema revision 2, see the [manual transition](../transitions/README.md).
 
 # Personal EC2 continuous delivery
 
 CD publishes the exact Linux ARM64 production image that CI smoke-tested. It
-never rebuilds an image after the CI gate. A new GitHub workflow run does not
-update EC2 until `PRODUCTION_DEPLOY_ENABLED` is explicitly set to `true`.
+never rebuilds an image after the CI gate. Production delivery requires both `PRODUCTION_DEPLOY_ENABLED=true` and
+`BACKEND_SCHEMA_VERSION=2`.
 
 ## Flow and trust boundaries
 
@@ -21,7 +21,7 @@ update EC2 until `PRODUCTION_DEPLOY_ENABLED` is explicitly set to `true`.
 4. The image-publish job verifies the archive config digest, loaded ARM64 rootfs
    layers, execution configuration and source label, then obtains temporary AWS credentials with GitHub OIDC. It publishes
    to the dedicated immutable ECR repository under a commit/run/attempt tag.
-5. The production job is disabled during initial setup. When enabled, it checks
+5. When both delivery gates are enabled, the production job checks
    main again and invokes the restricted `FinBotDeployTradingAgents` SSM document.
    It waits for this exact instance's command invocation and verifies the helper's
    confirmation, including whether the worker received the current AWS data
@@ -33,41 +33,19 @@ still executing. The pipeline does not start stopped EC2 instances automatically
 
 ## AWS and GitHub configuration
 
-- Account: `500888846202`; region: `eu-west-1`.
-- ECR: `lucrari/tradingagents-personal` (immutable tags).
-- EC2: `i-0cc2d47020ed7347c`; existing instance role remains unchanged.
-- CloudFormation stack: `finbot-tradingagents-cd`, from `cd-infrastructure.json`.
-- Publish role: `FinBotTradingAgentsGitHubPublishRole`. Can authenticate to ECR
-  and upload/describe images only in this repository; has no SSM permissions.
-- Deploy role: `FinBotTradingAgentsGitHubDeployRole`. Can send only the custom
-  deployment document to this EC2, and read command completion. It cannot use
-  `AWS-RunShellScript`, change IAM, publish images, or read secret stores.
-- The `*` resources for ECR authorization and SSM command-invocation reads are
-  required by those APIs; resource-level actions remain narrowly scoped.
-- GitHub environments `image-publish` and `production` permit only branch `main`.
-  Role trust checks audience `sts.amazonaws.com` and this repository's immutable
-  owner/repository IDs plus the respective environment. No long-lived access key
-  is stored in GitHub or added to the instance.
+The workflow uses separate publish and deployment roles through GitHub OIDC.
+The publish role is scoped to its image repository; the deployment role invokes
+the restricted host deployment document. GitHub environments restrict the
+allowed branch. Repository variables supply the approved account, instance and
+role ARNs, the deployment enablement flag and the required backend schema
+revision. Target values are independently checked against restrictions in the
+workflow and deployment policy; changing a variable alone does not authorize a
+new target.
 
-Repository variables:
-
-| Variable | Value |
-| --- | --- |
-| `AWS_ACCOUNT_ID` | `500888846202` |
-| `EC2_INSTANCE_ID` | `i-0cc2d47020ed7347c` |
-| `AWS_PUBLISH_ROLE_ARN` | ARN of `FinBotTradingAgentsGitHubPublishRole` |
-| `AWS_DEPLOY_ROLE_ARN` | ARN of `FinBotTradingAgentsGitHubDeployRole` |
-| `PRODUCTION_DEPLOY_ENABLED` | **`false` until the first live deployment is approved** |
-
-Set both target variables before enabling publication and deployment. Missing or
-unexpected values fail validation before AWS credentials are requested. The
-approved target remains pinned independently in the workflow and IAM policy;
-changing a variable alone cannot authorize a different account or instance.
-
-The immutable OIDC subject prefix in the template is specific to
-`MertcanBakir/FinBotAgents` (owner ID `151876718`, repository ID `1461057831`).
-Repository rename/transfer or custom OIDC subjects require reviewing this trust
-policy. Do not substitute a wildcard subject to work around authentication errors.
+Keep environment-specific account identifiers, host addresses and role ARNs in
+private operational configuration. Before changing a target, review the workflow,
+trust policy, role permissions and host deployment document together. Do not
+weaken a trust policy to work around an authentication failure.
 
 ## Local Docker image retention
 
@@ -95,16 +73,9 @@ code therefore requires a reviewed, versioned host installation as well as mergi
 The SSM document selects `versions/<SHA256>.py` and verifies its hash, with a
 hash-checked fallback to the original helper for older CD runs.
 
-Non-secret host configuration:
-
-```json
-{
-  "directory": "/opt/lucrari",
-  "backup_directory": "/srv/lucrari-data/private/deploy-backups",
-  "health_url": "https://52.209.149.36/healthz",
-  "health_timeout": 180
-}
-```
+Host configuration supplies the deployment directory, private backup directory,
+HTTPS health URL and timeout. Store the actual host-specific values in the
+protected operator configuration rather than in public documentation.
 
 The helper:
 
@@ -119,11 +90,8 @@ The helper:
   A migration failure stops before any container restart or image change.
 - Reads the current data provider settings from AWS Parameter Store using the
   EC2 role and checks that Compose routes them only to the worker.
-- During the Python package transition, accepts either the legacy or current
-  package for the existing container preflight. It updates only the three known
-  backend runtime module references in the host Compose file, compares the full
-  effective Compose configuration before and after, and aborts on drift or an
-  unexpected layout. The new application image does not include the legacy package.
+- Requires the existing containers and the three backend Compose entrypoints to
+  use the FinBotAgents package. It aborts before mutation on an unexpected layout.
 - Preserves ownership/permissions and atomically updates `LUCRARI_IMAGE` and
   the three data provider settings in the private host `.env`.
 - Recreates only `api`, `worker`, `maintenance` with `--no-deps --no-build`.
@@ -135,10 +103,11 @@ The helper:
 - Verifies the worker environment against the settings read for that deploy.
   For an already-current image, it recreates only the worker if the settings
   changed.
-- On failure after mutation, restores the original Compose and `.env` files,
-  recreates the previous services and verifies them. The deployment is still reported as
-  failed even when rollback succeeds. If rollback also fails, the private backup
-  is retained and operator intervention is required.
+- On failure after mutation, restores the original Compose and `.env` files and
+  verifies the previous services when their image is compatible with the database
+  revision. If it is incompatible, recovery must proceed forward under
+  maintenance. Rollback failure also requires operator intervention; the
+  deployment remains failed even if rollback succeeds.
 
 The helper saves private backups of both files and records a pending deployment
 before modifying either. If the process is interrupted or rollback fails, a
@@ -151,31 +120,24 @@ An active analysis may be interrupted by a deployment, as explicitly accepted.
 The preflight records its count but does not wait for it to finish. A single EC2
 deployment can briefly interrupt API availability; this is not zero downtime.
 
-## Setup, first release and recovery
+## Setup and recovery
 
-Prepare/review the files and PR before the first live release. Provision the
-CloudFormation template with `CAPABILITY_NAMED_IAM`, create the custom document
-from `ssm-deploy.json`, install the root-owned helper/configuration, and verify
-all role and environment restrictions. These setup steps do not deploy an image.
+Provision and review the infrastructure, restricted deployment document and
+root-owned helper before enabling delivery. Publication and deployment are
+separate jobs. A candidate must come from a successful eligible main-push CI run
+for the current main commit; stale or expired candidates need a new eligible CI
+attempt. Confirm the intended target, schema revision and deployment gates
+before starting delivery.
 
-After the PR is merged, main CI creates the candidate image. With production
-disabled, CD can validate OIDC and ECR publication without restarting containers.
-After explicit first-live approval, enable production and manually run `CD` on
-main with that successful **main push CI run ID**. Do not use the PR CI run ID.
-Future main pushes then deploy automatically after successful CI.
-
-If an artifact expires, rerun the original main-push CI run (not a manual CI
-dispatch, which intentionally cannot produce a deployment candidate), then use
-the new attempt. A CI run for an older main commit is deliberately rejected.
-
-Inspect the GitHub CD summary for the command ID, commit and ECR digest. On a
-runner timeout, inspect that SSM invocation before retrying: its server command
-may still be running. A nonzero SSM command remains a failure; never suppress it
-to make a workflow appear green.
+Inspect the CD result and the specific remote command before retrying a timeout:
+the server-side command may still be running. Recovery must account for both
+image compatibility and the database schema. The pending-deployment marker and
+private backups support operator review; they are not a substitute for a schema
+recovery plan.
 
 Database delivery is described in [MIGRATIONS.md](MIGRATIONS.md). Only reviewed
 additive SQL in the tested image is applied, before service recreation. Historical
 migrations are verified and never replayed. Successful schema changes remain
 applied if the image rolls back; there is no automatic schema downgrade.
-Historical image and private-backup retention, EBS snapshots and disaster recovery
-are separate operational tasks; this pipeline does not prune rollback images.
+Registry retention, private-backup retention, snapshots and disaster recovery
+are separate operational tasks. Local image retention follows the policy above.

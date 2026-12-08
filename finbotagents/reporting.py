@@ -2,7 +2,7 @@
 
 Writes a run's per-section markdown (analysts, research, trading, risk,
 portfolio) plus a consolidated ``complete_report.md`` under ``save_path``. The
-CLI and ``TradingAgentsGraph.save_reports`` both call this, so a headless / API
+CLI and ``FinBotAgentsGraph.save_reports`` both call this, so a headless / API
 run produces the same on-disk report tree a CLI run does.
 """
 
@@ -37,8 +37,7 @@ def _header(ticker: str, final_state: dict, settings: dict | None) -> str:
                       f"quick {quick_provider} {s('quick_think_llm', '?')}")
         lines.append(f"- Models: {models}")
         lines.append(f"- Analysts: {', '.join(analyst_names(s('analysts')))}; "
-                     f"research debate rounds {s('max_debate_rounds', '?')}, "
-                     f"risk debate rounds {s('max_risk_discuss_rounds', '?')}")
+                     f"research debate rounds {s('max_debate_rounds', '?')}")
         vendors = {**(s("data_vendors") or {}), **(s("tool_vendors") or {})}
         if vendors:
             lines.append("- Data vendors: " + ", ".join(f"{k} {v}" for k, v in vendors.items()))
@@ -63,12 +62,7 @@ _SECTIONS = (
     ("III. Trading Team Plan", "3_trading", (
         ("Trader", "trader.md", ("trader_investment_plan",)),
     )),
-    ("IV. Risk Management Team Decision", "4_risk", (
-        ("Aggressive Analyst", "aggressive.md", ("risk_debate_state", "aggressive_history")),
-        ("Conservative Analyst", "conservative.md", ("risk_debate_state", "conservative_history")),
-        ("Neutral Analyst", "neutral.md", ("risk_debate_state", "neutral_history")),
-    )),
-    ("V. Portfolio Manager Decision", "5_portfolio", (
+    ("IV. Portfolio Manager Decision", "5_portfolio", (
         ("Portfolio Manager", "decision.md", ("final_trade_decision",)),
     )),
 )
@@ -96,7 +90,7 @@ def write_report_tree(final_state: dict, ticker: str, save_path, settings: dict 
                       html: bool = True) -> Path:
     """Save a completed run's reports to ``save_path``; return the complete-report path.
 
-    ``settings`` (``TradingAgentsGraph.run_settings()``) adds what produced the run
+    ``settings`` (``FinBotAgentsGraph.run_settings()``) adds what produced the run
     to the report's header. ``html`` also writes ``complete_report.html``, one
     self-contained page of the same report (#1419).
     Reusing a directory replaces the generated report files, removing sections

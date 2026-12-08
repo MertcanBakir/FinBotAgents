@@ -23,13 +23,10 @@ from pathlib import Path
 SERVICES = ("api", "worker", "maintenance")
 REPOSITORY = "500888846202.dkr.ecr.eu-west-1.amazonaws.com/lucrari/tradingagents-personal"
 PROBE = """
-import importlib
-import importlib.util
 import json
 try:
-    package = 'finbotagents' if importlib.util.find_spec('finbotagents') else 'tradingagents'
-    settings_from_env = importlib.import_module(package + '.service.backend.runtime').settings_from_env
-    Repository = importlib.import_module(package + '.service.backend.repository').Repository
+    from finbotagents.service.backend.runtime import settings_from_env
+    from finbotagents.service.backend.repository import Repository
     repo = Repository(settings_from_env())
     models = repo.provider_models('chatgpt')
     with repo.transaction() as conn:
@@ -50,39 +47,24 @@ class DeploymentError(RuntimeError):
 
 
 def transition_compose(text):
-    """Allow exactly the known three-service runtime layout and preserve all other text."""
-    old = "tradingagents.service.backend.runtime"
-    new = "finbotagents.service.backend.runtime"
-    old_count, new_count = text.count(old), text.count(new)
-    if old_count == 3 and new_count == 0 and text.count(old + ":application") == 1:
-        return text.replace(old, new)
-    if new_count == 3 and old_count == 0 and text.count(new + ":application") == 1:
+    """Validate the expected FinBotAgents runtime layout."""
+    module = "finbotagents.service.backend.runtime"
+    if text.count(module) == 3 and text.count(module + ":application") == 1:
         return text
     raise DeploymentError("Unexpected Compose runtime layout; manual review required")
 
 
 def expected_compose_transition(config):
-    """Permit only runtime module changes in the three backend entrypoints."""
-    updated = json.loads(json.dumps(config))
-    old = "tradingagents.service.backend.runtime"
-    new = "finbotagents.service.backend.runtime"
-    observed = []
+    """Verify that the three backend services use the FinBotAgents runtime."""
+    module = "finbotagents.service.backend.runtime"
     try:
         for service, suffix in (("api", ":application"), ("worker", ""), ("maintenance", "")):
-            entrypoint = updated["services"][service]["entrypoint"]
-            if not isinstance(entrypoint, list):
+            entrypoint = config["services"][service]["entrypoint"]
+            if not isinstance(entrypoint, list) or entrypoint.count(module + suffix) != 1:
                 raise ValueError
-            matches = [i for i, item in enumerate(entrypoint) if item in (old + suffix, new + suffix)]
-            if len(matches) != 1:
-                raise ValueError
-            index = matches[0]
-            observed.append(entrypoint[index] == old + suffix)
-            entrypoint[index] = new + suffix
-        if any(observed) and not all(observed):
-            raise ValueError
     except (KeyError, TypeError, ValueError):
         raise DeploymentError("Unexpected Compose service entrypoints; manual review required") from None
-    return updated
+    return config
 
 
 def image_setting(text):

@@ -1,11 +1,11 @@
 services:
-  tradingagents:
+  finbotagents:
     build: .
     env_file:
       - .env
     volumes:
-      - ${FINBOTAGENTS_DATA_DIR:-${TRADINGAGENTS_DATA_DIR:-tradingagents_data}}:/home/appuser/.tradingagents
+      - ${FINBOTAGENTS_DATA_DIR:-finbotagents_data}:/home/appuser/.finbotagents
     tty: true
     stdin_open: true
 volumes:
-  tradingagents_data:
+  finbotagents_data:

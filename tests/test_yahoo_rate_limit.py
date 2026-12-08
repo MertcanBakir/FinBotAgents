@@ -13,11 +13,8 @@ from yfinance.exceptions import YFRateLimitError
 
 from finbotagents.agents.tools import (
     get_global_news,
-    get_indicators,
     get_insider_transactions,
     get_news,
-    get_stock_data,
-    get_verified_market_snapshot,
 )
 from finbotagents.dataflows import router
 from finbotagents.dataflows.config import set_config
@@ -43,9 +40,6 @@ def yahoo(monkeypatch, tmp_path):
 
 @pytest.mark.unit
 @pytest.mark.parametrize("tool, args", [
-    pytest.param(get_stock_data, ("AAPL", "2026-09-10", DAY), id="stock_data"),
-    pytest.param(get_indicators, ("AAPL", "rsi", DAY, 5), id="indicators"),
-    pytest.param(get_verified_market_snapshot, ("AAPL", DAY), id="snapshot"),
     pytest.param(get_news, ("AAPL", "2026-09-10", DAY), id="news"),
     pytest.param(get_global_news, (DAY, 7, 5), id="global_news"),
     pytest.param(get_insider_transactions, ("AAPL",), id="insider"),
@@ -186,8 +180,8 @@ def test_a_yahoo_request_that_fails_is_unavailable_not_absent(yahoo, call):
     pytest.param(pd.DataFrame({"Date": pd.to_datetime(["2026-09-25"]), "Open": [1.0], "High": [1.0],
                                "Low": [1.0], "Close": [1.0], "Volume": [1]}), id="no_row_by_the_date"),
 ])
-def test_a_snapshot_with_no_rows_is_reported_not_raised(yahoo, frame):
-    """An exception out of a tool ends the run; no rows is an answer about the symbol."""
+def test_verified_rows_with_no_prices_raise_no_market_data(yahoo, frame):
+    """Missing rows are reported as missing market data."""
     from finbotagents.dataflows.errors import NoMarketDataError
     from finbotagents.dataflows.vendors.yahoo import snapshot
 
@@ -198,9 +192,8 @@ def test_a_snapshot_with_no_rows_is_reported_not_raised(yahoo, frame):
 
     yahoo.setattr(snapshot, "load_ohlcv", load)
 
-    out = get_verified_market_snapshot.func("ZZZZ", DAY, trade_date=DAY)
-
-    assert out.startswith("NO_DATA_AVAILABLE"), out
+    with pytest.raises(NoMarketDataError):
+        snapshot.load_verified_market_rows("ZZZZ", DAY)
 
 
 def _yahoo_request_raises(yahoo, exc):

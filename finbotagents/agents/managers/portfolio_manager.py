@@ -1,4 +1,4 @@
-"""Portfolio Manager: synthesises the risk-analyst debate into the final decision.
+"""Portfolio Manager: synthesises the research and trading plans into the final decision.
 
 Uses LangChain's ``with_structured_output`` so the LLM produces a typed
 ``PortfolioDecision`` directly, in a single call. Its rating is the run's
@@ -41,8 +41,6 @@ def create_portfolio_manager(llm):
         horizon_instruction = horizon_context(horizon) + " Assess the decision and any price target for this horizon."
         selected_label = horizon_label(horizon, get_config().get("output_language", "English"))
 
-        history = state["risk_debate_state"]["history"]
-        risk_debate_state = state["risk_debate_state"]
         research_plan = state["investment_plan"]
         trader_plan = state["trader_investment_plan"]
 
@@ -53,7 +51,7 @@ def create_portfolio_manager(llm):
             else ""
         )
 
-        prompt = f"""As the Portfolio Manager, synthesize the risk analysts' debate and deliver the final trading decision.
+        prompt = f"""As the Portfolio Manager, evaluate the research and trading plans and deliver the final trading decision.
 
 {instrument_context}
 
@@ -74,12 +72,10 @@ def create_portfolio_manager(llm):
 - Research Manager's investment plan: **{research_plan}**
 - Trader's transaction proposal: **{trader_plan}**
 {lessons_line}
-**Risk Analysts Debate History:**
-{history}
 
 ---
 
-Ground every conclusion in specific evidence from the analysts. The risk debate always contains conflicting stances; deciding which is stronger is the job, so conflict alone is not a reason to Hold. Commit to the stronger case, sized by how decisively it wins. Choose Hold only when the evidence is still balanced after that weighing, or too thin to support a call; do not force a direction to appear decisive. Weigh the analysts on their merits, independent of speaking order.
+Ground every conclusion in the research and trading plans. Weigh potential returns against risks and uncertainties; conflict alone is not a reason to Hold. Choose Hold when the evidence is balanced or too thin to support a directional call.
 
 ## Output
 
@@ -103,20 +99,7 @@ Write these sections, in this order, starting with the rating on its own line:
             final_trade_decision = _HORIZON_LINE.sub("", final_trade_decision).rstrip()
             final_trade_decision += f"\n\n**Time Horizon**: {selected_label}"
 
-        new_risk_debate_state = {
-            "history": risk_debate_state["history"],
-            "aggressive_history": risk_debate_state["aggressive_history"],
-            "conservative_history": risk_debate_state["conservative_history"],
-            "neutral_history": risk_debate_state["neutral_history"],
-            "latest_speaker": "Judge",
-            "current_aggressive_response": risk_debate_state["current_aggressive_response"],
-            "current_conservative_response": risk_debate_state["current_conservative_response"],
-            "current_neutral_response": risk_debate_state["current_neutral_response"],
-            "count": risk_debate_state["count"],
-        }
-
         return {
-            "risk_debate_state": new_risk_debate_state,
             "final_trade_decision": final_trade_decision,
             "final_rating": final_rating,
         }

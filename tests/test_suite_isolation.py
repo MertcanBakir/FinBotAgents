@@ -43,7 +43,7 @@ def test_yfinance_keeps_its_cache_out_of_the_users_home():
 
     from yfinance.cache import _TzDBManager
 
-    assert Path(_TzDBManager.get_location()).name.startswith("tradingagents-tests-yf-")
+    assert Path(_TzDBManager.get_location()).name.startswith("finbotagents-tests-yf-")
 
 
 @pytest.mark.unit
@@ -55,4 +55,4 @@ def test_the_suite_keeps_its_files_out_of_the_users_home(key):
 
     from finbotagents.default_config import DEFAULT_CONFIG
 
-    assert not Path(DEFAULT_CONFIG[key]).is_relative_to(Path.home() / ".tradingagents")
+    assert not Path(DEFAULT_CONFIG[key]).is_relative_to(Path.home() / ".finbotagents")

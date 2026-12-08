@@ -86,7 +86,7 @@ def test_a_signed_in_provider_sends_its_own_credential_never_an_api_key(monkeypa
 
 @pytest.mark.unit
 @pytest.mark.parametrize("client_kwargs", [
-    {"base_url": "https://relay.example/v1"},       # backend_url / TRADINGAGENTS_LLM_BACKEND_URL
+    {"base_url": "https://relay.example/v1"},       # backend_url / FINBOTAGENTS_LLM_BACKEND_URL
     {"api_key": "sk-explicit"},
 ])
 def test_a_signed_in_provider_refuses_another_endpoint_or_key(monkeypatch, client_kwargs):
@@ -102,7 +102,7 @@ def test_a_missing_sign_in_fails_before_any_request(monkeypatch):
     from finbotagents.llm_clients import openai_client
 
     def not_signed_in():
-        raise ValueError("Not signed in; run `tradingagents login chatgpt`.")
+        raise ValueError("Not signed in; run `finbotagents login chatgpt`.")
 
     spec = openai_client.ProviderSpec(base_url="https://api.openai.com/v1", pinned_base_url=True,
                                       credential=not_signed_in, chat_class=_Recorder)

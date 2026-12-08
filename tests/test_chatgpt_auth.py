@@ -250,7 +250,7 @@ def test_signing_in_by_pasting_the_redirect_saves_a_private_sign_in(home, openai
     if os.name != "nt":   # Windows keeps no POSIX mode; the profile's ACL guards it
         assert stat.S_IMODE(auth.AUTH_FILE.stat().st_mode) == 0o600
     asked = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(printed[1]).query))
-    assert asked["client_id"] == auth.DYNAMIC_CLIENT_ID and asked["agent_name_hint"] == "TradingAgents"
+    assert asked["client_id"] == auth.DYNAMIC_CLIENT_ID and asked["agent_name_hint"] == "FinBotAgents"
     assert asked["code_challenge_method"] == "S256" and asked["redirect_uri"].startswith("http://127.0.0.1:")
 
 

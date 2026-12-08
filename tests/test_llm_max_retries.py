@@ -89,7 +89,7 @@ def test_default_is_none(monkeypatch):
 
 @pytest.mark.unit
 def test_env_override_sets_config(monkeypatch):
-    config = _config_with_env(monkeypatch, TRADINGAGENTS_LLM_MAX_RETRIES="8")
+    config = _config_with_env(monkeypatch, FINBOTAGENTS_LLM_MAX_RETRIES="8")
     # None-default key: env value arrives as a string and is coerced downstream.
     assert config["llm_max_retries"] == "8"
     assert _coerce_max_retries(config["llm_max_retries"]) == 8

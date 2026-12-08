@@ -104,7 +104,7 @@ jobs:
           "$bin/python" -m pip check
           "$bin/python" -c "import finbotagents, finbotagents.report_html, cli.main"
           "$bin/finbotagents" --help
-          "$bin/tradingagents" --help
+          test ! -e "$bin/tradingagents"
 
   lint:
     name: ruff (strict, full repo)

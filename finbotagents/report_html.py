@@ -248,7 +248,6 @@ def _run_details(final_state: dict, settings: dict | None) -> list[tuple[str, st
         details.append(("Analysts", _fields(analyst_names(s("analysts")))))
         details.append(("Debate rounds", " ".join((
             _group("research", _fields([s("max_debate_rounds", "?")])),
-            _group("risk", _fields([s("max_risk_discuss_rounds", "?")])),
         ))))
         vendors = {**(s("data_vendors") or {}), **(s("tool_vendors") or {})}
         if vendors:

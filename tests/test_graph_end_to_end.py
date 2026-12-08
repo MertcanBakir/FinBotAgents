@@ -107,7 +107,7 @@ def _graph(tmp_path, monkeypatch, model, debug=False, **config):
     cfg.update(results_dir=str(tmp_path / "results"), data_cache_dir=str(tmp_path / "cache"),
                memory_log_path=str(tmp_path / "log.md"), **config)
     monkeypatch.setattr(trading_graph, "create_tier_client", lambda config, tier, **k: _Client(model))
-    return trading_graph.TradingAgentsGraph(config=cfg, debug=debug)
+    return trading_graph.FinBotAgentsGraph(config=cfg, debug=debug)
 
 
 @pytest.mark.unit
@@ -213,7 +213,7 @@ def test_a_graph_reused_across_runs_keeps_no_run_state(tmp_path, monkeypatch, of
 
     held = [v for v in vars(graph).values() if isinstance(v, dict) and TRADE_DATE in v]
     assert held == []
-    assert len(list(tmp_path.glob("results/NVDA/TradingAgentsStrategy_logs/*.json"))) == 2
+    assert len(list(tmp_path.glob("results/NVDA/FinBotAgentsStrategy_logs/*.json"))) == 2
 
 
 @pytest.mark.unit
@@ -480,7 +480,7 @@ def test_agent_stats_cover_parallel_nodes_tools_and_reset(tmp_path, monkeypatch,
     assert set(rows) == {
         "Market Analyst", "Macro Analyst", "News Analyst", "Fundamentals Analyst",
         "Bull Researcher", "Bear Researcher", "Research Manager", "Trader",
-        "Aggressive Analyst", "Conservative Analyst", "Neutral Analyst", "Portfolio Manager", "Memory Log",
+        "Portfolio Manager", "Memory Log",
     }
     for row in rows.values():
         assert row["status"] == "completed"
@@ -525,13 +525,24 @@ def test_agent_stats_cover_parallel_nodes_tools_and_reset(tmp_path, monkeypatch,
     assert next_rows["Market Analyst"]["llm_calls"] == market["llm_calls"]
 
 
+def test_trader_routes_directly_to_portfolio_manager(tmp_path, monkeypatch, offline):
+    graph = _graph(tmp_path, monkeypatch, ScriptedModel())
+    state, _ = graph.propagate("NVDA", TRADE_DATE)
+    assert state["trader_investment_plan"]
+    assert state["final_trade_decision"]
+    assert "risk_debate_state" not in state
+    agents = {row["agent"] for row in state["agent_stats"]}
+    assert "Portfolio Manager" in agents
+    assert not agents.intersection({"Aggressive Analyst", "Conservative Analyst", "Neutral Analyst"})
+
+
 def test_agent_stats_accumulate_real_debate_rounds(tmp_path, monkeypatch, offline):
-    graph = _graph(tmp_path, monkeypatch, ScriptedModel(), max_debate_rounds=2, max_risk_discuss_rounds=2)
+    graph = _graph(tmp_path, monkeypatch, ScriptedModel(), max_debate_rounds=2)
     state, _ = graph.propagate("NVDA", TRADE_DATE)
     rows = {r["agent"]: r for r in state["agent_stats"]}
-    for agent in ("Bull Researcher", "Bear Researcher", "Aggressive Analyst", "Conservative Analyst", "Neutral Analyst"):
-        assert rows[agent]["llm_calls"] == (5 if agent in ("Bull Researcher", "Bear Researcher") else 2)
-        assert len(rows[agent]["runs"]) == (5 if agent in ("Bull Researcher", "Bear Researcher") else 2)
+    for agent in ("Bull Researcher", "Bear Researcher"):
+        assert rows[agent]["llm_calls"] == 5
+        assert len(rows[agent]["runs"]) == 5
 
 
 @pytest.mark.unit
@@ -540,4 +551,22 @@ def test_graph_rejects_missing_or_invalid_horizon_before_constructing_clients(mo
     monkeypatch.setattr(trading_graph, "create_tier_client", lambda *a, **k: pytest.fail("Client constructed"))
     config = {**DEFAULT_CONFIG, **settings}
     with pytest.raises(ValueError, match="Choose an analysis horizon"):
-        trading_graph.TradingAgentsGraph(config=config)
+        trading_graph.FinBotAgentsGraph(config=config)
+
+
+@pytest.mark.parametrize("rounds", [0, 6, True])
+def test_graph_setup_rejects_invalid_research_rounds(rounds):
+    from finbotagents.graph.setup import GraphSetup
+
+    setup = GraphSetup(ScriptedModel(), ScriptedModel(), max_debate_rounds=rounds)
+    with pytest.raises(ValueError, match="max_debate_rounds must be between 1 and 5"):
+        setup.setup_graph()
+
+
+def test_graph_setup_connects_trader_directly_to_portfolio_manager():
+    from finbotagents.graph.setup import GraphSetup
+
+    graph = GraphSetup(ScriptedModel(), ScriptedModel()).setup_graph()
+    assert {(source, target) for source, target in graph.edges if source == "Trader"} == {
+        ("Trader", "Portfolio Manager")
+    }

@@ -198,3 +198,22 @@ def test_actual_production_bundle_applies_cleanly_on_historical_baseline(databas
     assert migrate.run(conn, files, apply=True)["applied"] == expected
     assert migrate.run(conn, files, apply=True)["applied"] == 0
     assert conn.execute(f"SELECT count(*) FROM {migrate.LEDGER}").fetchone()[0] == len(files)
+
+
+def test_consolidated_baseline_requires_legacy_ledger_and_schema_v2(database):
+    conn, _ = database
+    files = [m for m in migrate.load(SOURCE) if m.baseline]
+    migrate.run(conn, files, apply=True)
+    conn.execute('DELETE FROM supabase_migrations.schema_migrations')
+    conn.execute('INSERT INTO supabase_migrations.schema_migrations(version,name) VALUES (%s,%s)',
+                 migrate.CONSOLIDATED_BASELINE)
+    with pytest.raises(ValueError, match='schema v2'):
+        migrate.run(conn, files)
+    conn.execute('CREATE TABLE analysis_backend.schema_revision(singleton boolean primary key, revision integer)')
+    conn.execute('ALTER TABLE analysis_backend.schema_revision ENABLE ROW LEVEL SECURITY')
+    conn.execute('INSERT INTO analysis_backend.schema_revision VALUES (true, 2)')
+    assert migrate.run(conn, files)['status'] == 'checked'
+    assert migrate.run(conn, files, apply=True)['status'] == 'migrated'
+    conn.execute('UPDATE analysis_backend.schema_revision SET revision=1')
+    with pytest.raises(ValueError, match='revision mismatch'):
+        migrate.run(conn, files)

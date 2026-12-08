@@ -1,5 +1,5 @@
-> Schema v2 multi-user rollout: see [manual transition](../transitions/README.md).
-> Automatic production deployment is held until `BACKEND_SCHEMA_VERSION=2`.
+> The migration runner requires schema revision 2. For a database that still
+> needs that revision, see the [manual transition](../transitions/README.md).
 
 # Database delivery
 
@@ -12,20 +12,26 @@ The `production` job covers migrations and application delivery together.
 
 FinBot's `supabase/migrations/` remains canonical. The three historical files in
 `deploy/migrations/` are byte-identical copies, not a complete Supabase bootstrap.
-Their versions/names were verified in the live database's
-`supabase_migrations.schema_migrations` using a read-only transaction.
+The runner verifies their versions and names against
+`supabase_migrations.schema_migrations` before applying any pending changes.
 
-The runner **requires** all three versions with matching names. It never runs
+For historical Supabase histories, the runner requires all three versions with matching names.
+For FinBot's `20261204182623_consolidated_baseline`, it also accepts the
+consolidated history only when all three old records are absent from Supabase
+history, the existing deployment ledger contains all three exact names and
+checksums, and the live backend schema revision is 2. A missing, partial or
+changed ledger fails closed. Other ledger entries must still match Supabase
+history, and pending migrations must be newer than the shared history tip.
+The runner never runs
 their SQL, creates their tables, infers application from table existence, resets
-the database or repairs Supabase history. Missing history requires operator
+the database or repairs Supabase history. Other missing history requires operator
 reconciliation against FinBot. The historical hashes are pinned in the runner.
 This history check is not a proof that the entire live schema is free of drift.
 
 On the first deployment, it creates a private `tradingagents_deploy.migrations`
 checksum ledger and adopts these three verified historical versions. It does not
-reapply them or alter their Supabase history records. No new application-schema
-migration is introduced by this change. Subsequent runs detect changes/removals
-of previously recorded files; fixes always need a new timestamped migration.
+reapply them or alter their Supabase history records. Subsequent runs detect changes or removals of previously recorded files; fixes
+require a new timestamped migration.
 
 ## Adding a migration
 
@@ -76,7 +82,7 @@ does not replace review of expressions, constraints, privileges or lock impact.
 
 - One transaction covers the entire pending batch, the checksum ledger and
   Supabase history inserts. A failed SQL file rolls back the whole new batch.
-- A transaction-scoped advisory lock rejects concurrent TradingAgents migration
+- A transaction-scoped advisory lock rejects concurrent FinBotAgents migration
   runners. Applying also locks the Supabase history table against concurrent
   writers. Coordinate FinBot deployments; the advisory lock is not shared by
   Supabase CLI or arbitrary administrator SQL.
@@ -98,23 +104,17 @@ does not replace review of expressions, constraints, privileges or lock impact.
 
 The one-off non-root, read-only migration container uses only the existing API
 container's settings/CA mounts. It does not receive worker ChatGPT mounts or
-GitHub secrets. No new database credential is created. The existing underlying
-database login is `postgres`; normal application queries already use
-`SET LOCAL ROLE lucrari_analysis_backend`. Migrations intentionally use the
-underlying privileged connection. A separate migration credential and further
-runtime privilege separation are future hardening, not implemented here.
+GitHub secrets. No new database credential is created. Normal application queries use `SET LOCAL ROLE lucrari_analysis_backend`.
+Migrations use the underlying privileged connection; protect and provision that
+credential according to the deployment's access policy.
 
 SQL diagnostics/settings/DSNs are suppressed from deployment output. Only safe
 status, version and count metadata is returned. The ledger schema/table has no
 permissions for `PUBLIC`, `anon`, `authenticated` or the backend role.
 
-The host helper changes in this PR must be installed root-owned as
-`/usr/local/libexec/finbot-tradingagents/versions/<SHA256>.py` before merging. The
-updated restricted SSM document selects that hash-named file and verifies its
-bytes. It falls back to the original helper only when its hash matches, so old
-CD runs remain usable. Installing the versioned helper and updating the document
-does not run migrations or restart application services. Do not remove older
-helpers while a deployment can still reference them.
+Install reviewed host helpers as versioned, root-owned files using the deployment
+procedure. The restricted deployment document verifies the helper hash. Keep
+versions that a deployment or recovery operation may still reference.
 
 ## Verification
 

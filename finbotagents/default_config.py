@@ -1,13 +1,13 @@
 import os
 
-_TRADINGAGENTS_HOME = os.path.join(os.path.expanduser("~"), ".tradingagents")
-_FINBOTAGENTS_HOME = _TRADINGAGENTS_HOME
+_FINBOTAGENTS_HOME = os.path.join(os.path.expanduser("~"), ".finbotagents")
 
 
 def brand_env(name: str, default=None):
-    """Read the new setting first, retaining support for its legacy name."""
-    suffix = name.removeprefix("TRADINGAGENTS_").removeprefix("FINBOTAGENTS_")
-    return os.environ.get("FINBOTAGENTS_" + suffix) or os.environ.get("TRADINGAGENTS_" + suffix) or default
+    """Read a FinBotAgents environment setting."""
+    key = name if name.startswith("FINBOTAGENTS_") else "FINBOTAGENTS_" + name
+    return os.environ.get(key) or default
+
 
 # Single source of truth for env-var → config-key overrides. To expose
 # a new config key for environment-based override, add a row here — no
@@ -15,28 +15,27 @@ def brand_env(name: str, default=None):
 # of the existing default, so users can keep writing plain strings in
 # their .env file.
 _ENV_OVERRIDES = {
-    "TRADINGAGENTS_LLM_PROVIDER":         "llm_provider",
-    "TRADINGAGENTS_DEEP_THINK_LLM":       "deep_think_llm",
-    "TRADINGAGENTS_QUICK_THINK_LLM":      "quick_think_llm",
-    "TRADINGAGENTS_DEEP_THINK_PROVIDER":       "deep_think_provider",
-    "TRADINGAGENTS_QUICK_THINK_PROVIDER":      "quick_think_provider",
-    "TRADINGAGENTS_DEEP_THINK_BACKEND_URL":    "deep_think_backend_url",
-    "TRADINGAGENTS_QUICK_THINK_BACKEND_URL":   "quick_think_backend_url",
-    "TRADINGAGENTS_LLM_BACKEND_URL":      "backend_url",
-    "TRADINGAGENTS_OUTPUT_LANGUAGE":      "output_language",
-    "TRADINGAGENTS_MAX_DEBATE_ROUNDS":    "max_debate_rounds",
-    "TRADINGAGENTS_MAX_RISK_ROUNDS":      "max_risk_discuss_rounds",
-    "TRADINGAGENTS_CHECKPOINT_ENABLED":   "checkpoint_enabled",
-    "TRADINGAGENTS_BENCHMARK_TICKER":     "benchmark_ticker",
-    "TRADINGAGENTS_TEMPERATURE":          "temperature",
-    "TRADINGAGENTS_LLM_MAX_RETRIES":      "llm_max_retries",
-    "TRADINGAGENTS_MAX_TOKENS":           "max_tokens",
+    "FINBOTAGENTS_LLM_PROVIDER":         "llm_provider",
+    "FINBOTAGENTS_DEEP_THINK_LLM":       "deep_think_llm",
+    "FINBOTAGENTS_QUICK_THINK_LLM":      "quick_think_llm",
+    "FINBOTAGENTS_DEEP_THINK_PROVIDER":       "deep_think_provider",
+    "FINBOTAGENTS_QUICK_THINK_PROVIDER":      "quick_think_provider",
+    "FINBOTAGENTS_DEEP_THINK_BACKEND_URL":    "deep_think_backend_url",
+    "FINBOTAGENTS_QUICK_THINK_BACKEND_URL":   "quick_think_backend_url",
+    "FINBOTAGENTS_LLM_BACKEND_URL":      "backend_url",
+    "FINBOTAGENTS_OUTPUT_LANGUAGE":      "output_language",
+    "FINBOTAGENTS_MAX_DEBATE_ROUNDS":    "max_debate_rounds",
+    "FINBOTAGENTS_CHECKPOINT_ENABLED":   "checkpoint_enabled",
+    "FINBOTAGENTS_BENCHMARK_TICKER":     "benchmark_ticker",
+    "FINBOTAGENTS_TEMPERATURE":          "temperature",
+    "FINBOTAGENTS_LLM_MAX_RETRIES":      "llm_max_retries",
+    "FINBOTAGENTS_MAX_TOKENS":           "max_tokens",
     # Provider-specific reasoning/thinking knobs (None = each provider's own
     # default). Settable here for non-interactive runs; the CLI also offers an
     # interactive choice, which is skipped when the matching var is set.
-    "TRADINGAGENTS_GOOGLE_THINKING_LEVEL":   "google_thinking_level",
-    "TRADINGAGENTS_OPENAI_REASONING_EFFORT": "openai_reasoning_effort",
-    "TRADINGAGENTS_ANTHROPIC_EFFORT":        "anthropic_effort",
+    "FINBOTAGENTS_GOOGLE_THINKING_LEVEL":   "google_thinking_level",
+    "FINBOTAGENTS_OPENAI_REASONING_EFFORT": "openai_reasoning_effort",
+    "FINBOTAGENTS_ANTHROPIC_EFFORT":        "anthropic_effort",
 }
 
 
@@ -68,7 +67,7 @@ def _coerce(value: str, reference):
 
 
 def _apply_env_overrides(config: dict) -> dict:
-    """Apply TRADINGAGENTS_* env vars to the config dict in-place."""
+    """Apply FINBOTAGENTS_* env vars to the config dict in-place."""
     for env_var, key in _ENV_OVERRIDES.items():
         raw = brand_env(env_var)
         if raw is None or raw == "":
@@ -81,7 +80,7 @@ def _apply_env_overrides(config: dict) -> dict:
 
 
 def build_default_config() -> dict:
-    """The built-in defaults with the TRADINGAGENTS_* environment folded in.
+    """The built-in defaults with the FINBOTAGENTS_* environment folded in.
 
     Read when the package is imported, as DEFAULT_CONFIG; call it again to see
     the environment as it is now.
@@ -137,7 +136,6 @@ def build_default_config() -> dict:
         "output_language": "English",
         # Debate and discussion settings
         "max_debate_rounds": 1,
-        "max_risk_discuss_rounds": 1,
         "max_recur_limit": 100,
         # News / data fetching parameters
         # Increase for longer lookback strategies or to broaden macro coverage;

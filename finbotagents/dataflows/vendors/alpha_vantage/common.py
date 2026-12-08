@@ -79,7 +79,6 @@ def _make_api_request(function_name: str, params: dict) -> dict | str:
     api_params.update({
         "function": function_name,
         "apikey": api_key,
-        "source": "trading_agents",
     })
 
     # Handle entitlement parameter if present in params or global variable

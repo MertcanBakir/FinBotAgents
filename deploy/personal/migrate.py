@@ -23,6 +23,9 @@ BASELINE = {
     "20261022000000_personal_analysis_auth.sql": "41cc7d7857728c7c0b4e90398f1cb19127b9ea8f2bfa3915b2d8b81c06350893",
     "20261024000000_dynamic_chatgpt_model_catalog.sql": "5cb98ac22540ab2a2a5ff12be31f3ac2ac6c5a7c4c9b8a24869fa77a1c0b9c68",
 }
+# FinBot deliberately replaced the shared migration history with this baseline.
+# Adoption is allowed only for installations already verified by our old ledger.
+CONSOLIDATED_BASELINE = ("20261204182623", "consolidated_baseline")
 LOCK_ID = 710195
 HISTORY = "supabase_migrations.schema_migrations"
 LEDGER = "tradingagents_deploy.migrations"
@@ -138,16 +141,23 @@ def load(directory):
 def plan(migrations, history, ledger):
     """Never infer 'already applied' from table existence or repair remote history."""
     known = {m.version: m for m in migrations}
+    baseline = [m for m in migrations if m.baseline]
+    consolidated = (
+        history.get(CONSOLIDATED_BASELINE[0]) == CONSOLIDATED_BASELINE[1]
+        and len(baseline) == len(BASELINE)
+        and all(ledger.get(m.version) == (m.name, m.checksum) for m in baseline)
+        and all(m.version not in history for m in baseline)
+    )
     for version, (name, checksum) in ledger.items():
         if version not in known or (known[version].name, known[version].checksum) != (name, checksum):
             raise ValueError("Applied migration was removed or changed")
-        if history.get(version) != name:
+        if history.get(version) != name and not (consolidated and known[version].baseline):
             raise ValueError("Migration ledger and Supabase history disagree")
     pending = []
     for migration in migrations:
         version = migration.version
         if migration.baseline:
-            if history.get(version) != migration.name:
+            if history.get(version) != migration.name and not consolidated:
                 raise ValueError("FinBot baseline must already be applied with matching names")
         elif version not in ledger:
             if version in history:
@@ -176,6 +186,10 @@ def run(conn, migrations, *, apply=False):
         exists = conn.execute("SELECT to_regclass(%s)", (LEDGER,)).fetchone()[0]
         ledger = {v: (n, h) for v, n, h in conn.execute(f"SELECT version,name,sha256 FROM {LEDGER}")} if exists else {}
         pending = plan(migrations, history, ledger)
+        if history.get(CONSOLIDATED_BASELINE[0]) == CONSOLIDATED_BASELINE[1] and all(
+            m.version not in history for m in migrations if m.baseline
+        ):
+            require_backend_schema(conn, 2)
         if apply:
             conn.execute("CREATE SCHEMA IF NOT EXISTS tradingagents_deploy")
             conn.execute("REVOKE ALL ON SCHEMA tradingagents_deploy FROM PUBLIC, anon, authenticated, lucrari_analysis_backend")

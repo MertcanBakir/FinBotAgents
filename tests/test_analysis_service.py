@@ -158,7 +158,7 @@ def test_server_config_is_bounded_and_deeply_isolated(
     assert b["data_vendors"] != a["data_vendors"]
     assert before == DEFAULT_CONFIG
     assert a["max_debate_rounds"] == 1
-    assert a["max_risk_discuss_rounds"] == 1
+    assert "max_risk_discuss_rounds" not in a
     assert a["backend_url"] is a["memory_log_path"] is None
     assert a["checkpoint_enabled"] is False
     assert a["results_dir"] != b["results_dir"]
@@ -185,7 +185,7 @@ def test_twelve_cards_rating_action_and_summary_are_distinct(state, request_data
     assert result.final_rating == "Overweight" and result.trade_action == "Buy"
     assert result.quality == "complete"
     assert result.sections[0].content_markdown == "Staged entry."
-    assert result.sections[8].parts["neutral"] == "Neutral evidence"
+    assert result.sections[8].parts == {}
     assert result.sections[7].parts["research_manager"] == "Research-manager rationale"
     output = result.model_dump_json()
     assert "messages" not in output and "user_id" not in output and "backend_url" not in output

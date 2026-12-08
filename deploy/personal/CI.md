@@ -1,7 +1,7 @@
-> Schema v2 multi-user rollout: see [manual transition](../transitions/README.md).
-> Automatic production deployment is held until `BACKEND_SCHEMA_VERSION=2`.
+> Production delivery requires `BACKEND_SCHEMA_VERSION=2`; CI also tests the
+> [schema transition](../transitions/README.md) in disposable databases.
 
-# TradingAgents CI
+# FinBotAgents CI
 
 `.github/workflows/ci.yml` runs for pull requests, pushes to `main` and version
 branches, and manual dispatches. It does not publish images or deploy to AWS.
@@ -14,7 +14,7 @@ separate [opt-in CD pipeline](CD.md); CI itself never requests AWS credentials.
 - **tests**: the non-integration suite with `dev,backend` dependencies on Python
   3.11–3.14, plus a Python 3.12 run in the America/New_York time zone.
 - **clean-install smoke**: builds the wheel, installs it in a fresh environment
-  without extras, then checks dependencies, imports, and `tradingagents --help`
+  without extras, then checks dependencies, imports, and `finbotagents --help`
   from outside the checkout.
 - **ruff**: checks the entire repository.
 - **production image (ARM64)**: builds the `Dockerfile.worker` test runner, then
@@ -26,7 +26,7 @@ separate [opt-in CD pipeline](CD.md); CI itself never requests AWS credentials.
 - **database migration acceptance (PostgreSQL 17)**: validates the image migration
   manifest and exercises real transactional delivery against disposable loopback
   databases. Also runs hosted backend integration tests against the versioned
-  TradingAgents migrations and a minimal platform fixture. See [MIGRATIONS.md](MIGRATIONS.md).
+  FinBotAgents migrations and a minimal platform fixture. See [MIGRATIONS.md](MIGRATIONS.md).
 - **coverage report**: combines line and branch coverage from the Python 3.13 UTC
   and PostgreSQL jobs. The workflow summary shows combined totals and changed-line
   coverage on PRs, counting partially covered branches as uncovered. The `coverage-reports` artifact contains HTML, XML and Markdown.
@@ -82,7 +82,7 @@ GitHub uses the native `ubuntu-24.04-arm` runner.
 
 The default Python matrix excludes integration tests. The PostgreSQL 17 CI job
 runs the migration, provider connection and hosted backend suites. Hosted tests
-use the versioned TradingAgents migration copies and schema transition with a
+use the versioned FinBotAgents migration copies and schema transition with a
 minimal synthetic Auth, Storage and instrument schema. This exercises the real
 backend SQL without accessing a live Supabase project or the private FinBot repo.
 

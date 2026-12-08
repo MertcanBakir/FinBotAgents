@@ -13,8 +13,7 @@ import pytest
 from finbotagents.reporting import write_report_tree
 
 SETTINGS = {"version": "1.2.3", "llm_provider": "openai", "deep_think_llm": "gpt-6-sol",
-            "quick_think_llm": "gpt-6-luna", "analysts": ["market", "news"], "max_debate_rounds": 1,
-            "max_risk_discuss_rounds": 1, "data_vendors": {"core_stock_apis": "yfinance"}}
+            "quick_think_llm": "gpt-6-luna", "analysts": ["market", "news"], "max_debate_rounds": 1, "data_vendors": {"core_stock_apis": "yfinance"}}
 
 
 def _state(**overrides):

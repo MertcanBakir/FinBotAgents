@@ -58,11 +58,11 @@ def _state(ticker, final="评级: 买入"):
 
 
 def _bare_graph(tmp_path):
-    from finbotagents.graph.trading_graph import TradingAgentsGraph
+    from finbotagents.graph.trading_graph import FinBotAgentsGraph
 
-    graph = object.__new__(TradingAgentsGraph)
+    graph = object.__new__(FinBotAgentsGraph)
     graph.config = {"results_dir": str(tmp_path), "llm_provider": "openai", "deep_think_llm": "d",
-                    "quick_think_llm": "q", "max_debate_rounds": 1, "max_risk_discuss_rounds": 1,
+                    "quick_think_llm": "q", "max_debate_rounds": 1,
                     "output_language": "English", "data_vendors": {}, "tool_vendors": {}}
     graph.selected_analysts = ("market",)
     return graph

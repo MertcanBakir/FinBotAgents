@@ -50,9 +50,8 @@ def get_user_selections(flags=None):
 
 
 def depth_from_env() -> bool:
-    """Both round counts come from the environment, so the depth question is skipped."""
-    return bool(brand_env("TRADINGAGENTS_MAX_DEBATE_ROUNDS")
-                and brand_env("TRADINGAGENTS_MAX_RISK_ROUNDS"))
+    """The research round count from the environment skips the depth question."""
+    return bool(brand_env("FINBOTAGENTS_MAX_DEBATE_ROUNDS"))
 
 
 def unattended_gaps(flags) -> list[str]:
@@ -60,13 +59,13 @@ def unattended_gaps(flags) -> list[str]:
     env = brand_env
     gaps = [f"--{name}" for name in ("ticker", "date", "horizon", "analysts") if flags.get(name) is None]
     gaps += [f"--{name} or --no-{name}" for name in ("save", "show") if flags.get(name) is None]
-    if not env("TRADINGAGENTS_OUTPUT_LANGUAGE"):
+    if not env("FINBOTAGENTS_OUTPUT_LANGUAGE"):
         gaps.append("FINBOTAGENTS_OUTPUT_LANGUAGE")
     if not depth_from_env():
-        gaps.append("FINBOTAGENTS_MAX_DEBATE_ROUNDS and FINBOTAGENTS_MAX_RISK_ROUNDS")
-    if not env("TRADINGAGENTS_LLM_PROVIDER"):
+        gaps.append("FINBOTAGENTS_MAX_DEBATE_ROUNDS")
+    if not env("FINBOTAGENTS_LLM_PROVIDER"):
         gaps.append("FINBOTAGENTS_LLM_PROVIDER")
-    if not (env("TRADINGAGENTS_QUICK_THINK_LLM") or env("TRADINGAGENTS_DEEP_THINK_LLM")):
+    if not (env("FINBOTAGENTS_QUICK_THINK_LLM") or env("FINBOTAGENTS_DEEP_THINK_LLM")):
         gaps.append("FINBOTAGENTS_QUICK_THINK_LLM or FINBOTAGENTS_DEEP_THINK_LLM")
     return gaps
 
@@ -85,7 +84,7 @@ def _check_tier_providers(main_provider: str, backend_url: str | None = None) ->
         provider = (DEFAULT_CONFIG.get(f"{tier}_think_provider") or main_provider).lower()
         on_main = provider == main_provider.lower()
         if not on_main:
-            variable = f"TRADINGAGENTS_{tier.upper()}_THINK_LLM"
+            variable = f"FINBOTAGENTS_{tier.upper()}_THINK_LLM"
             if not brand_env(variable):
                 console.print(f"[red]The {tier} tier runs on {provider}; set {variable} to one of its models.[/red]")
                 raise typer.Exit(code=1)
@@ -120,7 +119,7 @@ def _prompt_selections(prefs, flags):
     welcome_content = f"{welcome_ascii}\n"
     welcome_content += "[bold green]FinBotAgents: Lucrari analysis CLI[/bold green]\n\n"
     welcome_content += "[bold]Workflow Steps:[/bold]\n"
-    welcome_content += "I. Analyst Team → II. Research Team → III. Trader → IV. Risk Management → V. Portfolio Management\n\n"
+    welcome_content += "I. Analyst Team → II. Research Team → III. Trader → IV. Portfolio Management\n\n"
     welcome_content += (
         "[dim]FinBotAgents · Based on TradingAgents[/dim]"
     )
@@ -200,8 +199,8 @@ def _prompt_selections(prefs, flags):
         analysis_horizon = get_analysis_horizon()
     console.print(f"[green]✓ Analysis horizon:[/green] {HORIZON_LABELS[analysis_horizon]['en']}")
 
-    # Step 4: Output language (skipped when set via TRADINGAGENTS_OUTPUT_LANGUAGE)
-    if brand_env("TRADINGAGENTS_OUTPUT_LANGUAGE"):
+    # Step 4: Output language (skipped when set via FINBOTAGENTS_OUTPUT_LANGUAGE)
+    if brand_env("FINBOTAGENTS_OUTPUT_LANGUAGE"):
         output_language = DEFAULT_CONFIG["output_language"]
         console.print(
             f"[green]✓ Output language from environment:[/green] {output_language}"
@@ -234,20 +233,19 @@ def _prompt_selections(prefs, flags):
     if depth_from_env() and (not (sys.stdin and sys.stdin.isatty()) or not unattended_gaps(flags)):
         selected_research_depth = DEFAULT_CONFIG["max_debate_rounds"]
         console.print(
-            f"Research rounds from environment: {DEFAULT_CONFIG['max_debate_rounds']} debate / "
-            f"{DEFAULT_CONFIG['max_risk_discuss_rounds']} risk"
+            f"Research rounds from environment: {DEFAULT_CONFIG['max_debate_rounds']}"
         )
     else:
         console.print(create_question_box(
-            "Step 6: Research Depth", "Select the number of research and risk discussion rounds"
+            "Step 6: Research Depth", "Select the number of research discussion rounds"
         ))
         selected_research_depth = select_research_depth(prefs.get("research_depth", 1))
 
-    # Step 7: LLM Provider (skipped when set via TRADINGAGENTS_LLM_PROVIDER).
-    # The backend URL comes from TRADINGAGENTS_LLM_BACKEND_URL when set,
+    # Step 7: LLM Provider (skipped when set via FINBOTAGENTS_LLM_PROVIDER).
+    # The backend URL comes from FINBOTAGENTS_LLM_BACKEND_URL when set,
     # otherwise the provider's default endpoint — the same value the menu
     # would have picked.
-    provider_from_env = bool(brand_env("TRADINGAGENTS_LLM_PROVIDER"))
+    provider_from_env = bool(brand_env("FINBOTAGENTS_LLM_PROVIDER"))
     if provider_from_env:
         selected_llm_provider = DEFAULT_CONFIG["llm_provider"].lower()
         backend_url = resolve_backend_url(
@@ -289,7 +287,7 @@ def _prompt_selections(prefs, flags):
     _check_tier_providers(selected_llm_provider, backend_url)
 
     # Step 8: Thinking agents (skipped when either model is set via environment)
-    if brand_env("TRADINGAGENTS_QUICK_THINK_LLM") or brand_env("TRADINGAGENTS_DEEP_THINK_LLM"):
+    if brand_env("FINBOTAGENTS_QUICK_THINK_LLM") or brand_env("FINBOTAGENTS_DEEP_THINK_LLM"):
         selected_shallow_thinker = DEFAULT_CONFIG["quick_think_llm"]
         selected_deep_thinker = DEFAULT_CONFIG["deep_think_llm"]
         console.print(
@@ -311,7 +309,7 @@ def _prompt_selections(prefs, flags):
         )
 
     # Step 9: Provider-specific reasoning/thinking configuration. Each knob is
-    # settable via its TRADINGAGENTS_* env var; when that var is set (or the
+    # settable via its FINBOTAGENTS_* env var; when that var is set (or the
     # provider itself came from env) the prompt is skipped and the configured
     # value is used — same env-precedence rule as the steps above. None = each
     # provider's own default.
@@ -326,19 +324,19 @@ def _prompt_selections(prefs, flags):
         anthropic_effort = DEFAULT_CONFIG["anthropic_effort"]
     elif provider_lower == "google":
         thinking_level = thinking_value_or_prompt(
-            "TRADINGAGENTS_GOOGLE_THINKING_LEVEL", "google_thinking_level",
+            "FINBOTAGENTS_GOOGLE_THINKING_LEVEL", "google_thinking_level",
             "Gemini thinking mode", "Step 9: Thinking Mode",
             "Configure Gemini thinking mode", ask_gemini_thinking_config,
         )
     elif provider_lower in REASONING_EFFORT_PROVIDERS:
         reasoning_effort = thinking_value_or_prompt(
-            "TRADINGAGENTS_OPENAI_REASONING_EFFORT", "openai_reasoning_effort",
+            "FINBOTAGENTS_OPENAI_REASONING_EFFORT", "openai_reasoning_effort",
             "Reasoning effort", "Step 9: Reasoning Effort",
             "Configure OpenAI reasoning effort level", ask_openai_reasoning_effort,
         )
     elif provider_lower == "anthropic":
         anthropic_effort = thinking_value_or_prompt(
-            "TRADINGAGENTS_ANTHROPIC_EFFORT", "anthropic_effort",
+            "FINBOTAGENTS_ANTHROPIC_EFFORT", "anthropic_effort",
             "Claude effort", "Step 9: Effort Level",
             "Configure Claude effort level", ask_anthropic_effort,
         )

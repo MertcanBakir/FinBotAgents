@@ -34,7 +34,6 @@ def build_graph_config(request: AnalysisRequest, settings: ServiceSettings, work
         quick_think_backend_url=None,
         deep_think_backend_url=None,
         max_debate_rounds=settings.max_debate_rounds,
-        max_risk_discuss_rounds=1,
         max_recur_limit=100,
         llm_max_retries=settings.llm_max_retries,
         max_tokens=None,

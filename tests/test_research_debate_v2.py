@@ -168,3 +168,21 @@ def test_later_objection_targets_opposing_thesis_with_own_prior_objections(side,
     assert "prioritize a decision-relevant claim" in prompt
     assert "material unresolved point" in prompt
     assert "no additional important objection" in prompt
+
+
+def test_render_debate_uses_turkish_headings():
+    from finbotagents.dataflows.config import run_config
+
+    debate = {
+        "bull_initial": "bull thesis", "bear_initial": "bear thesis",
+        "bull_response": "bull objection", "bear_response": "bear objection",
+        "bull_update": "bull update", "bear_update": "bear update",
+    }
+    with run_config({"output_language": "Turkish"}):
+        rendered = render_debate(debate)
+    bull = rendered["bull_history"]
+    assert "### İlk tez\n\nbull thesis" in bull
+    assert "### 1. Bear'ın itirazı\n\nbear objection" in bull
+    assert "### 1. Bull'un görüşündeki değişiklik\n\nbull update" in bull
+    assert "### 1. Bull'un itirazı\n\nbull objection" in rendered["bear_history"]
+    assert "### 1. Bear'ın görüşündeki değişiklik\n\nbear update" in rendered["bear_history"]

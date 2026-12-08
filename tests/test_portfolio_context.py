@@ -121,12 +121,11 @@ def test_load_reads_a_valid_file(tmp_path):
 
 def _bare_graph(tmp_path):
     from finbotagents.graph.propagation import Propagator
-    from finbotagents.graph.trading_graph import TradingAgentsGraph
+    from finbotagents.graph.trading_graph import FinBotAgentsGraph
     from finbotagents.memory import TradingMemoryLog
 
-    graph = object.__new__(TradingAgentsGraph)
-    graph.config = {"analysis_horizon": "medium_3m", "memory_log_path": str(tmp_path / "m.md"), "max_debate_rounds": 1,
-                    "max_risk_discuss_rounds": 1}
+    graph = object.__new__(FinBotAgentsGraph)
+    graph.config = {"analysis_horizon": "medium_3m", "memory_log_path": str(tmp_path / "m.md"), "max_debate_rounds": 1}
     graph.memory_log = TradingMemoryLog(graph.config)
     graph.propagator = Propagator()
     graph.selected_analysts = ["market"]
@@ -157,9 +156,6 @@ def test_checkpoint_signature_changes_with_the_portfolio(tmp_path):
 @pytest.mark.parametrize("module, factory", [
     ("finbotagents.agents.trader.trader", "create_trader"),
     ("finbotagents.agents.managers.portfolio_manager", "create_portfolio_manager"),
-    ("finbotagents.agents.risk_mgmt.aggressive_debator", "create_aggressive_debator"),
-    ("finbotagents.agents.risk_mgmt.conservative_debator", "create_conservative_debator"),
-    ("finbotagents.agents.risk_mgmt.neutral_debator", "create_neutral_debator"),
 ])
 def test_decision_agents_see_the_portfolio(module, factory, monkeypatch):
     """The prompt each decision agent sends carries the portfolio block."""

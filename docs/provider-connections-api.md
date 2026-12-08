@@ -1,8 +1,6 @@
 # Provider connections API — backend schema v2
 
-Backend contract for the frontend implementer. This PR contains no frontend changes.
-The feature is not live until the manual transition in
-[`../deploy/transitions/README.md`](../deploy/transitions/README.md) is completed.
+Backend contract for clients that manage provider connections and submit analyses.
 
 ## Identity and access
 
@@ -11,8 +9,7 @@ The backend verifies the token online with Supabase; it derives the user ID and
 never accepts a user ID or an administrative role from the request body.
 
 Any registered, non-anonymous Supabase user with a valid session can use API-key
-connections without per-user configuration. The configured personal owner may
-continue using their existing anonymous session.
+connections without per-user configuration. The configured personal owner may also use an anonymous authenticated session.
 
 The personal ChatGPT session belongs only to `personal_user_id`. Other users
 cannot see its model catalog or start a personal ChatGPT analysis (403).
@@ -37,14 +34,14 @@ The owner can also use their own API-key connections.
 ```
 
 `allowed_models` in trusted server settings is the model allowlist. Do not show
-all upstream CLI models as if they were enabled on this backend. Operators can
+all local CLI models as if they were enabled on this backend. Operators can
 configure any supported simple API-key provider: `openai`, `anthropic`, `google`,
 `xai`, `deepseek`, `qwen`, `qwen-cn`, `glm`, `glm-cn`, `minimax`, `minimax-cn`,
 `openrouter`, `mistral`, `kimi`, `groq`, `nvidia`. The user only supplies keys for
 providers they choose; one connection may serve both tiers.
 
 Models remain subject to the user's provider account access and API billing.
-This release does not query a per-user model catalog or permit arbitrary model
+API-key mode does not query a per-user model catalog or permit arbitrary model
 IDs/endpoints from the request. A server model allowlist is not proof of account
 entitlement. Azure, Bedrock and arbitrary OpenAI-compatible endpoints are
 outside this credential contract.
@@ -107,12 +104,11 @@ the same connection, different providers, or different connections to the same
 provider. Each model client receives its own selected credential; it does not
 fall back to another user's or server environment key.
 
-The new API-key contract rejects top-level `connection_id`, `quick_model`,
-`deep_model`, raw keys, user IDs and custom endpoint/configuration fields. It
-replaces the old single-connection API-key body. Job and bindings commit together;
-there is no legacy-job conversion or silent fallback when bindings are missing.
+The API-key contract rejects top-level `connection_id`, `quick_model`,
+`deep_model`, raw keys, user IDs and custom endpoint/configuration fields. Job
+and model bindings commit together; missing bindings do not trigger a fallback.
 
-The existing owner-only personal ChatGPT body remains:
+The owner-only personal ChatGPT request body is:
 
 ```json
 {
@@ -124,7 +120,7 @@ The existing owner-only personal ChatGPT body remains:
 ```
 
 It contains no `models` or connection IDs. Mixing personal ChatGPT with API-key
-providers within one analysis is deliberately unsupported in this release.
+providers within one analysis is not supported.
 
 
 In the analysis form, ask for the horizon immediately after the analysis date.
@@ -137,12 +133,12 @@ Both authentication modes require `request.analysis_horizon`:
 | `long_12m` | Uzun (12 ay) |
 
 Missing or unsupported values return HTTP 422 with `INVALID_REQUEST`.
-New jobs and reports include `analysis_horizon`.
+Jobs and reports include `analysis_horizon`.
 
 202 returns job metadata. `GET /v1/analyses`, `GET /v1/analyses/{id}` and
-`GET /v1/analyses/{id}/report` remain owner-scoped. Job metadata includes
+`GET /v1/analyses/{id}/report` are owner-scoped. Job metadata includes
 `auth_type` and safe `models` provider/model snapshots, never credentials.
-Follow the existing response for status/stage/finished timestamps and error code.
+Use the response fields for status, stage, finished timestamps and error code.
 The chosen model snapshot and binding identities cannot be changed after creation.
 
 Retried submission with the same idempotency key and same parsed payload returns
@@ -179,4 +175,4 @@ Errors use `{"error":{"code":"...","retryable":false}}`:
 For asynchronous failures, inspect the job's `error_code` as well as its terminal
 status. Model-list verification and unit tests do not guarantee funded provider
 access. Real paid model tests require separately supplied test credentials and
-explicit authorization; none are part of this PR's CI.
+explicit authorization; none are required by the offline unit suite.

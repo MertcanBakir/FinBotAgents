@@ -1,10 +1,8 @@
 # News and Macro analysts
 
-New analyses select `market`, `macro`, `news`, and `fundamentals`. The former
-`social` selection is no longer accepted by the CLI or analysis API. Clients
-that explicitly send an analyst list must update it before deploying this change.
+Analyses can select `market`, `macro`, `news`, and `fundamentals`.
 
-News collects company news once, sector-only headlines, reported insider sales,
+News collects company and sector headlines, reported insider sales, and
 StockTwits messages. Company news and social evidence request
 the trailing 30 calendar days. Macro collects six FRED series and global macro
 headlines. Independent fetches run concurrently; each analyst invokes its model
@@ -50,6 +48,5 @@ Exact duplicate transaction records are collapsed. Company and sector news are
 deduplicated together by canonical URL or publisher/title/date, keeping the
 richest copy. Distinct reporting about the same event remains available.
 
-The graph writes `macro_report` instead of `sentiment_report`; the service section
-code is `macro`. Research and risk agents consume the macro report and the combined
-news report. Existing saved HTML/Markdown files are unchanged. The former standalone sentiment module, schema and unused post classifier have been removed.
+The graph publishes `macro_report`, and the service section code is `macro`.
+Research agents consume the macro report and the combined news report.
