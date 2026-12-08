@@ -76,7 +76,5 @@ With that configuration `scope` is `host`, covering all EC2 workloads rather tha
 just the API container. Without it the default is `/proc` with `scope: system`;
 do not label that as verified EC2-host data in the frontend.
 
-The image and updated Compose configuration both need deployment for these
-changes to work on EC2. No deployment is performed by this change. A stopped or
-unreachable EC2 cannot answer this endpoint; the frontend should show an
-unreachable state on request failure instead of displaying old numbers as live.
+An unreachable host cannot answer this endpoint; show an unreachable state
+instead of displaying old measurements as live.

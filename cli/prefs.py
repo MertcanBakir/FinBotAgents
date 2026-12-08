@@ -25,7 +25,7 @@ from cli.prompts import LISTED_LIVE, _llm_provider_table, filter_analysts_for_as
 from finbotagents.dataflows.files import replace_file
 from finbotagents.llm_clients.model_catalog import get_model_options
 
-_PREFS_PATH = Path(os.path.expanduser("~")) / ".tradingagents" / "cli_prefs.json"
+_PREFS_PATH = Path(os.path.expanduser("~")) / ".finbotagents" / "cli_prefs.json"
 
 REMEMBERED = (
     "output_language", "analysts", "research_depth", "llm_provider",

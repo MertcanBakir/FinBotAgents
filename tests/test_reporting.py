@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from finbotagents.graph.trading_graph import TradingAgentsGraph
+from finbotagents.graph.trading_graph import FinBotAgentsGraph
 from finbotagents.reporting import write_report_tree
 
 
@@ -23,8 +23,7 @@ def _state():
 
 
 SETTINGS = {"version": "0.5.2", "llm_provider": "openai", "deep_think_llm": "gpt-6-sol",
-            "quick_think_llm": "gpt-6-luna", "analysts": ["market", "news"], "max_debate_rounds": 1,
-            "max_risk_discuss_rounds": 2, "data_vendors": {"core_stock_apis": "yfinance"}}
+            "quick_think_llm": "gpt-6-luna", "analysts": ["market", "news"], "max_debate_rounds": 1, "data_vendors": {"core_stock_apis": "yfinance"}}
 
 
 @pytest.mark.unit
@@ -44,7 +43,7 @@ def test_write_report_tree_creates_files(tmp_path):
 @pytest.mark.unit
 def test_save_reports_explicit_path(tmp_path):
     graph = SimpleNamespace(run_settings=lambda: SETTINGS)
-    out = TradingAgentsGraph.save_reports(graph, _state(), "AAPL", save_path=tmp_path)
+    out = FinBotAgentsGraph.save_reports(graph, _state(), "AAPL", save_path=tmp_path)
     assert (tmp_path / "complete_report.md").exists()
     assert out == tmp_path / "complete_report.md"
 
@@ -54,7 +53,7 @@ def test_save_reports_explicit_path(tmp_path):
 def test_save_reports_replaces_previous_run_sections(tmp_path, empty_value):
     graph = SimpleNamespace(run_settings=lambda: SETTINGS)
     first = dict(_state(), trade_date="2026-09-22")
-    TradingAgentsGraph.save_reports(graph, first, "AAPL", save_path=tmp_path)
+    FinBotAgentsGraph.save_reports(graph, first, "AAPL", save_path=tmp_path)
     (tmp_path / "notes.md").write_text("User notes", encoding="utf-8")
     (tmp_path / "1_analysts" / "notes.md").write_text("Analyst notes", encoding="utf-8")
 
@@ -64,7 +63,7 @@ def test_save_reports_replaces_previous_run_sections(tmp_path, empty_value):
         "news_report": empty_value,
         "investment_debate_state": {"bull_history": empty_value},
     }
-    out = TradingAgentsGraph.save_reports(graph, second, "AAPL", save_path=tmp_path)
+    out = FinBotAgentsGraph.save_reports(graph, second, "AAPL", save_path=tmp_path)
 
     assert (tmp_path / "1_analysts" / "market.md").read_text() == "NEW MARKET"
     for filename in (
@@ -91,7 +90,7 @@ def test_empty_report_removes_previous_sections_and_disabled_html(tmp_path):
 
 @pytest.mark.unit
 def test_save_reports_defaults_under_results_dir(tmp_path):
-    graph = object.__new__(TradingAgentsGraph)
+    graph = object.__new__(FinBotAgentsGraph)
     graph.config = {"results_dir": str(tmp_path)}
     graph.run_settings = lambda: SETTINGS
     out = graph.save_reports(_state(), "AAPL")
@@ -112,18 +111,18 @@ def test_the_report_names_the_analysis_date_and_what_produced_it(tmp_path):
     assert "0.5.2" not in header
     assert "openai, deep gpt-6-sol, quick gpt-6-luna" in header
     assert "Analysts: market, news" in header
-    assert "research debate rounds 1, risk debate rounds 2" in header
+    assert "research debate rounds 1" in header
     assert "core_stock_apis yfinance" in header
 
 
 @pytest.mark.unit
 def test_run_settings_record_the_run_without_endpoints_or_paths():
-    from finbotagents.graph.trading_graph import TradingAgentsGraph
+    from finbotagents.graph.trading_graph import FinBotAgentsGraph
 
-    graph = object.__new__(TradingAgentsGraph)
+    graph = object.__new__(FinBotAgentsGraph)
     graph.selected_analysts = ("market", "news")
     graph.config = {"llm_provider": "openai", "deep_think_llm": "gpt-6-sol", "quick_think_llm": "gpt-6-luna",
-                    "max_debate_rounds": 1, "max_risk_discuss_rounds": 1, "output_language": "English",
+                    "max_debate_rounds": 1, "output_language": "English",
                     "data_vendors": {"core_stock_apis": "yfinance"}, "tool_vendors": {},
                     "backend_url": "https://user:secret@relay.example/v1", "results_dir": "/home/me/results"}
 
@@ -143,9 +142,9 @@ def test_a_partial_settings_dict_still_writes_the_report(tmp_path):
 @pytest.mark.unit
 def test_run_settings_name_the_version_of_the_running_code():
     import finbotagents
-    from finbotagents.graph.trading_graph import TradingAgentsGraph
+    from finbotagents.graph.trading_graph import FinBotAgentsGraph
 
-    graph = object.__new__(TradingAgentsGraph)
+    graph = object.__new__(FinBotAgentsGraph)
     graph.selected_analysts, graph.config = ("market",), {}
     assert graph.run_settings()["version"] == finbotagents.__version__
 

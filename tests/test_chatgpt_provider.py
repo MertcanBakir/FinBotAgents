@@ -119,7 +119,7 @@ def test_a_signed_in_plan_is_named_before_the_run(signed_in, capsys):
 def _expired(monkeypatch):
     def refuse():
         raise chatgpt_auth.ChatGPTAuthError("Your ChatGPT sign-in could not be renewed (invalid_grant); "
-                                            "run `tradingagents login chatgpt` again.")
+                                            "run `finbotagents login chatgpt` again.")
     monkeypatch.setattr(chatgpt_auth, "access_token", refuse)
 
 
@@ -129,7 +129,7 @@ def test_an_unattended_run_with_a_dead_sign_in_says_how_to_sign_in(monkeypatch, 
     monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: False))
     with pytest.raises(typer.Exit):
         prompts.ensure_signed_in("chatgpt")
-    assert "tradingagents login chatgpt" in " ".join(capsys.readouterr().out.split())
+    assert "finbotagents login chatgpt" in " ".join(capsys.readouterr().out.split())
 
 
 @pytest.mark.unit
@@ -148,7 +148,7 @@ def test_an_interactive_run_signs_in_again_through_the_login_command(monkeypatch
 def test_each_tier_s_provider_is_signed_in_or_keyed(monkeypatch):
     monkeypatch.setitem(selections.DEFAULT_CONFIG, "quick_think_provider", "chatgpt")
     monkeypatch.setitem(selections.DEFAULT_CONFIG, "deep_think_provider", None)
-    monkeypatch.setenv("TRADINGAGENTS_QUICK_THINK_LLM", "gpt-5.5")
+    monkeypatch.setenv("FINBOTAGENTS_QUICK_THINK_LLM", "gpt-5.5")
     signed, keyed = [], []
     monkeypatch.setattr(selections, "ensure_signed_in", signed.append)
     monkeypatch.setattr(selections, "ensure_api_key", keyed.append)
@@ -220,7 +220,7 @@ def test_a_plan_pointed_at_another_endpoint_stops_before_the_run(monkeypatch, ca
     monkeypatch.setitem(selections.DEFAULT_CONFIG, "quick_think_provider", tier_provider)
     monkeypatch.setitem(selections.DEFAULT_CONFIG, "quick_think_backend_url", tier_url)
     monkeypatch.setitem(selections.DEFAULT_CONFIG, "deep_think_provider", None)
-    monkeypatch.setenv("TRADINGAGENTS_QUICK_THINK_LLM", "gpt-6-luna")
+    monkeypatch.setenv("FINBOTAGENTS_QUICK_THINK_LLM", "gpt-6-luna")
     monkeypatch.setattr(selections, "ensure_signed_in", lambda p: pytest.fail("checked the sign-in first"))
     with pytest.raises(typer.Exit):
         selections._check_tier_providers(main, backend_url)

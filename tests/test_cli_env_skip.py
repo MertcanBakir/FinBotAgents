@@ -1,6 +1,6 @@
 """Tests for env-driven CLI behavior (#897, #873).
 
-The config-layer override (TRADINGAGENTS_* -> DEFAULT_CONFIG) is covered by
+The config-layer override (FINBOTAGENTS_* -> DEFAULT_CONFIG) is covered by
 test_env_overrides.py. These tests cover the CLI layer: an env-configured
 provider/model/language must skip its interactive prompt and use the value.
 """
@@ -32,11 +32,11 @@ class TestCliSkipsPromptsFromEnv(unittest.TestCase):
     def test_env_config_skips_llm_prompts(self):
 
         env = {
-            "TRADINGAGENTS_LLM_PROVIDER": "openai",
-            "TRADINGAGENTS_DEEP_THINK_LLM": "kimi-k2.5",
-            "TRADINGAGENTS_QUICK_THINK_LLM": "deepseek-v4-pro",
-            "TRADINGAGENTS_LLM_BACKEND_URL": "https://opencode.ai/zen/go/v1",
-            "TRADINGAGENTS_OUTPUT_LANGUAGE": "Japanese",
+            "FINBOTAGENTS_LLM_PROVIDER": "openai",
+            "FINBOTAGENTS_DEEP_THINK_LLM": "kimi-k2.5",
+            "FINBOTAGENTS_QUICK_THINK_LLM": "deepseek-v4-pro",
+            "FINBOTAGENTS_LLM_BACKEND_URL": "https://opencode.ai/zen/go/v1",
+            "FINBOTAGENTS_OUTPUT_LANGUAGE": "Japanese",
         }
         fake_cfg = dict(cli_selections.DEFAULT_CONFIG)
         fake_cfg.update({
@@ -82,11 +82,10 @@ class TestResearchDepthSkippedFromEnv(unittest.TestCase):
     def test_depth_prompt_remains_visible_with_round_envs(self):
 
         env = {
-            "TRADINGAGENTS_MAX_DEBATE_ROUNDS": "2",
-            "TRADINGAGENTS_MAX_RISK_ROUNDS": "4",
+            "FINBOTAGENTS_MAX_DEBATE_ROUNDS": "2",
         }
         fake_cfg = dict(cli_selections.DEFAULT_CONFIG)
-        fake_cfg.update({"max_debate_rounds": 2, "max_risk_discuss_rounds": 4})
+        fake_cfg.update({"max_debate_rounds": 2})
 
         with mock.patch.dict(os.environ, env, clear=False), \
              mock.patch.object(cli_selections.sys.stdin, "isatty", return_value=True), \
@@ -113,7 +112,7 @@ class TestResearchDepthSkippedFromEnv(unittest.TestCase):
 class TestReasoningEffortSkippedFromEnv(unittest.TestCase):
     def test_effort_env_skips_step8_prompt(self):
 
-        env = {"TRADINGAGENTS_OPENAI_REASONING_EFFORT": "high"}
+        env = {"FINBOTAGENTS_OPENAI_REASONING_EFFORT": "high"}
         fake_cfg = dict(cli_selections.DEFAULT_CONFIG)
         fake_cfg.update({"openai_reasoning_effort": "high"})
 

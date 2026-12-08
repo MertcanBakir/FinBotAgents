@@ -15,12 +15,12 @@ OLD = "tradingagents.service.backend.runtime"
 NEW = "finbotagents.service.backend.runtime"
 
 
-def test_compose_transition_changes_only_the_three_runtime_references():
-    original = (f"api: {OLD}:application\nworker: {OLD}\nmaintenance: {OLD}\n"
+def test_compose_accepts_only_finbotagents_runtime():
+    original = (f"api: {NEW}:application\nworker: {NEW}\nmaintenance: {NEW}\n"
                 "other: unchanged\n")
-    updated = host.transition_compose(original)
-    assert updated == original.replace(OLD, NEW)
-    assert host.transition_compose(updated) == updated
+    assert host.transition_compose(original) == original
+    with pytest.raises(host.DeploymentError):
+        host.transition_compose(original.replace(NEW, OLD))
 
 
 @pytest.mark.parametrize("text", ["nothing", OLD, OLD * 4, NEW + OLD * 3])
@@ -31,16 +31,16 @@ def test_compose_transition_rejects_unexpected_layout(text):
 
 def test_compose_validation_checks_only_the_three_expected_entrypoints():
     config = {"services": {
-        "api": {"entrypoint": ["uvicorn", OLD + ":application", "--factory"], "environment": {"TEST": "v"}},
-        "worker": {"entrypoint": ["python", "-m", OLD], "command": ["serve-worker"]},
-        "maintenance": {"entrypoint": ["python", "-m", OLD], "command": ["maintain"]},
+        "api": {"entrypoint": ["uvicorn", NEW + ":application", "--factory"], "environment": {"TEST": "v"}},
+        "worker": {"entrypoint": ["python", "-m", NEW], "command": ["serve-worker"]},
+        "maintenance": {"entrypoint": ["python", "-m", NEW], "command": ["maintain"]},
         "edge": {"image": "caddy:2"},
     }}
     expected = host.expected_compose_transition(config)
     assert expected["services"]["api"]["entrypoint"][1] == NEW + ":application"
     assert expected["services"]["worker"]["entrypoint"][-1] == NEW
     assert expected["services"]["edge"] == config["services"]["edge"]
-    assert config["services"]["api"]["entrypoint"][1] == OLD + ":application"
+    assert config["services"]["api"]["entrypoint"][1] == NEW + ":application"
 
 
 @pytest.mark.parametrize("entrypoint", [None, ["python", "-m", "unexpected"], [OLD, OLD]])
@@ -55,7 +55,7 @@ def test_real_compose_config_only_changes_expected_entrypoints(tmp_path):
     if not docker or subprocess.run([docker, "compose", "version"], capture_output=True).returncode:
         pytest.skip("Docker Compose is not available")
     source = Path(__file__).resolve().parents[1] / "compose.personal.yml"
-    original = source.read_text().replace(NEW, OLD)
+    original = source.read_text()
     compose = tmp_path / "compose.yml"
     env_file = tmp_path / "env"
     env_file.write_text("LUCRARI_IMAGE=example.invalid/finbot:test\n"
@@ -71,7 +71,7 @@ def test_real_compose_config_only_changes_expected_entrypoints(tmp_path):
     assert after == expected
 
 
-@pytest.mark.parametrize("package", ["tradingagents", "finbotagents"])
+@pytest.mark.parametrize("package", ["finbotagents"])
 def test_probe_works_for_the_current_image_package(monkeypatch, capsys, package):
     for name in ("finbotagents", "tradingagents"):
         monkeypatch.delitem(sys.modules, name, raising=False)

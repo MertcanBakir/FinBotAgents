@@ -96,7 +96,7 @@ class EffectiveConfig(Contract):
     quick: LLMChoice
     deep: LLMChoice
     research_rounds: int = Field(default=1, ge=1, le=5, strict=True)
-    risk_rounds: Literal[1] = 1
+    risk_rounds: Literal[0] = 0
     analysts: tuple[Analyst, ...]
     language: Literal["tr", "en"]
 

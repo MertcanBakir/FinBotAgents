@@ -3,7 +3,7 @@
 This follows OpenAI's documented flow for open-source apps ("Sign in with ChatGPT":
 developers.openai.com/siwc): dynamic client registration, PKCE, and a loopback
 redirect on 127.0.0.1. The sign-in, its tokens and this host's id live in one file
-under ~/.tradingagents, readable only by its owner. Access tokens last an hour and
+under ~/.finbotagents, readable only by its owner. Access tokens last an hour and
 are refreshed under a lock shared by every thread and process, because each refresh
 rotates the refresh token and replaying a used one ends the sign-in.
 """
@@ -24,7 +24,7 @@ from pathlib import Path
 import requests
 
 from finbotagents.dataflows.files import locked
-from finbotagents.default_config import _TRADINGAGENTS_HOME
+from finbotagents.default_config import _FINBOTAGENTS_HOME
 
 ISSUER = "https://auth.openai.com"
 AUTHORIZE_URL = f"{ISSUER}/api/accounts/authorize"
@@ -33,7 +33,7 @@ REVOKE_URL = f"{ISSUER}/api/accounts/oauth/revoke"
 JWKS_URL = f"{ISSUER}/.well-known/jwks.json"
 API_BASE = "https://api.openai.com/v1"
 DYNAMIC_CLIENT_ID = "dynamic_agent_client"
-APP_NAME = "TradingAgents"
+APP_NAME = "FinBotAgents"
 SCOPE = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
 PLAN_SCOPE = "chatgpt.tokens.use.direct"
 CALLBACK_PATH = "/auth/callback"
@@ -42,7 +42,7 @@ REFRESH_MARGIN = 300          # refresh when the access token has under 5 minute
 RETRY_AFTER = 60              # after OpenAI could not renew, wait this long before trying again
 TIMEOUT = 30
 
-AUTH_FILE = Path(_TRADINGAGENTS_HOME) / "chatgpt-auth.json"
+AUTH_FILE = Path(_FINBOTAGENTS_HOME) / "chatgpt-auth.json"
 LOGIN_HINT = "Not signed in to ChatGPT; run `finbotagents login chatgpt`."
 
 
@@ -328,7 +328,7 @@ def sign_in(say: Callable[[str], None] = print, read_line: Callable[[], str] = i
     The address to open is printed. The browser comes back to 127.0.0.1; when this
     machine is remote or in a container, paste the address the browser ends up on.
     The pasted line is read in a thread that can outlive this call, so sign in as the
-    last prompt of a process (``tradingagents login chatgpt``)."""
+    last prompt of a process (``finbotagents login chatgpt``)."""
     data = _read()
     host_id = _host_id(data)
     account = data.get("account") or {}

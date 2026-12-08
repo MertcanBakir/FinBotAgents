@@ -71,10 +71,10 @@ def analyze(
         help="Save the report as one HTML page too, complete_report.html, without asking (default: yes)",
     ),
 ):
-    """Run an analysis. This is what a bare `tradingagents` does.
+    """Run an analysis. This is what a bare `finbotagents` does.
 
     Flags answer their questions; with provider, models, depth and language also
-    set through TRADINGAGENTS_* variables, the run asks nothing.
+    set through FINBOTAGENTS_* variables, the run asks nothing.
     """
     if ctx.invoked_subcommand is not None:
         return

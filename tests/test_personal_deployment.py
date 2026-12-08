@@ -132,7 +132,6 @@ class Docker:
         self.previous_schema = "1"
         self.migrations = []
         self.migration_failure = None
-        self.changed_compose_other = False
 
     def clock(self):
         self.ticks += 1
@@ -194,8 +193,6 @@ class Docker:
                     "maintenance": {"entrypoint": ["python", "-m", module]},
                     "edge": {"image": "caddy:2"},
                 }}
-                if self.changed_compose_other and module.startswith("finbotagents"):
-                    config["services"]["edge"]["image"] = "unexpected-image"
                 return json.dumps(config)
             else:
                 assert args[-2:] == ["config", "--quiet"]
@@ -221,28 +218,16 @@ def deployment(tmp_path):
     return deploy, docker, env, original
 
 
-def test_deploy_migrates_legacy_compose_with_new_image(deployment):
-    deploy, docker, env, _ = deployment
-    compose = env.parent / "compose.personal.yml"
-    original = compose.read_text().replace("finbotagents.service.backend.runtime", "tradingagents.service.backend.runtime")
-    compose.write_text(original)
-    result = deploy.deploy(DIGEST, SHA)
-    assert result["status"] == "deployed"
-    assert compose.read_text() == original.replace("tradingagents.service.backend.runtime", "finbotagents.service.backend.runtime")
-    assert docker.updates == [NEW]
-
-
-def test_failed_deploy_restores_legacy_compose_and_old_image(deployment):
+def test_deploy_rejects_legacy_compose_before_mutation(deployment):
     deploy, docker, env, original_env = deployment
     compose = env.parent / "compose.personal.yml"
     original = compose.read_text().replace("finbotagents.service.backend.runtime", "tradingagents.service.backend.runtime")
     compose.write_text(original)
-    docker.bad_catalog = True
-    with pytest.raises(host.DeploymentError, match="previous image restored"):
+    with pytest.raises(host.DeploymentError, match="Compose"):
         deploy.deploy(DIGEST, SHA)
     assert env.read_text() == original_env
     assert compose.read_text() == original
-    assert docker.updates == [NEW, OLD]
+    assert docker.updates == []
 
 
 def test_unknown_compose_layout_is_rejected_before_mutation(deployment):
@@ -257,8 +242,6 @@ def test_unknown_compose_layout_is_rejected_before_mutation(deployment):
 
 def test_interrupted_transition_is_detected_before_the_next_deploy(deployment):
     deploy, docker, env, _ = deployment
-    compose = env.parent / "compose.personal.yml"
-    compose.write_text(compose.read_text().replace("finbotagents.service.backend.runtime", "tradingagents.service.backend.runtime"))
     original_run = deploy.run
 
     def interrupted(args, **kwargs):
@@ -273,19 +256,6 @@ def test_interrupted_transition_is_detected_before_the_next_deploy(deployment):
     deploy.run = original_run
     with pytest.raises(host.DeploymentError, match="interrupted deployment"):
         deploy.deploy(DIGEST, SHA)
-
-
-def test_unexpected_effective_compose_change_restores_original(deployment):
-    deploy, docker, env, original_env = deployment
-    compose = env.parent / "compose.personal.yml"
-    original = compose.read_text().replace("finbotagents.service.backend.runtime", "tradingagents.service.backend.runtime")
-    compose.write_text(original)
-    docker.changed_compose_other = True
-    with pytest.raises(host.DeploymentError, match="previous image restored"):
-        deploy.deploy(DIGEST, SHA)
-    assert compose.read_text() == original
-    assert env.read_text() == original_env
-    assert docker.updates == [OLD]
 
 
 def test_compose_symlink_is_rejected_before_any_restart(deployment, tmp_path):
@@ -306,7 +276,7 @@ def test_running_new_image_with_legacy_compose_is_rejected(deployment):
     compose.write_text(compose.read_text().replace("finbotagents.service.backend.runtime", "tradingagents.service.backend.runtime"))
     env.write_text(original.replace(OLD, NEW))
     docker.image = NEW
-    with pytest.raises(host.DeploymentError, match="legacy Compose"):
+    with pytest.raises(host.DeploymentError, match="Compose"):
         deploy.deploy(DIGEST, SHA)
     assert docker.updates == []
 

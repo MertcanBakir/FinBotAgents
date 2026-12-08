@@ -434,7 +434,7 @@ def resolve_backend_url(
 ) -> str | None:
     """Resolve the backend URL with the correct precedence.
 
-    An explicit env override (``env_url``, from ``TRADINGAGENTS_LLM_BACKEND_URL``
+    An explicit env override (``env_url``, from ``FINBOTAGENTS_LLM_BACKEND_URL``
     via ``DEFAULT_CONFIG['backend_url']``) is honored regardless of how the
     provider was chosen — interactively or from the environment (#978).
     Otherwise the menu/region URL, then the provider's default.
@@ -648,7 +648,7 @@ def ask_minimax_region() -> tuple[str, str]:
 def ensure_signed_in(provider: str) -> None:
     """Make sure a plan provider's sign-in works before the run, offering to sign in now.
 
-    Signing in runs as its own process (``tradingagents login chatgpt``), so its
+    Signing in runs as its own process (``finbotagents login chatgpt``), so its
     read of a pasted address ends with it and never takes a later answer."""
     if provider.lower() not in SIGNED_IN_PROVIDERS:
         return

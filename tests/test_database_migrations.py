@@ -146,3 +146,30 @@ def test_cli_failure_does_not_print_sql_or_private_settings(tmp_path, monkeypatc
     output = capsys.readouterr()
     assert "FAKE_PRIVATE_DATA" not in output.out + output.err
     assert json.loads(output.out)["code"] == "DATABASE_MIGRATION_FAILED"
+
+
+def test_consolidated_history_requires_complete_verified_legacy_ledger():
+    files = [m for m in migrate.load(SOURCE) if m.baseline]
+    remote = {migrate.CONSOLIDATED_BASELINE[0]: migrate.CONSOLIDATED_BASELINE[1]}
+    ledger = {m.version: (m.name, m.checksum) for m in files}
+    assert migrate.plan(files, remote, ledger) == []
+    with pytest.raises(ValueError):
+        migrate.plan(files, remote, {})
+    with pytest.raises(ValueError):
+        migrate.plan(files, remote, dict(list(ledger.items())[:-1]))
+    with pytest.raises(ValueError):
+        migrate.plan(files, {**remote, files[0].version: 'incorrect'}, ledger)
+    with pytest.raises(ValueError):
+        migrate.plan(files, {migrate.CONSOLIDATED_BASELINE[0]: 'different'}, ledger)
+    corrupt = dict(ledger)
+    corrupt[files[0].version] = (files[0].name, '0' * 64)
+    with pytest.raises(ValueError):
+        migrate.plan(files, remote, corrupt)
+
+
+def test_consolidated_history_still_rejects_unknown_migrations(tmp_path):
+    files = add_file(bundle(tmp_path), 'ALTER TABLE analysis_backend.jobs ADD COLUMN note text;')
+    ledger = {m.version: (m.name, m.checksum) for m in files if m.baseline}
+    remote = {migrate.CONSOLIDATED_BASELINE[0]: migrate.CONSOLIDATED_BASELINE[1]}
+    with pytest.raises(ValueError, match='predates'):
+        migrate.plan(files, remote, ledger)

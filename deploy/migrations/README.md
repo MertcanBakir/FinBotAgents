@@ -1,8 +1,8 @@
 # Analysis backend database migrations
 
-These SQL files are copies of the analysis migrations maintained in the FinBot
-application repository. They are included so this fork documents and ships its
-backend schema dependencies. Keep the copies synchronized with FinBot.
+These SQL files are versioned copies of analysis migrations maintained in the
+FinBot application repository. They document backend schema dependencies and
+must remain synchronized with the canonical migration history.
 
 ## Prerequisites
 
@@ -18,10 +18,11 @@ The migrations expect:
 - A database administrator able to create the private schema and role, grant
   privileges, define RLS policies, and configure the private report bucket.
 
-The API-key hosted backend also requires the first migration. Personal ChatGPT
-mode requires all three, including the dynamic catalog migration.
+The current backend requires schema revision 2, including the multi-user binding
+changes. The three files below are the baseline; the schema-v2 transition is a
+separate, destructive procedure described in [the transition guide](../transitions/README.md).
 
-## Installation order
+## Baseline and schema revision
 
 1. `20261019000000_analysis_backend.sql`: private backend schema, service role,
    connections, jobs, memory, rate limits and report bucket permissions.
@@ -30,15 +31,15 @@ mode requires all three, including the dynamic catalog migration.
 3. `20261024000000_dynamic_chatgpt_model_catalog.sql`: private runtime model
    catalog shared between worker and API.
 
-Apply each migration once in filename order with your database migration tool.
-Existing FinBot deployments should use their canonical migration history and
-apply only pending migrations. Do not rerun these copies against a database
-where the same migrations are already installed. The files deliberately do
-not mask duplicate-installation errors.
+The deployment runner verifies baseline history and checksums; it does not
+replay the baseline SQL. Consolidated histories have additional ledger and
+schema-revision requirements. See [database delivery](../personal/MIGRATIONS.md)
+for the exact rules and reconcile any mismatch before deployment. A new database
+requires a separately reviewed setup that meets the platform prerequisites and
+produces the expected canonical history and current schema revision.
 
-Apply the catalog migration before deploying the dynamic-model backend image.
-The worker populates the catalog after startup; the API cannot advertise personal
-models until the worker has successfully discovered and published them.
+The worker populates personal ChatGPT model metadata after startup; the API
+cannot advertise those models until discovery has succeeded.
 
 No account UUID, database password, API key or ChatGPT session belongs in these
 SQL files. Set the owner's UUID and credentials privately in runtime settings.
@@ -46,16 +47,17 @@ See [personal deployment](../../docs/personal-backend.md) for configuration.
 
 ## Verification
 
-Verify all five `analysis_backend` tables have RLS enabled and that `anon` and
+Verify all `analysis_backend` tables have RLS enabled and that `anon` and
 `authenticated` have no schema/table access or backend-role membership. The
 dedicated backend role must remain NOLOGIN, non-superuser and non-BYPASSRLS.
 The `analysis-reports` bucket must remain private.
 
-The real PostgreSQL integration suite currently expects a full FinBot checkout:
+The canonical FinBot integration cases can be run with a full FinBot checkout:
 
 ```sh
 FINBOT_ROOT=/absolute/path/to/FinBot python -m pytest -q -m integration tests/test_hosted_backend_postgres.py
 ```
 
 It creates an ephemeral local database and uses the canonical FinBot migration
-chain. These bundled files alone do not replace that test prerequisite.
+chain. The bundled SQL and synthetic platform fixture support the separate migration
+acceptance tests documented in [CI](../personal/CI.md).

@@ -25,31 +25,6 @@ class InvestDebateState(TypedDict):
     count: Annotated[int, "Length of the current conversation"]
 
 
-# Risk management team state
-class RiskDebateState(TypedDict):
-    aggressive_history: Annotated[
-        str, "Aggressive Agent's Conversation history"
-    ]
-    conservative_history: Annotated[
-        str, "Conservative Agent's Conversation history"
-    ]
-    neutral_history: Annotated[
-        str, "Neutral Agent's Conversation history"
-    ]
-    history: Annotated[str, "Conversation history"]
-    latest_speaker: Annotated[str, "Analyst that spoke last"]
-    current_aggressive_response: Annotated[
-        str, "Latest response by the aggressive analyst"
-    ]
-    current_conservative_response: Annotated[
-        str, "Latest response by the conservative analyst"
-    ]
-    current_neutral_response: Annotated[
-        str, "Latest response by the neutral analyst"
-    ]
-    count: Annotated[int, "Length of the current conversation"]
-
-
 class AgentState(MessagesState):
     company_of_interest: Annotated[str, "Company that we are interested in trading"]
     asset_type: Annotated[str, "Asset type under analysis such as stock or crypto"]
@@ -78,10 +53,6 @@ class AgentState(MessagesState):
 
     trader_investment_plan: Annotated[str, "Transaction proposal from the Trader"]
 
-    # risk management team discussion step
-    risk_debate_state: Annotated[
-        RiskDebateState, "Current state of the debate on evaluating risk"
-    ]
     final_trade_decision: Annotated[str, "Final decision from the Portfolio Manager"]
     final_rating: Annotated[str, "The Portfolio Manager's 5-tier rating, or REVIEW when it has none"]
     past_context: Annotated[str, "Memory log context for the Portfolio Manager (same-ticker decisions + cross-ticker lessons), written by the Memory Log step"]

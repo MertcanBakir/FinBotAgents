@@ -22,7 +22,6 @@ from finbotagents.memory.reflection import Reflector
 from finbotagents.reporting import write_report_tree
 
 from .checkpointer import checkpoint_step, clear_checkpoint, get_checkpointer, thread_id
-from .conditional_logic import ConditionalLogic
 from .propagation import Propagator
 from .setup import GraphSetup
 
@@ -92,14 +91,10 @@ class FinBotAgentsGraph:
 
         self.memory_log = TradingMemoryLog(self.config)
 
-        self.conditional_logic = ConditionalLogic(
-            max_debate_rounds=self.config["max_debate_rounds"],
-            max_risk_discuss_rounds=self.config["max_risk_discuss_rounds"],
-        )
         self.graph_setup = GraphSetup(
             self.quick_thinking_llm,
             self.deep_thinking_llm,
-            self.conditional_logic,
+            max_debate_rounds=self.config["max_debate_rounds"],
         )
 
         self.propagator = Propagator(
@@ -143,7 +138,7 @@ class FinBotAgentsGraph:
         """Run inputs that must invalidate a checkpoint if changed.
 
         Keyed into the checkpoint thread ID so a resume under a different analyst
-        selection, debate/risk depth, or asset mode starts fresh instead of
+        selection, debate depth, or asset mode starts fresh instead of
         silently continuing the previous graph (#1089). The rest of the config
         counts too (provider, models, endpoint, language, vendors, limits): a
         resume must not carry reports that other settings produced. Only where
@@ -154,7 +149,7 @@ class FinBotAgentsGraph:
         return "|".join([
             "analysts=" + ",".join(self.selected_analysts),
             f"debate={self.config['max_debate_rounds']}",
-            f"risk={self.config['max_risk_discuss_rounds']}",
+            "risk_team=removed",
             f"asset={asset_type}",
             # None, an empty book and a changed book are three different runs.
             f"portfolio={portfolio.fingerprint() if portfolio is not None else 'none'}",
@@ -271,7 +266,6 @@ class FinBotAgentsGraph:
             "quick_think_llm": cfg.get("quick_think_llm"),
             "analysts": list(self.selected_analysts),
             "max_debate_rounds": cfg.get("max_debate_rounds"),
-            "max_risk_discuss_rounds": cfg.get("max_risk_discuss_rounds"),
             "output_language": cfg.get("output_language"),
             "data_vendors": dict(cfg.get("data_vendors") or {}),
             "tool_vendors": dict(cfg.get("tool_vendors") or {}),
@@ -471,12 +465,6 @@ class FinBotAgentsGraph:
                 ],
             },
             "trader_investment_plan": final_state["trader_investment_plan"],
-            "risk_debate_state": {
-                "aggressive_history": final_state["risk_debate_state"]["aggressive_history"],
-                "conservative_history": final_state["risk_debate_state"]["conservative_history"],
-                "neutral_history": final_state["risk_debate_state"]["neutral_history"],
-                "history": final_state["risk_debate_state"]["history"],
-            },
             "investment_plan": final_state["investment_plan"],
             "final_trade_decision": final_state["final_trade_decision"],
             "final_rating": run_rating(final_state),
@@ -486,7 +474,7 @@ class FinBotAgentsGraph:
 
         # A ticker that would escape the results directory is rejected.
         safe_ticker = safe_ticker_component(final_state["company_of_interest"])
-        directory = Path(self.config["results_dir"]) / safe_ticker / "TradingAgentsStrategy_logs"
+        directory = Path(self.config["results_dir"]) / safe_ticker / "FinBotAgentsStrategy_logs"
         directory.mkdir(parents=True, exist_ok=True)
 
         horizon = parse_analysis_horizon(final_state["analysis_horizon"])
@@ -497,4 +485,3 @@ class FinBotAgentsGraph:
 
 
 # Retain the original public name for callers using the upstream API.
-TradingAgentsGraph = FinBotAgentsGraph

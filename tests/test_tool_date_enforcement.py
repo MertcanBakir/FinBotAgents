@@ -52,16 +52,13 @@ def test_as_of_window(start, end, expected):
 
 
 DATED_TOOLS = [
-    tools.get_stock_data,
     tools.get_fundamentals,
     tools.get_balance_sheet,
     tools.get_cashflow,
     tools.get_income_statement,
     tools.get_news,
     tools.get_global_news,
-    tools.get_indicators,
     tools.get_macro_indicators,
-    tools.get_verified_market_snapshot,
 ]
 
 
@@ -72,7 +69,6 @@ def test_trade_date_is_hidden_from_the_model(tool):
 
 
 INSTRUMENT_TOOLS = [
-    tools.get_stock_data, tools.get_indicators, tools.get_verified_market_snapshot,
     tools.get_fundamentals, tools.get_balance_sheet, tools.get_cashflow,
     tools.get_income_statement, tools.get_news, tools.get_insider_transactions,
 ]
@@ -89,7 +85,7 @@ def test_the_instrument_is_hidden_from_the_model(tool):
 
 @pytest.mark.unit
 def test_a_tool_serves_the_run_instrument_whatever_the_model_passes():
-    args = _run(tools.get_indicators, {"symbol": "RSI", "indicator": "rsi", "curr_date": TRADE_DATE}, tools)
+    args = _run(tools.get_fundamentals, {"ticker": "RSI", "curr_date": TRADE_DATE}, tools)
     assert args[1] == "NVDA"
 
 
@@ -127,8 +123,8 @@ def test_future_curr_date_from_the_model_is_clamped():
 
 @pytest.mark.unit
 def test_future_window_from_the_model_is_clamped():
-    args = _run(tools.get_stock_data, {"start_date": "2026-08-01", "end_date": "2026-09-14"}, tools)
-    assert args == ("get_stock_data", "NVDA", "2026-08-01", TRADE_DATE)
+    args = _run(tools.get_news, {"start_date": "2026-08-01", "end_date": "2026-09-14"}, tools)
+    assert args == ("get_news", "NVDA", "2026-08-01", TRADE_DATE)
 
 
 @pytest.mark.unit
@@ -157,7 +153,7 @@ def test_direct_call_without_state_is_unchanged():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("tool", ["get_news", "get_stock_data"])
+@pytest.mark.parametrize("tool", ["get_news"])
 def test_a_start_date_that_is_not_a_date_is_sent_back_to_the_model(tool):
     # A model can append a stray character to a date (#1476). No window can be
     # guessed from it, so the vendor is not called and the model is told the form.
@@ -171,7 +167,7 @@ def test_a_start_date_that_is_not_a_date_is_sent_back_to_the_model(tool):
 def test_a_window_that_ends_before_it_starts_is_sent_back_to_the_model():
     # A reversed window reached the vendor, which then reported no data for it.
     with mock.patch.object(tools, "route_to_vendor", return_value="ok") as routed:
-        out = tools.get_stock_data.func("NVDA", "2026-08-12", "2026-08-01", trade_date=TRADE_DATE)
+        out = tools.get_news.func("NVDA", "2026-08-12", "2026-08-01", trade_date=TRADE_DATE)
     assert not routed.called
     assert "start_date" in out and "end_date" in out
 
@@ -187,12 +183,12 @@ def test_a_window_whose_start_is_not_a_date_is_refused():
 @pytest.mark.unit
 @pytest.mark.parametrize("bad", ["2026-9-10", "2026-09-10 00:00", "Sept 10", None])
 def test_propagate_rejects_a_non_canonical_date(bad):
-    from finbotagents.graph.trading_graph import TradingAgentsGraph
+    from finbotagents.graph.trading_graph import FinBotAgentsGraph
 
     with pytest.raises(ValueError, match="YYYY-MM-DD"):
-        object.__new__(TradingAgentsGraph).propagate("AAPL", bad)
+        object.__new__(FinBotAgentsGraph).propagate("AAPL", bad)
     with pytest.raises(ValueError, match="YYYY-MM-DD"):  # the CLI starts a run here
-        object.__new__(TradingAgentsGraph).create_run_state("AAPL", bad)
+        object.__new__(FinBotAgentsGraph).create_run_state("AAPL", bad)
 
 
 @pytest.mark.unit
@@ -201,4 +197,4 @@ def test_propagate_rejects_a_future_date(monkeypatch):
 
     monkeypatch.setattr(tg, "get_current_date", lambda: "2026-09-10")
     with pytest.raises(ValueError, match="future"):
-        object.__new__(tg.TradingAgentsGraph).propagate("AAPL", "2026-09-11")
+        object.__new__(tg.FinBotAgentsGraph).propagate("AAPL", "2026-09-11")

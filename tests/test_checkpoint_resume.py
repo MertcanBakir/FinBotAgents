@@ -193,11 +193,11 @@ class TestCheckpointSignature(unittest.TestCase):
     def test_a_resume_under_other_settings_starts_fresh(self):
         """The report names one provider, model set, language and vendor chain;
         a resume must not carry reports another of them produced."""
-        from finbotagents.graph.trading_graph import TradingAgentsGraph
+        from finbotagents.graph.trading_graph import FinBotAgentsGraph
 
-        g = object.__new__(TradingAgentsGraph)
+        g = object.__new__(FinBotAgentsGraph)
         g.selected_analysts = ("market", "news")
-        base_config = {"max_debate_rounds": 1, "max_risk_discuss_rounds": 1, "llm_provider": "openai",
+        base_config = {"max_debate_rounds": 1, "llm_provider": "openai",
                        "quick_think_llm": "q", "deep_think_llm": "d", "output_language": "English",
                        "data_vendors": {"core_stock_apis": "yfinance"}, "tool_vendors": {}}
         g.config = dict(base_config)
@@ -219,24 +219,22 @@ class TestCheckpointSignature(unittest.TestCase):
         self.assertEqual(base, g._run_signature("stock"))
 
     def test_run_signature_captures_graph_shape(self):
-        from finbotagents.graph.trading_graph import TradingAgentsGraph
+        from finbotagents.graph.trading_graph import FinBotAgentsGraph
 
         # Build a bare instance to exercise the pure helper without heavy __init__.
-        g = object.__new__(TradingAgentsGraph)
+        g = object.__new__(FinBotAgentsGraph)
         g.selected_analysts = ("market", "news")
-        g.config = {"max_debate_rounds": 1, "max_risk_discuss_rounds": 1}
+        g.config = {"max_debate_rounds": 1}
         base = g._run_signature("stock")
 
         self.assertNotEqual(base, g._run_signature("crypto"))     # asset mode
         g.selected_analysts = ("market",)
         self.assertNotEqual(base, g._run_signature("stock"))      # analyst selection
         g.selected_analysts = ("market", "news")
-        g.config = {"max_debate_rounds": 3, "max_risk_discuss_rounds": 1}
+        g.config = {"max_debate_rounds": 3}
         self.assertNotEqual(base, g._run_signature("stock"))      # debate depth
-        g.config = {"max_debate_rounds": 1, "max_risk_discuss_rounds": 5}
-        self.assertNotEqual(base, g._run_signature("stock"))      # risk depth
         # Stable for identical inputs.
-        g.config = {"max_debate_rounds": 1, "max_risk_discuss_rounds": 1}
+        g.config = {"max_debate_rounds": 1}
         self.assertEqual(base, g._run_signature("stock"))
         # A checkpoint saved by the sequential layout is not resumed on the
         # parallel one: its pending node no longer exists, and the join would

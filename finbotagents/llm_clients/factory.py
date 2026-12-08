@@ -92,7 +92,7 @@ REASONING_EFFORT_PROVIDERS = ("openai", "chatgpt")
 
 
 def build_llm_kwargs(config: dict) -> dict[str, Any]:
-    """Keyword arguments for ``create_llm_client`` from a TradingAgents config."""
+    """Keyword arguments for ``create_llm_client`` from a FinBotAgents config."""
     kwargs = {}
     provider = config.get("llm_provider", "").lower()
 
@@ -112,7 +112,7 @@ def build_llm_kwargs(config: dict) -> dict[str, Any]:
             kwargs["effort"] = effort
 
     # Sampling temperature is cross-provider: forward it whenever set.
-    # float() here so a value coming from a TRADINGAGENTS_TEMPERATURE env
+    # float() here so a value coming from a FINBOTAGENTS_TEMPERATURE env
     # string ("0.2") works the same as a programmatic float.
     temperature = config.get("temperature")
     if temperature is not None and temperature != "":

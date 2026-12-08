@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-_credentials = ContextVar("tradingagents_tier_credentials", default=None)
+_credentials = ContextVar("finbotagents_tier_credentials", default=None)
 
 
 @contextmanager

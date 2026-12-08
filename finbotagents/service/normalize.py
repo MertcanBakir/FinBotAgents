@@ -104,16 +104,10 @@ def normalize_result(
     if action is None:
         warnings.append("TRADE_ACTION_UNPARSEABLE")
     debate = state.get("investment_debate_state") or {}
-    risk = state.get("risk_debate_state") or {}
-    risk_parts = {
-        key: text
-        for key in ("aggressive", "conservative", "neutral")
-        if (text := _text(risk.get(f"{key}_history")))
-    }
     config = effective_config(request, settings)
     provenance = json.dumps(
         {
-            "tradingagents_version": __version__,
+            "finbotagents_version": __version__,
             "analysis_date": request.analysis_date.isoformat(),
             "analysis_horizon": request.analysis_horizon,
             "configuration": config.model_dump(mode="json"),
@@ -144,7 +138,7 @@ def normalize_result(
             trade,
             {"research_manager": text} if (text := _text(state.get("investment_plan"))) else {},
         ),
-        ("risk", None, risk_parts),
+        ("risk", None, {}),
         ("final_assessment", redact_text(append_agent_stats(
             decision, state.get("agent_stats"), request.language
         )), {}),
@@ -170,8 +164,6 @@ def normalize_result(
     for section in sections:
         if section.code in required and section.content_markdown is None:
             warnings.append(f"MISSING_SECTION_{section.code.upper()}")
-    if len(risk_parts) != 3:
-        warnings.append("INCOMPLETE_RISK_ASSESSMENT")
     if not state.get("investment_plan"):
         warnings.append("MISSING_RESEARCH_PLAN")
     quality = (

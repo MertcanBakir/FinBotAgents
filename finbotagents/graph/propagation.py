@@ -1,6 +1,6 @@
 from typing import Any
 
-from finbotagents.agents.state import InvestDebateState, RiskDebateState
+from finbotagents.agents.state import InvestDebateState
 from finbotagents.horizons import parse_analysis_horizon
 
 
@@ -26,7 +26,7 @@ class Propagator:
 
         ``instrument_context`` is the deterministic ticker-identity string
         resolved once at run start (see
-        ``TradingAgentsGraph.resolve_instrument_context``). When empty, agents
+        ``FinBotAgentsGraph.resolve_instrument_context``). When empty, agents
         fall back to ticker-only context via
         ``get_instrument_context_from_state``.
         """
@@ -52,19 +52,6 @@ class Propagator:
                     "bear_history": "",
                     "history": "",
                     "current_response": "",
-                    "count": 0,
-                }
-            ),
-            "risk_debate_state": RiskDebateState(
-                {
-                    "aggressive_history": "",
-                    "conservative_history": "",
-                    "neutral_history": "",
-                    "history": "",
-                    "latest_speaker": "",
-                    "current_aggressive_response": "",
-                    "current_conservative_response": "",
-                    "current_neutral_response": "",
                     "count": 0,
                 }
             ),

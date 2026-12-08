@@ -43,7 +43,7 @@ class TestTemperatureForwarding:
 class TestTemperatureEnvOverlay:
     def test_env_sets_temperature(self, monkeypatch):
         import finbotagents.default_config as dc
-        monkeypatch.setenv("TRADINGAGENTS_TEMPERATURE", "0.2")
+        monkeypatch.setenv("FINBOTAGENTS_TEMPERATURE", "0.2")
         config = dc.build_default_config()
         # Stored on config (string from env is fine; consumed via float()).
         assert config["temperature"] in ("0.2", 0.2)
@@ -51,7 +51,7 @@ class TestTemperatureEnvOverlay:
 
     def test_default_temperature_is_none(self, monkeypatch):
         import finbotagents.default_config as dc
-        monkeypatch.delenv("TRADINGAGENTS_TEMPERATURE", raising=False)
+        monkeypatch.delenv("FINBOTAGENTS_TEMPERATURE", raising=False)
         assert dc.build_default_config()["temperature"] is None
 
 

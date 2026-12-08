@@ -8,7 +8,7 @@ import pytest
 from finbotagents.agents.managers.portfolio_manager import create_portfolio_manager
 from finbotagents.agents.schemas import PortfolioDecision, PortfolioRating
 from finbotagents.graph.propagation import Propagator
-from finbotagents.graph.trading_graph import TradingAgentsGraph
+from finbotagents.graph.trading_graph import FinBotAgentsGraph
 from finbotagents.memory import TradingMemoryLog, settlement
 from finbotagents.memory.reflection import Reflector
 
@@ -915,8 +915,8 @@ class TestLegacyRemoval:
         assert not hasattr(m, "BM25Okapi")
 
     def test_reflect_and_remember_removed(self):
-        """TradingAgentsGraph must not expose reflect_and_remember."""
-        assert not hasattr(TradingAgentsGraph, "reflect_and_remember")
+        """FinBotAgentsGraph must not expose reflect_and_remember."""
+        assert not hasattr(FinBotAgentsGraph, "reflect_and_remember")
 
     def test_portfolio_manager_no_memory_param(self):
         """create_portfolio_manager accepts only llm; passing memory= raises TypeError."""
@@ -962,12 +962,12 @@ class TestLegacyRemoval:
         # Bind the real _run_graph so propagate's call to self._run_graph executes
         # the actual write path instead of the auto-MagicMock.
         mock_graph._run_graph = functools.partial(
-            TradingAgentsGraph._run_graph, mock_graph
+            FinBotAgentsGraph._run_graph, mock_graph
         )
         mock_graph.record_decision = functools.partial(
-            TradingAgentsGraph.record_decision, mock_graph
+            FinBotAgentsGraph.record_decision, mock_graph
         )
-        TradingAgentsGraph.propagate(mock_graph, "NVDA", "2026-01-10")
+        FinBotAgentsGraph.propagate(mock_graph, "NVDA", "2026-01-10")
         entries = mock_graph.memory_log.load_entries()
         assert len(entries) == 1
         assert entries[0]["ticker"] == "NVDA"
@@ -978,10 +978,10 @@ class TestLegacyRemoval:
 def test_a_failed_reflection_leaves_the_entry_pending_and_lets_the_run_start(tmp_path, monkeypatch):
     """Settling past decisions happens on the way into a new run, and reflection
     calls an LLM. A transient failure there must not stop the new analysis."""
-    from finbotagents.graph.trading_graph import TradingAgentsGraph
+    from finbotagents.graph.trading_graph import FinBotAgentsGraph
     from finbotagents.memory import TradingMemoryLog
 
-    graph = object.__new__(TradingAgentsGraph)
+    graph = object.__new__(FinBotAgentsGraph)
     graph.config = {"memory_log_path": str(tmp_path / "m.md")}
     graph.memory_log = TradingMemoryLog(graph.config)
     graph.memory_log.store_decision("NVDA", "2026-01-05", "Rating: Buy\n\nx")
@@ -1011,10 +1011,10 @@ def test_a_failed_reflection_leaves_the_entry_pending_and_lets_the_run_start(tmp
 def test_the_holding_window_is_configurable(tmp_path, monkeypatch):
     """A decision written for months should not be graded at a week without the
     operator choosing that window."""
-    from finbotagents.graph.trading_graph import TradingAgentsGraph
+    from finbotagents.graph.trading_graph import FinBotAgentsGraph
     from finbotagents.memory import TradingMemoryLog
 
-    graph = object.__new__(TradingAgentsGraph)
+    graph = object.__new__(FinBotAgentsGraph)
     graph.config = {"memory_log_path": str(tmp_path / "m.md"), "holding_period_days": 21}
     graph.memory_log = TradingMemoryLog(graph.config)
     graph.memory_log.store_decision("NVDA", "2026-01-05", "**Rating**: Buy\n\nx")
@@ -1284,7 +1284,7 @@ class TestSettleAll:
 def test_the_graph_settles_every_ticker_under_its_own_config(tmp_path, monkeypatch):
     from finbotagents.dataflows.config import get_config
 
-    graph = object.__new__(TradingAgentsGraph)
+    graph = object.__new__(FinBotAgentsGraph)
     graph.config = {"holding_period_days": 5, "output_language": "Deutsch"}
     graph.memory_log, graph.reflector = make_log(tmp_path), object()
     seen = []

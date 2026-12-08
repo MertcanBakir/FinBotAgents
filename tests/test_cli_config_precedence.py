@@ -1,6 +1,6 @@
 """CLI config precedence (#976, #977).
 
-An explicit environment override for the debate/risk round counts, or the
+An explicit environment override for the debate round count, or the
 checkpoint flag, must win over the interactive research-depth selection — the CLI
 must not clobber an env-configured value back to a prompt/flag default.
 """
@@ -27,33 +27,28 @@ SELECTIONS = {
 }
 
 
-def test_research_depth_sets_both_rounds_without_env(monkeypatch):
-    for var in ("TRADINGAGENTS_MAX_DEBATE_ROUNDS", "TRADINGAGENTS_MAX_RISK_ROUNDS"):
+def test_research_depth_sets_rounds_without_env(monkeypatch):
+    for var in ("FINBOTAGENTS_MAX_DEBATE_ROUNDS",):
         monkeypatch.delenv(var, raising=False)
     cfg = cli_run._build_run_config(SELECTIONS, checkpoint=None)
     assert cfg["max_debate_rounds"] == 5
-    assert cfg["max_risk_discuss_rounds"] == 5
 
 
 def test_env_round_counts_win_over_selection(monkeypatch):
-    monkeypatch.setenv("TRADINGAGENTS_MAX_DEBATE_ROUNDS", "2")
-    monkeypatch.setenv("TRADINGAGENTS_MAX_RISK_ROUNDS", "4")
+    monkeypatch.setenv("FINBOTAGENTS_MAX_DEBATE_ROUNDS", "2")
     # DEFAULT_CONFIG already reflects the env (applied at import); emulate that.
-    patched = dict(cli_run.DEFAULT_CONFIG, max_debate_rounds=2, max_risk_discuss_rounds=4)
+    patched = dict(cli_run.DEFAULT_CONFIG, max_debate_rounds=2)
     with mock.patch.object(cli_run, "DEFAULT_CONFIG", patched):
         cfg = cli_run._build_run_config(SELECTIONS, checkpoint=None)
     assert cfg["max_debate_rounds"] == 2  # env value, not research_depth=5
-    assert cfg["max_risk_discuss_rounds"] == 4
 
 
 def test_partial_env_only_overrides_that_count(monkeypatch):
-    monkeypatch.setenv("TRADINGAGENTS_MAX_DEBATE_ROUNDS", "2")
-    monkeypatch.delenv("TRADINGAGENTS_MAX_RISK_ROUNDS", raising=False)
+    monkeypatch.setenv("FINBOTAGENTS_MAX_DEBATE_ROUNDS", "2")
     patched = dict(cli_run.DEFAULT_CONFIG, max_debate_rounds=2)
     with mock.patch.object(cli_run, "DEFAULT_CONFIG", patched):
         cfg = cli_run._build_run_config(SELECTIONS, checkpoint=None)
     assert cfg["max_debate_rounds"] == 2  # env wins
-    assert cfg["max_risk_discuss_rounds"] == 5  # falls through to research_depth
 
 
 def test_checkpoint_none_preserves_env_default():
@@ -88,24 +83,21 @@ def test_glm_resolves_to_the_endpoint_its_key_belongs_to():
 
 
 @pytest.mark.unit
-def test_a_half_set_round_count_says_which_value_won(capsys, monkeypatch):
-    """With only one of the two round-count variables set, the depth prompt is
-    still shown but half the answer is discarded; the user was never told."""
+def test_environment_round_count_is_announced(capsys, monkeypatch):
+    """An environment override is shown to the user."""
 
-    monkeypatch.setenv("TRADINGAGENTS_MAX_DEBATE_ROUNDS", "1")
-    monkeypatch.delenv("TRADINGAGENTS_MAX_RISK_ROUNDS", raising=False)
+    monkeypatch.setenv("FINBOTAGENTS_MAX_DEBATE_ROUNDS", "1")
     printed = []
     monkeypatch.setattr(m.console, "print", lambda *a, **k: printed.append(str(a[0]) if a else ""))
 
-    config = cli_run._build_run_config({
+    cli_run._build_run_config({
         "ticker": "NVDA", "analysis_date": "2026-09-01", "analysis_horizon": "medium_3m", "asset_type": "stock",
         "analysts": [], "research_depth": 5, "llm_provider": "openai",
         "quick_think_llm": "gpt-5.6-luna", "deep_think_llm": "gpt-5.6",
         "backend_url": None, "output_language": "English",
     }, None)
 
-    assert config["max_risk_discuss_rounds"] == 5
-    assert any("TRADINGAGENTS_MAX_DEBATE_ROUNDS" in line for line in printed), printed
+    assert any("FINBOTAGENTS_MAX_DEBATE_ROUNDS" in line for line in printed), printed
 
 
 @pytest.mark.unit
@@ -121,9 +113,8 @@ def test_a_tier_s_thinking_setting_survives_a_main_provider_that_has_none(monkey
 
 
 @pytest.mark.parametrize("depth", [1, 2, 3, 5])
-def test_each_selected_depth_applies_to_both_discussions(monkeypatch, depth):
-    for var in ("TRADINGAGENTS_MAX_DEBATE_ROUNDS", "TRADINGAGENTS_MAX_RISK_ROUNDS",
-                "FINBOTAGENTS_MAX_DEBATE_ROUNDS", "FINBOTAGENTS_MAX_RISK_ROUNDS"):
+def test_each_selected_depth_applies_to_research(monkeypatch, depth):
+    for var in ("FINBOTAGENTS_MAX_DEBATE_ROUNDS",):
         monkeypatch.delenv(var, raising=False)
     cfg = cli_run._build_run_config({**SELECTIONS, "research_depth": depth}, checkpoint=None)
-    assert cfg["max_debate_rounds"] == cfg["max_risk_discuss_rounds"] == depth
+    assert cfg["max_debate_rounds"] == depth

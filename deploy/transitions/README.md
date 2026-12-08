@@ -1,7 +1,7 @@
 # Manual transition: multi-user provider connections (schema v2)
 
-This is a breaking, destructive transition for the TradingAgents analysis backend.
-It is prepared for review only. Do not run it automatically during CI, image
+This is a breaking, destructive transition for databases that need backend schema
+revision 2. It must be reviewed against the target database and deployment. Do not run it automatically during CI, image
 publication, container startup or ordinary additive migration delivery.
 
 ## What changes
@@ -24,7 +24,7 @@ in Supabase history after applying the SQL successfully.
 `deploy/migrations/manifest.json`. Never mark it backwards_compatible or weaken
 the additive runner to make it auto-apply. Coordinate this exact version/file
 with canonical FinBot supabase/migrations before its next migration deployment;
-this PR does not silently edit that separate repository or reset its history.
+the transition does not edit that separate repository or reset its history.
 
 ## Merge behavior and guards
 
@@ -37,14 +37,20 @@ Setting a GitHub variable does not migrate the database.
 The new host helper must be installed root-owned under
 `/usr/local/libexec/finbot-tradingagents/versions/<SHA256>.py` after reviewing its
 source. Calculate SHA256 from deploy/personal/deploy_host.py; use the existing
-hash-checking SSM document. Keep the old helper. This PR does not install or
-activate a host helper, change production variables or execute the reset.
+hash-checking SSM document. Keep the old helper. Installing the reviewed helper and configuring the gate are separate operator
+actions; they do not execute the reset.
 
 Images declare io.finbot.backend-schema=2. The updated helper checks compatibility
 against the DB revision. If the first v2 rollout fails, it refuses to run the old
 v1 image against v2 and requires forward recovery under maintenance. Later v2-to-v2
 image rollbacks retain normal verified rollback behavior. A successful DB reset
 is not reversed by changing LUCRARI_IMAGE or restoring .env.
+
+The reset tool requires the three original baseline entries in Supabase history
+and rejects a database where its schema-revision marker is already present. A
+consolidated migration history is not accepted by this one-off reset tool; use
+the normal migration history rules in [database delivery](../personal/MIGRATIONS.md)
+and obtain an operator-reviewed reconciliation if the target differs.
 
 ## Reviewed cutover sequence
 

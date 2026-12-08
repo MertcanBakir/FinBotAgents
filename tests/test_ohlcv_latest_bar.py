@@ -179,7 +179,7 @@ def test_tz_aware_latest_bar_is_kept_at_the_cutoff(monkeypatch, tmp_path):
 
 
 @pytest.mark.unit
-def test_the_snapshot_does_not_present_a_filled_price_as_reported(monkeypatch, tmp_path):
+def test_verified_rows_do_not_present_a_filled_price_as_reported(monkeypatch, tmp_path):
     """Gap filling exists so indicators compute on a continuous series. The
     verification snapshot is the one place a number must be what the vendor
     reported, or the module built to stop invented prices supplies them."""
@@ -202,8 +202,7 @@ def test_the_snapshot_does_not_present_a_filled_price_as_reported(monkeypatch, t
     monkeypatch.setattr(ohlcv.yf, "Ticker", lambda symbol: SimpleNamespace(
         history=lambda *a, **k: (_ for _ in ()).throw(AssertionError("should read the seeded cache"))))
 
-    out = snapshot.build_verified_market_snapshot("AAPL", "2026-05-08", 3)
+    row = snapshot.load_verified_market_rows("AAPL", "2026-05-08").iloc[-1]
 
-    row = out.split("Latest verified OHLCV row")[1].split("###")[0]
-    assert "104.50" not in row and "105.50" not in row  # the previous session's numbers
-    assert "106.00" in row  # the close the vendor did report
+    assert pd.isna(row["Open"]) and pd.isna(row["High"])
+    assert row["Close"] == 106.0  # the close the vendor did report

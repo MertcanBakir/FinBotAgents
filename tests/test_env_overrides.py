@@ -1,4 +1,4 @@
-"""Tests for TRADINGAGENTS_* env-var overlay onto DEFAULT_CONFIG."""
+"""Tests for FINBOTAGENTS_* env-var overlay onto DEFAULT_CONFIG."""
 
 from __future__ import annotations
 
@@ -31,11 +31,11 @@ def test_no_env_uses_built_in_defaults(monkeypatch):
 def test_string_overrides(monkeypatch):
     config = _config_with_env(
         monkeypatch,
-        TRADINGAGENTS_LLM_PROVIDER="google",
-        TRADINGAGENTS_DEEP_THINK_LLM="gemini-3-pro-preview",
-        TRADINGAGENTS_QUICK_THINK_LLM="gemini-3-flash-preview",
-        TRADINGAGENTS_LLM_BACKEND_URL="https://example.invalid/v1",
-        TRADINGAGENTS_OUTPUT_LANGUAGE="Chinese",
+        FINBOTAGENTS_LLM_PROVIDER="google",
+        FINBOTAGENTS_DEEP_THINK_LLM="gemini-3-pro-preview",
+        FINBOTAGENTS_QUICK_THINK_LLM="gemini-3-flash-preview",
+        FINBOTAGENTS_LLM_BACKEND_URL="https://example.invalid/v1",
+        FINBOTAGENTS_OUTPUT_LANGUAGE="Chinese",
     )
     assert config["llm_provider"] == "google"
     assert config["deep_think_llm"] == "gemini-3-pro-preview"
@@ -47,13 +47,10 @@ def test_string_overrides(monkeypatch):
 def test_int_coercion(monkeypatch):
     config = _config_with_env(
         monkeypatch,
-        TRADINGAGENTS_MAX_DEBATE_ROUNDS="3",
-        TRADINGAGENTS_MAX_RISK_ROUNDS="2",
+        FINBOTAGENTS_MAX_DEBATE_ROUNDS="3",
     )
     assert config["max_debate_rounds"] == 3
     assert isinstance(config["max_debate_rounds"], int)
-    assert config["max_risk_discuss_rounds"] == 2
-    assert isinstance(config["max_risk_discuss_rounds"], int)
 
 
 @pytest.mark.parametrize(
@@ -64,7 +61,7 @@ def test_int_coercion(monkeypatch):
     ],
 )
 def test_bool_coercion(monkeypatch, raw, expected):
-    config = _config_with_env(monkeypatch, TRADINGAGENTS_CHECKPOINT_ENABLED=raw)
+    config = _config_with_env(monkeypatch, FINBOTAGENTS_CHECKPOINT_ENABLED=raw)
     assert config["checkpoint_enabled"] is expected
 
 
@@ -72,9 +69,9 @@ def test_reasoning_thinking_overrides(monkeypatch):
     """The provider reasoning/thinking knobs are env-configurable (non-interactive runs)."""
     config = _config_with_env(
         monkeypatch,
-        TRADINGAGENTS_OPENAI_REASONING_EFFORT="high",
-        TRADINGAGENTS_GOOGLE_THINKING_LEVEL="minimal",
-        TRADINGAGENTS_ANTHROPIC_EFFORT="low",
+        FINBOTAGENTS_OPENAI_REASONING_EFFORT="high",
+        FINBOTAGENTS_GOOGLE_THINKING_LEVEL="minimal",
+        FINBOTAGENTS_ANTHROPIC_EFFORT="low",
     )
     assert config["openai_reasoning_effort"] == "high"
     assert config["google_thinking_level"] == "minimal"
@@ -90,11 +87,11 @@ def test_reasoning_effort_defaults_to_none(monkeypatch):
 
 
 def test_empty_env_value_is_passthrough(monkeypatch):
-    """Empty TRADINGAGENTS_* values must not clobber the built-in default."""
+    """Empty FINBOTAGENTS_* values must not clobber the built-in default."""
     config = _config_with_env(
         monkeypatch,
-        TRADINGAGENTS_LLM_PROVIDER="",
-        TRADINGAGENTS_MAX_DEBATE_ROUNDS="",
+        FINBOTAGENTS_LLM_PROVIDER="",
+        FINBOTAGENTS_MAX_DEBATE_ROUNDS="",
     )
     assert config["llm_provider"] == "openai"
     assert config["max_debate_rounds"] == 1
@@ -105,11 +102,11 @@ def test_empty_path_value_keeps_the_default_path(monkeypatch):
     path empty, and the graph failed creating its directories."""
     config = _config_with_env(
         monkeypatch,
-        TRADINGAGENTS_RESULTS_DIR="",
-        TRADINGAGENTS_CACHE_DIR="",
-        TRADINGAGENTS_MEMORY_LOG_PATH="",
+        FINBOTAGENTS_RESULTS_DIR="",
+        FINBOTAGENTS_CACHE_DIR="",
+        FINBOTAGENTS_MEMORY_LOG_PATH="",
     )
-    home = default_config_module._TRADINGAGENTS_HOME
+    home = default_config_module._FINBOTAGENTS_HOME
     assert config["results_dir"] == os.path.join(home, "logs")
     assert config["data_cache_dir"] == os.path.join(home, "cache")
     assert config["memory_log_path"] == os.path.join(home, "memory", "trading_memory.md")
@@ -117,16 +114,16 @@ def test_empty_path_value_keeps_the_default_path(monkeypatch):
 
 def test_invalid_int_raises(monkeypatch):
     """Garbage int values should surface a ValueError at import, not silently misconfigure."""
-    monkeypatch.setenv("TRADINGAGENTS_MAX_DEBATE_ROUNDS", "not-a-number")
-    with pytest.raises(ValueError, match="TRADINGAGENTS_MAX_DEBATE_ROUNDS"):
+    monkeypatch.setenv("FINBOTAGENTS_MAX_DEBATE_ROUNDS", "not-a-number")
+    with pytest.raises(ValueError, match="FINBOTAGENTS_MAX_DEBATE_ROUNDS"):
         default_config_module.build_default_config()
 
 
 @pytest.mark.parametrize("bad", ["treu", "flase", "maybe", "2", "enabled"])
 def test_invalid_bool_raises(monkeypatch, bad):
     """A misspelled boolean must fail loudly (like ints) instead of silently False."""
-    monkeypatch.setenv("TRADINGAGENTS_CHECKPOINT_ENABLED", bad)
-    with pytest.raises(ValueError, match="TRADINGAGENTS_CHECKPOINT_ENABLED"):
+    monkeypatch.setenv("FINBOTAGENTS_CHECKPOINT_ENABLED", bad)
+    with pytest.raises(ValueError, match="FINBOTAGENTS_CHECKPOINT_ENABLED"):
         default_config_module.build_default_config()
 
 
@@ -134,6 +131,6 @@ def test_unknown_env_var_is_ignored(monkeypatch):
     """Env vars outside _ENV_OVERRIDES must not bleed into DEFAULT_CONFIG."""
     config = _config_with_env(
         monkeypatch,
-        TRADINGAGENTS_NONEXISTENT_KEY="oops",
+        FINBOTAGENTS_NONEXISTENT_KEY="oops",
     )
     assert "nonexistent_key" not in config
