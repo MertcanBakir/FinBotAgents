@@ -152,22 +152,25 @@ The Tiingo plan must permit the endpoint and requested history for the symbol.
 
 Deployments can store the data-provider settings in a protected AWS Systems
 Manager parameter. The operator configures the parameter and access for the
-instance role. The host timer synchronizes the private worker environment and
-recreates the worker when appropriate; active analyses are allowed to finish.
+instance role. Production CD synchronizes the private worker environment
+when the application is deployed. A deployment may interrupt an active analysis.
 Keep parameter values out of Git, CI logs and container images.
 The local `.env` is not automatically sent to EC2. To include the optional
 `TIINGO_API_KEY`, add it to the private 0600 dotenv file and upload the provider
 settings with `deploy/personal/upload_data_providers.py`. The host must first
-have the updated sync helper and Compose configuration installed; the timer then
-applies the encrypted settings when no analysis is active.
+have the updated sync helper and Compose configuration installed; the next
+eligible production deployment then applies the encrypted settings. Uploading
+the local file is an explicit operation; CI cannot read the Mac's private file.
 
 On a replacement EC2 host, install the updated `compose.personal.yml`, the
 root-owned `sync_data_providers.py` beside the existing `deploy.py` helper, and
-the `finbot-data-providers.service` and `finbot-data-providers.timer` units.
-Give the instance role `ssm:GetParameter` for that specific parameter. Reload
-systemd, enable and start the timer, and run the service once to verify the
-worker received the settings. The GitHub deployment role requires no access to
-the parameter.
+the `finbot-data-providers.service` unit for explicit operator use. Do not
+enable the old periodic `finbot-data-providers.timer`; disable it on existing
+hosts. Give the instance role `ssm:GetParameter` for that specific parameter.
+The GitHub deployment role requires no access to
+the parameter. The sync helper owns its API health probe, so its package name
+does not depend on the installed deploy helper. Verify the installed helper is
+the reviewed revision whenever it is replaced.
 
 `serve-worker` polls every 3 seconds, keeps a host-level daemon lock, and runs
 one supervisor/child at a time. A child also retains an execution lock if its

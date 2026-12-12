@@ -10,9 +10,24 @@ import sys
 from pathlib import Path
 
 if Path(__file__).with_name("deploy_host.py").is_file():
-    from deploy_host import PROBE, atomic_env
+    from deploy_host import atomic_env
 else:
-    from deploy import PROBE, atomic_env
+    from deploy import atomic_env
+
+# This probe runs in the API image. Keep it independent of the installed host
+# deployment helper, which can belong to a different application release.
+PROBE = """
+import json
+try:
+    from finbotagents.service.backend.runtime import settings_from_env
+    from finbotagents.service.backend.repository import Repository
+    repo = Repository(settings_from_env())
+    with repo.transaction() as conn:
+        active = conn.execute("SELECT count(*) AS value FROM analysis_backend.jobs WHERE status IN ('reserved','running')").fetchone()['value']
+    print(json.dumps({'ok': True, 'active_jobs': active}))
+except Exception:
+    print(json.dumps({'ok': False}))
+"""
 
 PARAMETER = "/finbot/tradingagents/production/data-providers"
 NAMES = ("FRED_API_KEY", "FMP_API_KEY", "SEC_EDGAR_USER_AGENT")
@@ -71,12 +86,14 @@ def read_provider_settings():
     return values
 
 
-def check_worker_configuration():
+def check_worker_configuration(values=None):
     compose = json.loads(run([*COMPOSE, "config", "--format", "json"]))
     services = compose["services"]
-    if not set(NAMES) <= services["worker"]["environment"].keys():
+    names = set(NAMES) | set(OPTIONAL_NAMES)
+    required = set(NAMES) | (set(values or {}) & set(OPTIONAL_NAMES))
+    if not required <= services["worker"]["environment"].keys():
         raise ValueError("Worker provider settings are missing from Compose")
-    if any(set(NAMES) & service.get("environment", {}).keys()
+    if any(names & service.get("environment", {}).keys()
            for name, service in services.items() if name != "worker"):
         raise ValueError("Unexpected provider settings outside the worker")
 
@@ -91,7 +108,7 @@ def sync():
     if updated == previous and worker_matches(values):
         return "Provider settings already current"
 
-    check_worker_configuration()
+    check_worker_configuration(values)
 
     status = json.loads(run([*COMPOSE, "exec", "-T", "api", "python", "-c", PROBE]))
     if not status.get("ok"):
