@@ -28,16 +28,16 @@ the transition does not edit that separate repository or reset its history.
 
 ## Merge behavior and guards
 
-Merging runs CI and publishes the tested image normally. Production delivery is
-held until BOTH PRODUCTION_DEPLOY_ENABLED=true and BACKEND_SCHEMA_VERSION=2.
-A missing schema variable means deploy is skipped, with a transition notice.
-The image-packaged migration checker independently requires the schema-v2 marker.
-Setting a GitHub variable does not migrate the database.
+Merging runs CI and can publish the tested image. Production delivery may run
+when PRODUCTION_DEPLOY_ENABLED=true and the other CD checks pass. The
+image-packaged migration checker requires the actual schema-v2 marker and rejects
+an incompatible database before configuration changes or service recreation.
+The destructive transition is never run by ordinary deployment.
 
 The new host helper must be installed root-owned under
 `/usr/local/libexec/finbot-tradingagents/versions/<SHA256>.py` after reviewing its
 source. Calculate SHA256 from deploy/personal/deploy_host.py; use the existing
-hash-checking SSM document. Keep the old helper. Installing the reviewed helper and configuring the gate are separate operator
+hash-checking SSM document. Keep the old helper. Installing the reviewed helper and enabling delivery are separate operator
 actions; they do not execute the reset.
 
 Images declare io.finbot.backend-schema=2. The updated helper checks compatibility
@@ -54,8 +54,8 @@ and obtain an operator-reviewed reconciliation if the target differs.
 
 ## Reviewed cutover sequence
 
-1. Keep BACKEND_SCHEMA_VERSION unset while reviewing/merging. Ensure the actual
-   GitHub variables agree before merge. Stop concurrent release activity. Obtain
+1. Keep production delivery disabled while reviewing/merging if the database is
+   not ready. Stop concurrent release activity. Obtain
    a successful current-main CI image/digest (artifacts expire after one day).
 2. Schedule a brief maintenance window. Block new private API admissions at the
    edge; stop outside writers. Drain all reserved/running analyses, and quiesce
@@ -109,7 +109,7 @@ and obtain an operator-reviewed reconciliation if the target differs.
    This is a partial settings illustration, not a complete valid settings file.
    Do not put users' API keys in this file. They add keys via the authenticated API.
 8. Restore idle services needed for the helper's preflight while admissions remain
-   blocked. Set BACKEND_SCHEMA_VERSION=2 and enable production delivery, then run
+   blocked. Enable production delivery, then run
    CD for the successful current-main push CI attempt. The new migration checker
    verifies v2; it does not execute this reset. If the candidate is stale/expired,
    refresh main CI first. Keep maintenance until the intended image, HTTPS health,
@@ -124,7 +124,7 @@ and obtain an operator-reviewed reconciliation if the target differs.
 
 ## Recovery and tests
 
-Do not enable the schema gate before the marker and helper are correct. On failure,
+Do not enable production delivery before the marker and helper are correct. On failure,
 keep admissions blocked and inspect the exact SSM command and safe tool output.
 Never retry a runner timeout without checking whether its remote command remains
 active. Prefer forward recovery; restoring v1 needs a matching database/schema

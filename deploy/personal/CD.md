@@ -1,11 +1,11 @@
-> Production delivery requires `BACKEND_SCHEMA_VERSION=2`. For a database that
-> needs schema revision 2, see the [manual transition](../transitions/README.md).
+> For a database that needs schema revision 2, see the
+> [manual transition](../transitions/README.md).
 
 # Personal EC2 continuous delivery
 
 CD publishes the exact Linux ARM64 production image that CI smoke-tested. It
-never rebuilds an image after the CI gate. Production delivery requires both `PRODUCTION_DEPLOY_ENABLED=true` and
-`BACKEND_SCHEMA_VERSION=2`.
+never rebuilds an image after the CI gate. Production delivery requires
+`PRODUCTION_DEPLOY_ENABLED=true`; the image checks the actual database schema.
 
 ## Flow and trust boundaries
 
@@ -21,7 +21,7 @@ never rebuilds an image after the CI gate. Production delivery requires both `PR
 4. The image-publish job verifies the archive config digest, loaded ARM64 rootfs
    layers, execution configuration and source label, then obtains temporary AWS credentials with GitHub OIDC. It publishes
    to the dedicated immutable ECR repository under a commit/run/attempt tag.
-5. When both delivery gates are enabled, the production job checks
+5. When production delivery is enabled, the production job checks
    main again and invokes the restricted `FinBotDeployTradingAgents` SSM document.
    It waits for this exact instance's command invocation and verifies the helper's
    confirmation, including whether the worker received the current AWS data
@@ -42,8 +42,7 @@ The workflow uses separate publish and deployment roles through GitHub OIDC.
 The publish role is scoped to its image repository; the deployment role invokes
 the restricted host deployment document. GitHub environments restrict the
 allowed branch. Repository variables supply the approved account, instance and
-role ARNs, the deployment enablement flag and the required backend schema
-revision. Target values are independently checked against restrictions in the
+role ARNs and the deployment enablement flag. Target values are independently checked against restrictions in the
 workflow and deployment policy; changing a variable alone does not authorize a
 new target.
 
