@@ -25,7 +25,6 @@ AGENTS = frozenset(
         "Bear Researcher",
         "Research Manager",
         "Trader",
-        "Portfolio Manager",
         "Memory Log",
     }
 )

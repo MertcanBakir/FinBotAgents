@@ -7,7 +7,6 @@ from finbotagents.agents import (
     create_macro_analyst,
     create_market_analyst,
     create_news_analyst,
-    create_portfolio_manager,
     create_research_manager,
     create_trader,
 )
@@ -67,7 +66,6 @@ class GraphSetup:
         research_manager_node = create_research_manager(self.deep_thinking_llm)
         trader_node = create_trader(self.quick_thinking_llm)
 
-        portfolio_manager_node = create_portfolio_manager(self.deep_thinking_llm)
 
         workflow = StateGraph(AgentState)
 
@@ -77,11 +75,10 @@ class GraphSetup:
 
         workflow.add_node("Research Manager", research_manager_node)
         workflow.add_node("Trader", trader_node)
-        workflow.add_node("Portfolio Manager", portfolio_manager_node)
 
         # The analysts work at the same time; the research debate starts once
         # every one of them has filed its report. The memory log settles past
-        # decisions alongside them: only the Portfolio Manager reads its lessons.
+        # decisions alongside them: the Research Manager reads its lessons.
         first_steps = [spec.agent_node for spec in plan.specs]
         if memory_node is not None:
             workflow.add_node("Memory Log", memory_node)
@@ -125,8 +122,6 @@ class GraphSetup:
             "Research Manager": "Research Manager", "Bull Response": "Bull Response", "Bear Response": "Bear Response",
         })
         workflow.add_edge("Research Manager", "Trader")
-        workflow.add_edge("Trader", "Portfolio Manager")
-
-        workflow.add_edge("Portfolio Manager", END)
+        workflow.add_edge("Trader", END)
 
         return workflow

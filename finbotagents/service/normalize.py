@@ -57,10 +57,9 @@ def _text(value) -> str | None:
 
 
 def _summary(decision: str) -> str | None:
-    # Headers are rendered by the existing PortfolioDecision schema. Missing
-    # or free-form summaries remain missing; we never fabricate a replacement.
+    # Extract supported summary headers without fabricating a replacement.
     match = re.search(
-        r"(?ims)^\s*\*\*Executive Summary\*\*\s*:\s*(.*?)"
+        r"(?ims)^\s*\*\*(?:Decisive Evidence|Executive Summary)\*\*\s*:\s*(.*?)"
         r"(?=^\s*\*\*[^\n]+\*\*\s*:|\Z)",
         decision,
     )

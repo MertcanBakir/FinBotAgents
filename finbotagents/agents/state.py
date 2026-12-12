@@ -49,12 +49,14 @@ class AgentState(MessagesState):
     investment_debate_state: Annotated[
         InvestDebateState, "Current state of the debate on if to invest or not"
     ]
+    research_plan: dict
+    trader_proposal: dict
     investment_plan: Annotated[str, "Investment plan from the Research Manager"]
 
     trader_investment_plan: Annotated[str, "Transaction proposal from the Trader"]
 
-    final_trade_decision: Annotated[str, "Final decision from the Portfolio Manager"]
-    final_rating: Annotated[str, "The Portfolio Manager's 5-tier rating, or REVIEW when it has none"]
-    past_context: Annotated[str, "Memory log context for the Portfolio Manager (same-ticker decisions + cross-ticker lessons), written by the Memory Log step"]
+    final_trade_decision: Annotated[str, "Final combined research and trader decision"]
+    final_rating: Annotated[str, "Research Manager rating"]
+    past_context: Annotated[str, "Memory log context for the Research Manager (same-ticker decisions + cross-ticker lessons), written by the Memory Log step"]
     memory_note: Annotated[str, "What the Memory Log step could not settle or read this run, for the report; empty when all went well"]
     portfolio_context: Annotated[str, "Caller-supplied holdings and cash, rendered at run start; empty when not provided"]

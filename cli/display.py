@@ -29,7 +29,6 @@ class MessageBuffer:
     FIXED_AGENTS = {
         "Research Team": ["Bull Researcher", "Bear Researcher", "Research Manager"],
         "Trading Team": ["Trader"],
-        "Portfolio Management": ["Portfolio Manager"],
     }
 
     # Analyst name mapping
@@ -50,7 +49,7 @@ class MessageBuffer:
         "fundamentals_report": ("fundamentals", "Fundamentals Analyst"),
         "investment_plan": (None, "Research Manager"),
         "trader_investment_plan": (None, "Trader"),
-        "final_trade_decision": (None, "Portfolio Manager"),
+        "final_trade_decision": (None, "Trader"),
     }
 
     def __init__(self, max_length=100):
@@ -147,7 +146,7 @@ class MessageBuffer:
                 "fundamentals_report": "Fundamentals Analysis",
                 "investment_plan": "Research Team Decision",
                 "trader_investment_plan": "Trading Team Plan",
-                "final_trade_decision": "Portfolio Management Decision",
+                "final_trade_decision": "Final Decision",
             }
             self.current_report = (
                 f"### {section_titles[latest_section]}\n{latest_content}"
@@ -217,7 +216,6 @@ def update_display(layout, spinner_text=None, stats_handler=None, start_time=Non
         ],
         "Research Team": ["Bull Researcher", "Bear Researcher", "Research Manager"],
         "Trading Team": ["Trader"],
-        "Portfolio Management": ["Portfolio Manager"],
     }
 
     teams = {}
@@ -415,13 +413,13 @@ def display_complete_report(final_state, language="en"):
         console.print(Panel("[bold]III. Trading Team Plan[/bold]", border_style="yellow"))
         console.print(Panel(Markdown(final_state["trader_investment_plan"]), title="Trader", border_style="blue", padding=(1, 2)))
 
-    # IV. Portfolio Manager Decision
+    # IV. Final Decision
     if final_state.get("final_trade_decision"):
-        console.print(Panel("[bold]IV. Portfolio Manager Decision[/bold]", border_style="green"))
+        console.print(Panel("[bold]IV. Final Decision[/bold]", border_style="green"))
         decision = append_agent_stats(
             final_state["final_trade_decision"], final_state.get("agent_stats"), language
         )
-        console.print(Panel(Markdown(decision), title="Portfolio Manager", border_style="blue", padding=(1, 2)))
+        console.print(Panel(Markdown(decision), title="Final Decision", border_style="blue", padding=(1, 2)))
 
 
 def update_research_team_status(status):

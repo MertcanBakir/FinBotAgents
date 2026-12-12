@@ -71,8 +71,7 @@ shapes and cannot be mixed within one analysis. See
 ## Data, reports and memory
 
 The standard analysis runs selected analysts, the bull/bear research stages,
-the research manager, trader and portfolio manager. The final manager evaluates
-risk as part of its decision. The service returns a versioned 12-section result;
+the research manager and trader. A deterministic renderer combines their decisions. The service returns a versioned 12-section result;
 section content may be null when unavailable, and its reserved `risk` section
 contains no separate risk-agent output. A rating requiring review and missing
 mandatory evidence affect result quality and warnings.

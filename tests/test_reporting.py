@@ -34,7 +34,7 @@ def test_write_report_tree_creates_files(tmp_path):
     assert (tmp_path / "1_analysts" / "news.md").read_text() == "NEWS"
     assert (tmp_path / "2_research" / "manager.md").read_text() == "RM PLAN"
     assert (tmp_path / "3_trading" / "trader.md").read_text() == "TRADE"
-    assert (tmp_path / "5_portfolio" / "decision.md").read_text() == "PM DECISION"
+    assert (tmp_path / "4_decision" / "decision.md").read_text() == "PM DECISION"
     complete = out.read_text()
     assert "Trading Analysis Report: AAPL" in complete
     assert "MKT" in complete and "PM DECISION" in complete
@@ -68,7 +68,7 @@ def test_save_reports_replaces_previous_run_sections(tmp_path, empty_value):
     assert (tmp_path / "1_analysts" / "market.md").read_text() == "NEW MARKET"
     for filename in (
         "1_analysts/news.md", "2_research/bull.md", "2_research/manager.md",
-        "3_trading/trader.md", "4_risk/neutral.md", "5_portfolio/decision.md",
+        "3_trading/trader.md", "4_risk/neutral.md", "4_decision/decision.md",
     ):
         assert not (tmp_path / filename).exists()
     assert (tmp_path / "notes.md").read_text() == "User notes"

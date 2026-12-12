@@ -1,19 +1,7 @@
-"""Shared helpers for invoking an agent with structured output and a graceful fallback.
+"""Shared helpers for structured agent output and optional free-text fallback.
 
-The Portfolio Manager, Trader, and Research Manager all follow the same
-canonical pattern:
-
-1. At agent creation, wrap the LLM with ``with_structured_output(Schema)``
-   so the model returns a typed Pydantic instance. If the provider does
-   not support structured output, the
-   wrap is skipped and the agent uses free-text generation instead.
-2. At invocation, run the structured call and render the result back to
-   markdown. If the structured call itself fails for any reason
-   (malformed JSON from a weak model, transient provider issue), fall
-   back to a plain ``llm.invoke`` so the pipeline never blocks.
-
-Centralising the pattern here keeps the agent factories small and ensures
-all three agents log the same warnings when fallback fires.
+Research Manager and Trader require validated structured output and retry once
+before failing explicitly. The legacy helper also supports free-text fallback.
 """
 
 from __future__ import annotations
@@ -93,3 +81,17 @@ def invoke_structured_or_freetext(
     if result is not None:
         return render(result)
     return plain_llm.invoke(prompt).content
+
+
+def invoke_required_structured(structured_llm, prompt, schema, agent_name):
+    """Retry structured generation once; never guess fields from prose."""
+    if structured_llm is None:
+        raise RuntimeError(f"{agent_name} requires structured output support")
+    for _ in range(2):
+        result = invoke_structured(structured_llm, prompt, agent_name)
+        if result is not None:
+            try:
+                return schema.model_validate(result)
+            except Exception:
+                logger.warning("%s returned invalid structured output", agent_name, exc_info=True)
+    raise RuntimeError(f"{agent_name} could not produce valid structured output")

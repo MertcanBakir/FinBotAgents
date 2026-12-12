@@ -3,7 +3,7 @@
 The framework's primary artifact is still prose: each agent's natural-language
 reasoning is what users read in the saved markdown reports and what the
 downstream agents read as context.  Structured output is layered onto the
-three decision-making agents (Research Manager, Trader, Portfolio Manager)
+two decision-making agents (Research Manager and Trader)
 so that:
 
 - Their outputs follow consistent section headers across runs and providers
@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 # LLMs sometimes write a placeholder string ("None", "N/A", ...) into an optional
 # numeric field instead of omitting it. Coerce those to None so the structured
@@ -62,23 +62,12 @@ def _coerce_optional_float(value):
 # ---------------------------------------------------------------------------
 
 
-class PortfolioRating(StrEnum):
-    """5-tier rating used by the Research Manager and Portfolio Manager."""
-
-    BUY = "Buy"
-    OVERWEIGHT = "Overweight"
-    HOLD = "Hold"
-    UNDERWEIGHT = "Underweight"
-    SELL = "Sell"
-
-
 class TraderAction(StrEnum):
     """3-tier transaction direction used by the Trader.
 
     The Trader's job is to translate the Research Manager's investment plan
     into a concrete transaction proposal: should the desk execute a Buy, a
-    Sell, or sit on Hold this round.  Position sizing and the nuanced
-    Overweight / Underweight calls happen later at the Portfolio Manager.
+    Sell, or sit on Hold this round.
     """
 
     BUY = "Buy"
@@ -91,192 +80,67 @@ class TraderAction(StrEnum):
 # ---------------------------------------------------------------------------
 
 
+class ResearchRating(StrEnum):
+    BUY = "Buy"
+    HOLD = "Hold"
+    SELL = "Sell"
+
+
 class ResearchPlan(BaseModel):
-    """Structured investment plan produced by the Research Manager.
-
-    Hand-off to the Trader: the recommendation pins the directional view,
-    the rationale captures which side of the bull/bear debate carried the
-    argument, and the strategic actions translate that into concrete
-    instructions the trader can execute against.
-    """
-
-    recommendation: PortfolioRating = Field(
-        description=(
-            "The investment recommendation. Exactly one of Buy / Overweight / "
-            "Hold / Underweight / Sell. Conflicting arguments alone are not a "
-            "reason to Hold: commit to the stronger side, sized by how "
-            "decisively it wins. Choose Hold only when the evidence is still "
-            "balanced after weighing, or too thin to support a call."
-        ),
-    )
-    rationale: str = Field(
-        description=(
-            "Identify the strongest supported argument from each side, the main "
-            "unresolved disagreement, and which evidence led to the recommendation. "
-            "Speak naturally, as if to a teammate."
-        ),
-    )
-    strategic_actions: str = Field(
-        description=(
-            "Concrete steps for the trader to implement the recommendation, "
-            "including sizing guidance relative to a standard allocation. The "
-            "research team does not see the caller's holdings; the trader and "
-            "portfolio manager apply the actual position."
-        ),
-    )
+    recommendation: ResearchRating
+    decisive_evidence: str = Field(description="Decisive evidence and its mechanism over the selected horizon")
+    strongest_counterargument: str = Field(description="Strongest supported opposing claim")
+    missing_or_unreliable_evidence: str
+    invalidation_condition: str = Field(description="Observable development that invalidates the thesis")
 
 
-def render_research_plan(plan: ResearchPlan) -> str:
-    """Render a ResearchPlan to markdown for storage and the trader's prompt context."""
-    return "\n".join([
-        f"**Recommendation**: {plan.recommendation.value}",
-        "",
-        f"**Rationale**: {plan.rationale}",
-        "",
-        f"**Strategic Actions**: {plan.strategic_actions}",
+def render_research_plan(plan: ResearchPlan, *, include_recommendation: bool = True) -> str:
+    sections = []
+    if include_recommendation:
+        sections.append(f"**Recommendation**: {plan.recommendation.value}")
+    sections.extend([
+        f"**Decisive Evidence**: {plan.decisive_evidence}",
+        f"**Strongest Counterargument**: {plan.strongest_counterargument}",
+        f"**Missing or Unreliable Evidence**: {plan.missing_or_unreliable_evidence}",
+        f"**Invalidation Condition**: {plan.invalidation_condition}",
     ])
+    return "\n\n".join(sections)
 
 
-# ---------------------------------------------------------------------------
-# Trader
-# ---------------------------------------------------------------------------
+class ExecutionStatus(StrEnum):
+    ACT_NOW = "act_now"
+    CONDITIONAL = "conditional"
+    WAIT = "wait"
 
 
 class TraderProposal(BaseModel):
-    """Structured transaction proposal produced by the Trader.
-
-    The trader reads the Research Manager's investment plan and the analyst
-    reports, then turns them into a concrete transaction: what action to
-    take, the reasoning that justifies it, and the practical levels for
-    entry, stop-loss, and sizing.
-    """
-
-    action: TraderAction = Field(
-        description="The transaction direction. Exactly one of Buy / Hold / Sell.",
-    )
-    reasoning: str = Field(
-        description=(
-            "The case for this action, anchored in the analysts' reports and "
-            "the research plan. Two to four sentences."
-        ),
-    )
-    entry_price: float | None = Field(
-        default=None,
-        description=(
-            "Optional entry price target as an absolute number in the instrument's "
-            "quote currency (e.g. 189.5), never a percentage or a range. Omit it "
-            "if you cannot state a specific level."
-        ),
-    )
-    stop_loss: float | None = Field(
-        default=None,
-        description=(
-            "Optional stop-loss as an absolute price in the instrument's quote "
-            "currency (e.g. 172.0), never a percentage. Convert a percentage "
-            "distance to the price level it implies, or omit it."
-        ),
-    )
-    position_sizing: str | None = Field(
-        default=None,
-        description="Optional sizing guidance, e.g. '5% of portfolio'.",
-    )
+    execution_status: ExecutionStatus
+    action: TraderAction
+    trigger_condition: str | None = None
+    timing_reasoning: str
+    entry_price: float | None = None
+    stop_loss: float | None = None
 
     @field_validator("entry_price", "stop_loss", mode="before")
     @classmethod
-    def _nullish_float_to_none(cls, v):
-        return _coerce_optional_float(v)
+    def normalize_price(cls, value):
+        return _coerce_optional_float(value)
+
+    @model_validator(mode="after")
+    def require_trigger(self):
+        if self.execution_status == ExecutionStatus.CONDITIONAL and not (self.trigger_condition or "").strip():
+            raise ValueError("Conditional proposals require a trigger")
+        if self.execution_status == ExecutionStatus.WAIT and self.action != TraderAction.HOLD:
+            raise ValueError("Waiting requires Hold")
+        return self
 
 
-def render_trader_proposal(proposal: TraderProposal) -> str:
-    """Render a TraderProposal to markdown.
-
-    The trailing ``FINAL TRANSACTION PROPOSAL: **BUY/HOLD/SELL**`` line is
-    preserved for backward compatibility with the analyst stop-signal text
-    and any external code that greps for it.
-    """
-    parts = [
-        f"**Action**: {proposal.action.value}",
-        "",
-        f"**Reasoning**: {proposal.reasoning}",
-    ]
-    # Named even when absent, so a reader can tell a level the trader chose not
-    # to give from one the schema never asked for.
-    for label, value in (("Entry Price", proposal.entry_price),
-                         ("Stop Loss", proposal.stop_loss),
-                         ("Position Sizing", proposal.position_sizing)):
-        parts.extend(["", f"**{label}**: {value if value is not None and value != '' else 'not provided'}"])
-    parts.extend([
-        "",
-        f"FINAL TRANSACTION PROPOSAL: **{proposal.action.value.upper()}**",
-    ])
-    return "\n".join(parts)
+def render_trader_proposal(proposal: TraderProposal, language: str = "en") -> str:
+    status = proposal.execution_status.value
+    if language.lower() in {"tr", "turkish", "türkçe"}:
+        status = {"act_now": "Şimdi değerlendir", "conditional": "Koşul gerçekleşirse değerlendir", "wait": "Şimdilik bekle"}[status]
+    return "\n\n".join([f"**Execution Status**: {status}", f"**Action**: {proposal.action.value}", f"**Trigger Condition**: {proposal.trigger_condition or 'not provided'}", f"**Timing Reasoning**: {proposal.timing_reasoning}", f"**Entry Price**: {proposal.entry_price if proposal.entry_price is not None else 'not provided'}", f"**Stop Loss**: {proposal.stop_loss if proposal.stop_loss is not None else 'not provided'}"])
 
 
-# ---------------------------------------------------------------------------
-# Portfolio Manager
-# ---------------------------------------------------------------------------
-
-
-class PortfolioDecision(BaseModel):
-    """Structured output produced by the Portfolio Manager.
-
-    The model fills every field as part of its primary LLM call; no separate
-    extraction pass is required. Field descriptions double as the model's
-    output instructions, so the prompt body only needs to convey context and
-    the rating-scale guidance.
-    """
-
-    rating: PortfolioRating = Field(
-        description=(
-            "The final position rating. Exactly one of Buy / Overweight / Hold / "
-            "Underweight / Sell, picked based on the analysts' debate. "
-            "Conflicting arguments alone are not a reason to Hold: commit to the "
-            "stronger side, sized by how decisively it wins. Choose Hold only "
-            "when the evidence is still balanced after weighing, or too thin to "
-            "support a call."
-        ),
-    )
-    executive_summary: str = Field(
-        description=(
-            "A concise action plan covering entry strategy, position sizing, "
-            "key risk levels, and time horizon. Two to four sentences."
-        ),
-    )
-    investment_thesis: str = Field(
-        description=(
-            "Detailed reasoning anchored in specific evidence from the analysts' "
-            "debate. If prior lessons are referenced in the prompt context, "
-            "incorporate them; otherwise rely solely on the current analysis."
-        ),
-    )
-    price_target: float | None = Field(
-        default=None,
-        description="Optional target price in the instrument's quote currency.",
-    )
-    @field_validator("price_target", mode="before")
-    @classmethod
-    def _nullish_float_to_none(cls, v):
-        return _coerce_optional_float(v)
-
-
-def render_pm_decision(decision: PortfolioDecision, *, horizon_label: str) -> str:
-    """Render a PortfolioDecision back to the markdown shape the rest of the system expects.
-
-    Memory log, CLI display, and saved report files all read this markdown,
-    so the rendered output preserves the exact section headers (``**Rating**``,
-    ``**Executive Summary**``, ``**Investment Thesis**``) that downstream
-    parsers and the report writers already handle.
-    """
-    parts = [
-        f"**Rating**: {decision.rating.value}",
-        "",
-        f"**Executive Summary**: {decision.executive_summary}",
-        "",
-        f"**Investment Thesis**: {decision.investment_thesis}",
-    ]
-    # Named even when absent: a missing line reads as a field nobody asked for,
-    # so a reader cannot tell "no target" from "target not reported".
-    target = decision.price_target if decision.price_target is not None else "not provided"
-    parts.extend(["", f"**Price Target**: {target}"])
-    parts.extend(["", f"**Time Horizon**: {horizon_label}"])
-    return "\n".join(parts)
+def render_final_decision(research: ResearchPlan, trader: TraderProposal, horizon_label: str, language: str = "en") -> str:
+    return f"**Rating**: {research.recommendation.value}\n\n**Time Horizon**: {horizon_label}\n\n{render_research_plan(research, include_recommendation=False)}\n\n{render_trader_proposal(trader, language)}"

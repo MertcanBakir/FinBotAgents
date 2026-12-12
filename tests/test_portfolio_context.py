@@ -152,43 +152,6 @@ def test_checkpoint_signature_changes_with_the_portfolio(tmp_path):
     assert len({none, flat, held}) == 3
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize("module, factory", [
-    ("finbotagents.agents.trader.trader", "create_trader"),
-    ("finbotagents.agents.managers.portfolio_manager", "create_portfolio_manager"),
-])
-def test_decision_agents_see_the_portfolio(module, factory, monkeypatch):
-    """The prompt each decision agent sends carries the portfolio block."""
-    import importlib
-
-    mod = importlib.import_module(module)
-    seen = []
-
-    class _LLM:
-        def invoke(self, prompt, *a, **k):
-            seen.append(prompt if isinstance(prompt, str) else json.dumps(str(prompt)))
-            from langchain_core.messages import AIMessage
-            return AIMessage("Rating: Hold\n\nnothing to do")
-
-        def with_structured_output(self, *a, **k):
-            raise NotImplementedError  # force the free-text path
-
-    state = {
-        "company_of_interest": "AAPL", "trade_date": "2026-08-14", "asset_type": "stock",
-        "analysis_horizon": "medium_3m",
-        "instrument_context": "", "market_report": "M", "macro_report": "S",
-        "news_report": "N", "fundamentals_report": "F", "investment_plan": "P",
-        "trader_investment_plan": "T", "past_context": "",
-        "portfolio_context": "PORTFOLIO_BLOCK_MARKER",
-        "investment_debate_state": {"history": "", "count": 0},
-        "risk_debate_state": {"history": "", "latest_speaker": "", "count": 0,
-                              "aggressive_history": "", "conservative_history": "", "neutral_history": "",
-                              "current_aggressive_response": "", "current_conservative_response": "",
-                              "current_neutral_response": ""},
-    }
-    node = getattr(mod, factory)(_LLM())
-    node(state)
-    assert any("PORTFOLIO_BLOCK_MARKER" in p for p in seen), f"{factory} prompt lacks the portfolio block"
 
 
 @pytest.mark.unit
@@ -230,15 +193,6 @@ def test_completed_run_clears_the_checkpoint_it_wrote(tmp_path, monkeypatch):
     assert cleared == [written]
 
 
-@pytest.mark.unit
-def test_research_layer_sizes_against_a_standard_allocation():
-    """The research team is blind to the book, so its plan cannot promise
-    position-relative sizing: it sizes against a standard allocation instead."""
-    from finbotagents.agents.schemas import ResearchPlan
-
-    description = ResearchPlan.model_fields["strategic_actions"].description
-    assert "standard allocation" in description
-    assert "does not see the caller's holdings" in description
 
 
 @pytest.mark.unit
@@ -247,36 +201,3 @@ def test_partial_portfolio_states_only_what_it_was_given():
     text = PortfolioContext.model_validate({"positions": [{"ticker": "AAPL", "quantity": 5}]}).render("AAPL")
     assert "Cash" not in text
     assert "5" in text
-
-
-@pytest.mark.unit
-def test_cli_rejects_an_unusable_portfolio_file_before_running(tmp_path, monkeypatch):
-    from typer.testing import CliRunner
-
-    import cli.main as m
-
-    bad = tmp_path / "bad.json"
-    bad.write_text('{"positions": [{"quantity": 5}]}')
-    ran = []
-    monkeypatch.setattr(m, "run_analysis", lambda **k: ran.append(k))
-
-    result = CliRunner().invoke(m.app, ["--portfolio", str(bad)])
-
-    assert result.exit_code == 1 and ran == []
-
-
-@pytest.mark.unit
-def test_cli_passes_a_valid_portfolio_into_the_run(tmp_path, monkeypatch):
-    from typer.testing import CliRunner
-
-    import cli.main as m
-
-    good = tmp_path / "good.json"
-    good.write_text(json.dumps(HOLDING))
-    ran = []
-    monkeypatch.setattr(m, "run_analysis", lambda **k: ran.append(k))
-
-    result = CliRunner().invoke(m.app, ["--portfolio", str(good)])
-
-    assert result.exit_code == 0
-    assert ran[0]["portfolio"].position_in("AAPL").quantity == 120

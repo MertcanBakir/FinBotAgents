@@ -291,11 +291,9 @@ def run_analysis(checkpoint: bool | None = None, portfolio=None, flags=None):
                     )
                     if message_buffer.agent_status.get("Trader") != "completed":
                         message_buffer.update_agent_status("Trader", "completed")
-                        message_buffer.update_agent_status("Portfolio Manager", "in_progress")
 
                 if chunk.get("final_trade_decision"):
-                    message_buffer.update_report_section("final_trade_decision", f"### Portfolio Manager Decision\n{chunk['final_trade_decision']}")
-                    message_buffer.update_agent_status("Portfolio Manager", "completed")
+                    message_buffer.update_report_section("final_trade_decision", f"### Final Decision\n{chunk['final_trade_decision']}")
 
                 update_display(layout, stats_handler=stats_handler, start_time=start_time)
 

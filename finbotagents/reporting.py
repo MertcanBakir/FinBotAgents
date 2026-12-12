@@ -62,8 +62,8 @@ _SECTIONS = (
     ("III. Trading Team Plan", "3_trading", (
         ("Trader", "trader.md", ("trader_investment_plan",)),
     )),
-    ("IV. Portfolio Manager Decision", "5_portfolio", (
-        ("Portfolio Manager", "decision.md", ("final_trade_decision",)),
+    ("IV. Final Decision", "4_decision", (
+        ("Final Decision", "decision.md", ("final_trade_decision",)),
     )),
 )
 

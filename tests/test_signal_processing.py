@@ -29,7 +29,7 @@ class TestParseRating:
         assert parse_rating("**Rating**: Underweight\nTrim exposure.") == "Underweight"
 
     def test_rendered_pm_markdown_shape(self):
-        # The exact shape produced by render_pm_decision must always parse.
+        # Historical labeled decisions must continue to parse.
         text = (
             "**Rating**: Buy\n\n"
             "**Executive Summary**: Enter at $189-192, 6% portfolio cap.\n\n"

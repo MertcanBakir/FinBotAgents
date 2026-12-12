@@ -53,9 +53,8 @@ limits. See [service models](../finbotagents/service/models.py) and
 
 Every invocation builds its own graph configuration and temporary result/cache
 directories. The selected analysts feed the parallel bull/bear research stages;
-the research manager, trader and portfolio manager then run in sequence. The
-service uses the configured research-round count, bounded to 1–5. The portfolio
-manager evaluates risk within the final decision.
+the research manager and trader then run in sequence. The
+service uses the configured research-round count, bounded to 1–5. The research manager assesses evidence and invalidation conditions.
 
 The local adapter disables graph checkpoints, filesystem memory and global
 configuration mutation for its run. Provider retries use the trusted retry
@@ -67,14 +66,13 @@ not a distributed transaction.
 
 The version-1 result contains the analysis identity, date and horizon, final
 rating, trader action, quality, sections, effective settings, timestamps,
-duration, warning codes and memory-save status. Ratings are `Buy`, `Overweight`,
-`Hold`, `Underweight`, `Sell` or `REVIEW`; an unparseable trader action is null.
+duration, warning codes and memory-save status. Ratings are `Buy`, `Hold`, `Sell` or `REVIEW`; an unparseable trader action is null.
 Quality is `complete`, `partial` or `needs_review`.
 
 The ordered section codes are `executive_summary`, `technical`, `fundamentals`,
 `news`, `macro`, `bull`, `bear`, `trade_plan`, `risk`, `final_assessment`,
 `provenance` and `disclaimer`. Section content is nullable. The `risk` section
-is reserved and has no separate analyst content; the portfolio manager weighs
+is reserved and has no separate analyst content; the research manager weighs
 risk in the final assessment. The trade-plan parts can include the research
 manager's plan. Provenance identifies configured sources and does not certify
 that their freshness was independently verified. Treat generated Markdown as

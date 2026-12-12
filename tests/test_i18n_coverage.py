@@ -23,7 +23,6 @@ REPORT_AGENTS = [
     "analysts/macro_analyst.py",
     "researchers/common.py",
     "managers/research_manager.py",
-    "managers/portfolio_manager.py",
     "trader/trader.py",
 ]
 
