@@ -18,11 +18,16 @@ def create_research_manager(llm):
         if not all(debate.get(key) for key in keys):
             raise ValueError("Incomplete research debate")
         history = debate.get("history") or "\n\n".join(f"{key}:\n{debate[key]}" for key in keys)
-        prompt = f'''You are the Research Manager. Determine a Buy, Hold or Sell research view for the selected horizon. Compare each side's strongest supported claim by evidence and causal mechanism, not vote counting or repetition. Conflict alone is not a reason to Hold; Hold is appropriate when evidence is balanced or insufficient. Distinguish observations, missing data and hypothetical scenarios. Explain the strongest counterargument, unreliable or missing evidence, and a concrete observable invalidation condition. Do not invent evidence, thresholds or sources. Do not propose trade levels, timing or position sizing.
-{get_instrument_context_from_state(state)}
-{horizon_context(parse_analysis_horizon(state.get("analysis_horizon")))}
-Past lessons (not current market evidence): {state.get("past_context", "") or "none"}
-Debate:\n{history}
+        prompt = f'''You are the Research Manager. Determine a Buy, Hold or Sell research view for the selected horizon.
+        Compare each side's strongest supported claim by evidence and causal mechanism, not vote counting or repetition.
+        Conflict alone is not a reason to Hold; Hold is appropriate when evidence is balanced or insufficient.
+        Distinguish observations, missing data and hypothetical scenarios.
+        Explain the strongest counterargument, unreliable or missing evidence, and a concrete observable invalidation condition.
+        Do not invent evidence, thresholds or sources. Do not propose trade levels, timing or position sizing.
+        {get_instrument_context_from_state(state)}
+        {horizon_context(parse_analysis_horizon(state.get("analysis_horizon")))}
+        Past lessons (not current market evidence): {state.get("past_context", "") or "none"}
+        Debate:\n{history}
 {NO_EXTERNAL_TOOLS}{get_language_instruction()}'''
         plan = invoke_required_structured(structured_llm, prompt, ResearchPlan, "Research Manager")
         rendered = render_research_plan(plan)
