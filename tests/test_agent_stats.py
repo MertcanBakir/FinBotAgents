@@ -119,10 +119,10 @@ def test_stats_are_inside_final_decision_in_markdown_and_html(tmp_path):
     assert markdown.index("DECISION") < markdown.index("Agent Execution Statistics")
     assert html.index("DECISION") < html.rindex("Agent Execution Statistics")
     assert "Market Analyst" in markdown and "Market Analyst" in html
-    decision = (tmp_path / "5_portfolio" / "decision.md").read_text()
+    decision = (tmp_path / "4_decision" / "decision.md").read_text()
     assert decision.startswith("DECISION\n\n#### Agent Execution Statistics")
     write_report_tree({"final_trade_decision": "DECISION"}, "TEST", tmp_path)
-    assert (tmp_path / "5_portfolio" / "decision.md").read_text() == "DECISION"
+    assert (tmp_path / "4_decision" / "decision.md").read_text() == "DECISION"
 
 
 def test_direct_data_access_uses_current_nested_graph_owner():

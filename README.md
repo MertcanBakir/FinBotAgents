@@ -14,19 +14,18 @@ CLI, a headless service and an authenticated API with an asynchronous worker.
 2. **Bull and bear researchers** form independent theses, respond to opposing
    claims and update their views. A research manager synthesizes the discussion.
 3. The **trader** turns the research plan into a transaction proposal.
-4. The **portfolio manager** weighs the research and trading plans, available
-   prior-decision context, risks and uncertainties to produce the final decision.
+4. A deterministic renderer combines the research view and trader proposal into the final decision.
 
 An analysis specifies a date and a horizon: `short_1m`, `medium_3m` or
 `long_12m`. Research depth is configurable from one to five rounds. The final
-rating is `Buy`, `Overweight`, `Hold`, `Underweight`, `Sell` or `REVIEW` when a
+rating is `Buy`, `Hold` or `Sell` when a
 reliable rating cannot be determined. The trader's action is a separate field.
 
 Market analysis calculates technical indicators and price zones from verified
 price rows. Other analysts use financial statements, news and macroeconomic
 sources. Defaults include Yahoo Finance, SEC EDGAR and FRED; source availability,
 coverage and freshness vary. Quick and deep LLM tiers can be configured
-separately. Optional portfolio context, decision memory, checkpoint recovery and
+separately. Decision memory, checkpoint recovery and
 backtesting are available for local workflows.
 
 ## Get started locally
@@ -58,7 +57,7 @@ finbotagents --ticker NVDA --date 2026-01-09 --horizon medium_3m \
 ```
 
 Use `finbotagents --help` and `finbotagents backtest --help` for the available
-options. The CLI can accept a local portfolio JSON file and can save reports as
+options. The CLI can save reports as
 Markdown and HTML. Local data defaults to `~/.finbotagents`; application
 settings use the `FINBOTAGENTS_` prefix. Running an analysis contacts providers
 and may incur charges.
@@ -78,8 +77,7 @@ active analysis at a time. The local CLI has broader symbol support.
 
 The service result contains the rating, trader action, quality, warnings,
 effective configuration and ordered report sections. The reserved `risk` section
-has no separate analyst content; the portfolio manager considers risk in its
-final assessment. Missing content remains nullable.
+has no separate analyst content; the research view includes counterarguments and invalidation conditions. Missing content remains nullable.
 
 | Documentation | Coverage |
 | --- | --- |

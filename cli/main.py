@@ -13,7 +13,6 @@ from finbotagents.backtest import iter_grid, run_backtest, summarize
 from finbotagents.default_config import DEFAULT_CONFIG
 from finbotagents.horizons import parse_analysis_horizon
 from finbotagents.llm_clients.openai_client import SIGNED_IN_PROVIDERS
-from finbotagents.portfolio import load_portfolio
 
 # prompt_toolkit's win32 output module is importable only on Windows (it asserts
 # the platform at import time), so gate on the platform rather than catching the
@@ -48,12 +47,6 @@ def analyze(
         "--clear-checkpoints",
         help="Delete all saved checkpoints before running (force fresh start).",
     ),
-    portfolio: str = typer.Option(
-        None,
-        "--portfolio",
-        help="JSON file with current holdings and cash, so the trader, risk and "
-        "portfolio agents size against your actual position.",
-    ),
     ticker: str = typer.Option(None, "--ticker", help="Ticker to analyze, e.g. NVDA or 0700.HK; skips the prompt"),
     date: str = typer.Option(None, "--date", help="Analysis date, YYYY-MM-DD; skips the prompt"),
     horizon: str = typer.Option(None, "--horizon", help="Analysis horizon: short_1m, medium_3m, or long_12m"),
@@ -82,17 +75,9 @@ def analyze(
         from finbotagents.graph.checkpointer import clear_all_checkpoints
         n = clear_all_checkpoints(DEFAULT_CONFIG["data_cache_dir"])
         console.print(f"[yellow]Cleared {n} checkpoint(s).[/yellow]")
-    portfolio_context = None
-    if portfolio:
-        try:
-            portfolio_context = load_portfolio(portfolio)
-        except ValueError as exc:
-            console.print(f"[red]{exc}[/red]")
-            raise typer.Exit(code=1) from None
-
     try:
         flags = {"ticker": ticker, "date": date, "horizon": horizon, "analysts": analysts, "save": save, "show": show, "html": html}
-        run_analysis(checkpoint=checkpoint, portfolio=portfolio_context, flags=flags)
+        run_analysis(checkpoint=checkpoint, flags=flags)
     except _NO_CONSOLE_ERRORS:
         # A terminal with no console buffer cannot host the interactive prompts.
         # Emit one actionable line on stderr instead of a prompt_toolkit
@@ -117,9 +102,6 @@ def backtest(
         None, "--analysts", help="Comma-separated analysts to run: market, macro, news, fundamentals; omit for all the asset type allows"
     ),
     asset_type: str = typer.Option("stock", "--asset-type", help="stock or crypto"),
-    portfolio: str = typer.Option(
-        None, "--portfolio", help="JSON file with holdings and cash, held constant across the grid"
-    ),
     run_id: str = typer.Option(
         None, "--run-id", help="Continue an earlier sweep: its cells are skipped and its log reused"
     ),
@@ -129,7 +111,6 @@ def backtest(
     try:
         analysis_horizon = parse_analysis_horizon(horizon)
         dates = iter_grid(start, end, every)
-        book = load_portfolio(portfolio) if portfolio else None
         kind = AssetType(asset_type.strip().lower())
         # The analysts are named and checked as for an analysis; without a
         # choice, every analyst the asset type allows runs.
@@ -147,7 +128,7 @@ def backtest(
     def show_progress(done, total, ticker, date):
         console.print(f"[dim][{done}/{total}] {ticker} {date}[/dim]")
 
-    kwargs = {"asset_type": kind.value, "portfolio": book, "run_id": run_id, "progress": show_progress,
+    kwargs = {"asset_type": kind.value, "run_id": run_id, "progress": show_progress,
               "selected_analysts": [a.value for a in chosen]}
 
     try:

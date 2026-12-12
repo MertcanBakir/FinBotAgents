@@ -359,3 +359,19 @@ def test_a_page_the_browser_cannot_open_is_pointed_to(monkeypatch, tmp_path, cap
     run._offer_reports(STATE, _report_graph(tmp_path), "NVDA")
 
     assert "complete_report.html" in capsys.readouterr().out.split("the page is at:")[-1]
+
+
+@pytest.mark.unit
+def test_welcome_shows_current_workflow(monkeypatch):
+    from io import StringIO
+
+    from rich.console import Console
+
+    stream = StringIO()
+    monkeypatch.setattr(selections, "console", Console(file=stream, width=120))
+    for name, value in UNATTENDED_ENV.items():
+        monkeypatch.setenv(name, value)
+    selections._prompt_selections({}, FLAGS)
+    output = stream.getvalue()
+    assert "Analyst Team → II. Research Team → III. Trader → IV. Final Decision" in output
+    assert "Portfolio Management" not in output

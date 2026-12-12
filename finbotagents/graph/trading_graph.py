@@ -176,7 +176,7 @@ class FinBotAgentsGraph:
         ratings (Buy / Overweight / Hold / Underweight / Sell) or ``"REVIEW"``
         when the decision had no parseable rating (#1170); guard with
         ``finbotagents.agents.rating.is_review`` before mapping it to the
-        PortfolioRating enum.
+        research rating.
         """
         trade_date = _validate_trade_date(trade_date)
 
@@ -307,7 +307,7 @@ class FinBotAgentsGraph:
     def _memory_step(self, state):
         """The graph's Memory Log step, alongside the analysts (#1428): settle every
         ticker's due decisions (#1445), then return the lessons known by the
-        trade date for the Portfolio Manager (#1251).
+        trade date for the Research Manager (#1251).
 
         Settling fetches prices and asks the model for a reflection per decision,
         so it runs beside the analysts instead of before them. A failure here

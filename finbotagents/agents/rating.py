@@ -1,11 +1,4 @@
-"""Shared 5-tier rating vocabulary and a deterministic heuristic parser.
-
-The same five-tier scale (Buy, Overweight, Hold, Underweight, Sell) is used by:
-- The Research Manager (investment plan recommendation)
-- The Portfolio Manager (final position decision; its free-text fallback is read here)
-- The memory log (rating tag stored alongside each decision entry)
-
-Centralising it here avoids drift between those call sites.
+"""Rating parser for current decisions and historical five-tier memory entries.
 
 ``extract_rating`` returns ``None`` when no rating can be found, and every
 caller turns that into ``REVIEW`` rather than a tradeable position: a decision
@@ -26,7 +19,7 @@ RATINGS_5_TIER: tuple[str, ...] = (
 # Signal emitted when the model's decision has no recognizable rating. It is not
 # a tradeable position: it flags output that needs a human/re-run rather than
 # silently degrading to Hold. Callers that map the signal onto the 5-tier enum
-# (e.g. ``PortfolioRating(signal)``) should guard with ``is_review`` first.
+# (e.g. a rating enum conversion) should guard with ``is_review`` first.
 RATING_REVIEW = "REVIEW"
 
 _RATING_SET = {r.lower() for r in RATINGS_5_TIER}
@@ -37,8 +30,7 @@ _RATING_SET = {r.lower() for r in RATINGS_5_TIER}
 _RATING_LABEL_RE = re.compile(r"(?<![a-z])rating\b[^:\-\u2010-\u2015]*[:\-\u2010-\u2015][\s*]*(\w+)",
                               re.IGNORECASE)
 
-# The decision's own rating line, in the shape the Portfolio Manager is asked to
-# open with ("- **Rating**: X", "**Final Rating**: X", "## Our rating - X"): an
+# The decision's own rating line, including historical formats ("- **Rating**: X", "**Final Rating**: X", "## Our rating - X"): an
 # optional list marker, emphasis and heading marks, and only words naming the
 # decision itself before "rating". "Consensus rating: Buy" or "Trader's rating:
 # Buy" is someone else's rating.
@@ -104,7 +96,7 @@ def parse_rating(text: str, default: str = RATING_REVIEW) -> str:
 
 
 def run_rating(final_state: dict) -> str:
-    """A finished run's rating: the Portfolio Manager's own, else read from its decision.
+    """A finished run's research rating, else read from its decision.
 
     The fallback serves a state without ``final_rating``, such as a run an older
     version completed and a checkpoint hands back unchanged.

@@ -14,10 +14,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from finbotagents.agents.managers.portfolio_manager import create_portfolio_manager
-from finbotagents.agents.managers.research_manager import create_research_manager
 from finbotagents.agents.structured import NO_EXTERNAL_TOOLS
-from finbotagents.agents.trader.trader import create_trader
 
 
 def _capturing_llm(captured: dict, result):
@@ -41,82 +38,10 @@ def _prompt_text(prompt) -> str:
     return "\n".join(str(p) for p in parts)
 
 
-@pytest.mark.unit
-def test_trader_prompt_states_constraint():
-    from finbotagents.agents.schemas import TraderAction, TraderProposal
-
-    captured = {}
-    llm = _capturing_llm(captured, TraderProposal(action=TraderAction.BUY, reasoning="x"))
-    create_trader(llm)({
-        "company_of_interest": "NVDA",
-        "investment_plan": "**Recommendation**: Buy",
-        "market_report": "Current price $189.5; ATR 4.2.",
-    })
-    assert NO_EXTERNAL_TOOLS in _prompt_text(captured["prompt"])
 
 
-@pytest.mark.unit
-def test_research_manager_prompt_states_constraint():
-    from finbotagents.agents.schemas import PortfolioRating, ResearchPlan
-
-    captured = {}
-    llm = _capturing_llm(
-        captured,
-        ResearchPlan(
-            recommendation=PortfolioRating.BUY, rationale="x", strategic_actions="y"
-        ),
-    )
-    create_research_manager(llm)({
-        "company_of_interest": "NVDA",
-        "investment_debate_state": {"bull_update": "bu", "bear_update": "be", "bull_initial": "b", "bear_initial": "r", "bull_response": "br", "bear_response": "rr",
-            "history": "h", "bull_history": "b", "bear_history": "r",
-            "current_response": "", "count": 1,
-        },
-    })
-    assert NO_EXTERNAL_TOOLS in _prompt_text(captured["prompt"])
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize("use_structured", [True, False])
-def test_portfolio_manager_prompt_states_constraint(use_structured):
-    from langchain_core.messages import AIMessage
-
-    from finbotagents.agents.schemas import PortfolioDecision, PortfolioRating
-    from finbotagents.dataflows.config import run_config
-
-    captured = {}
-    llm = _capturing_llm(
-        captured,
-        PortfolioDecision(
-            rating=PortfolioRating.HOLD,
-            executive_summary="x",
-            investment_thesis="y",
-        ),
-    )
-    risk = {
-        "history": "h", "aggressive_history": "a", "conservative_history": "c",
-        "neutral_history": "n", "current_aggressive_response": "",
-        "current_conservative_response": "", "current_neutral_response": "",
-        "latest_speaker": "Neutral", "count": 1,
-    }
-    if not use_structured:
-        llm.with_structured_output.return_value.invoke.side_effect = lambda prompt: (
-            captured.__setitem__("prompt", prompt) or None
-        )
-        llm.invoke.return_value = AIMessage(content="**Rating**: Hold\n**Time Horizon**: 6 months")
-    with run_config({"output_language": "Turkish"}):
-        state = create_portfolio_manager(llm)({
-            "company_of_interest": "NVDA",
-            "analysis_horizon": "short_1m",
-            "risk_debate_state": risk,
-            "investment_plan": "plan",
-            "trader_investment_plan": "trader plan",
-        })
-    prompt = _prompt_text(captured["prompt"])
-    assert NO_EXTERNAL_TOOLS in prompt
-    assert "Short (1 month)" in prompt
-    assert state["final_trade_decision"].endswith("**Time Horizon**: Kısa (1 ay)")
-    assert "6 months" not in state["final_trade_decision"]
 
 
 

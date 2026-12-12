@@ -119,7 +119,7 @@ def _prompt_selections(prefs, flags):
     welcome_content = f"{welcome_ascii}\n"
     welcome_content += "[bold green]FinBotAgents: Lucrari analysis CLI[/bold green]\n\n"
     welcome_content += "[bold]Workflow Steps:[/bold]\n"
-    welcome_content += "I. Analyst Team → II. Research Team → III. Trader → IV. Portfolio Management\n\n"
+    welcome_content += "I. Analyst Team → II. Research Team → III. Trader → IV. Final Decision\n\n"
     welcome_content += (
         "[dim]FinBotAgents · Based on TradingAgents[/dim]"
     )

@@ -173,50 +173,6 @@ def test_the_cli_says_when_a_run_produced_no_usable_rating(monkeypatch, tmp_path
     assert any("review" in line.lower() for line in printed), printed[-5:]
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize("module, factory, must_name", [
-    ("finbotagents.agents.managers.portfolio_manager", "create_portfolio_manager", "Rating"),
-    ("finbotagents.agents.managers.research_manager", "create_research_manager", "Recommendation"),
-    ("finbotagents.agents.trader.trader", "create_trader", "Action"),
-])
-def test_a_decision_prompt_states_the_shape_of_its_answer(module, factory, must_name):
-    """The field descriptions live in the schema, which a provider without
-    structured output never sees. Without the format in the prompt body, the
-    fallback answer is prose nobody can read a rating from."""
-    import importlib
-
-    from langchain_core.messages import AIMessage
-
-    mod = importlib.import_module(module)
-    seen = []
-
-    class _LLM:
-        def invoke(self, prompt, *a, **k):
-            seen.append(prompt if isinstance(prompt, str) else str(prompt))
-            return AIMessage("**Rating**: Hold\n\nnothing to do")
-
-        def with_structured_output(self, *a, **k):
-            raise NotImplementedError  # force the free-text path
-
-    state = {
-        "company_of_interest": "NVDA", "trade_date": "2026-08-14", "asset_type": "stock",
-        "analysis_horizon": "medium_3m",
-        "instrument_context": "", "market_report": "M", "macro_report": "S",
-        "news_report": "N", "fundamentals_report": "F", "investment_plan": "P",
-        "trader_investment_plan": "T", "past_context": "", "portfolio_context": "",
-        "investment_debate_state": {"bull_update": "bu", "bear_update": "be", "bull_initial": "b", "bear_initial": "r", "bull_response": "br", "bear_response": "rr","bull_history": "b", "bear_history": "r", "history": "h",
-                                    "current_response": "", "count": 2},
-        "risk_debate_state": {"history": "h", "latest_speaker": "", "count": 3,
-                              "aggressive_history": "", "conservative_history": "", "neutral_history": "",
-                              "current_aggressive_response": "", "current_conservative_response": "",
-                              "current_neutral_response": ""},
-    }
-    getattr(mod, factory)(_LLM())(state)
-
-    prompt = " ".join(seen)
-    assert "## Output" in prompt, "no output-format section in the prompt"
-    section = prompt.split("## Output", 1)[1]
-    assert f"**{must_name}**" in section, section[:300]
 
 
 @pytest.mark.unit

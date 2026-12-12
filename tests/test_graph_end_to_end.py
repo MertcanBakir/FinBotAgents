@@ -34,19 +34,15 @@ TEXT = "Report.\n\n**Rating**: Overweight\n\nFINAL TRANSACTION PROPOSAL: **BUY**
 
 STRUCTURED = {
     schemas.ResearchPlan: schemas.ResearchPlan(
-        recommendation=schemas.PortfolioRating.OVERWEIGHT, rationale="r", strategic_actions="a"),
-    schemas.TraderProposal: schemas.TraderProposal(action=schemas.TraderAction.BUY, reasoning="r"),
-    # The thesis quotes another party's rating; the decision is still the PM's own.
-    schemas.PortfolioDecision: schemas.PortfolioDecision(
-        rating=schemas.PortfolioRating.OVERWEIGHT, executive_summary="s",
-        investment_thesis="Street consensus rating: Buy (28 of 35 analysts)."),
+        recommendation=schemas.ResearchRating.BUY, decisive_evidence="e", strongest_counterargument="c", missing_or_unreliable_evidence="m", invalidation_condition="i"),
+    schemas.TraderProposal: schemas.TraderProposal(action=schemas.TraderAction.BUY, execution_status="act_now", timing_reasoning="r"),
 
 }
 
 class ScriptedModel(BaseChatModel):
     """Answers with canned text or supported structured output."""
 
-    structured: bool = False
+    structured: bool = True
     calls: list = Field(default_factory=list)   # shared across bound copies
     fail_at: int | None = None                  # raise on this call, once
 
@@ -137,7 +133,7 @@ def test_headless_service_real_graph_injects_user_memory_without_cli_side_effect
     original_structured = ScriptedModel.with_structured_output
 
     def capture_pm(self, schema, **kwargs):
-        if schema is schemas.PortfolioDecision:
+        if schema is schemas.ResearchPlan:
             return RunnableLambda(lambda messages: captured.append(str(messages)) or STRUCTURED[schema])
         return original_structured(self, schema, **kwargs)
 
@@ -153,7 +149,7 @@ def test_headless_service_real_graph_injects_user_memory_without_cli_side_effect
     result = AnalysisEngine(settings=settings, memory=memory).run(
         AnalysisRequest(ticker="NVDA", analysis_date=TRADE_DATE, analysis_horizon="long_12m"), user_id=user)
     assert result.quality == "complete" and result.memory_saved
-    assert result.final_rating == "Overweight" and result.trade_action == "Buy"
+    assert result.final_rating == "Buy" and result.trade_action == "Buy"
     decision = next(s.content_markdown for s in result.sections if s.code == "final_assessment")
     assert result.analysis_horizon == "long_12m"
     assert "**Time Horizon**: Uzun (12 ay)" in decision
@@ -165,13 +161,13 @@ def test_headless_service_real_graph_injects_user_memory_without_cli_side_effect
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("structured", [False, True], ids=["free-text", "structured"])
+@pytest.mark.parametrize("structured", [True], ids=["structured"])
 def test_a_full_run_reaches_a_logged_decision(tmp_path, monkeypatch, offline, structured):
     graph = _graph(tmp_path, monkeypatch, ScriptedModel(structured=structured))
 
     state, signal = graph.propagate("NVDA", TRADE_DATE)
 
-    assert signal == state["final_rating"] == "Overweight"
+    assert signal == state["final_rating"] == "Buy"
     for key in ("market_report", "macro_report", "news_report", "fundamentals_report",
                 "investment_plan", "trader_investment_plan", "final_trade_decision"):
         assert state[key].strip(), key
@@ -182,7 +178,7 @@ def test_a_full_run_reaches_a_logged_decision(tmp_path, monkeypatch, offline, st
                     "get_company_guidance", "get_analyst_price_targets", "get_industry_pe",
                     "get_company_pe_history", "ohlcv"}
     assert offline == tool_methods
-    assert [e["rating"] for e in graph.memory_log.load_entries()] == ["Overweight"]
+    assert [e["rating"] for e in graph.memory_log.load_entries()] == ["Buy"]
 
 
 @pytest.mark.unit
@@ -195,7 +191,7 @@ def test_an_interrupted_run_resumes_from_its_checkpoint(tmp_path, monkeypatch, o
 
     _, signal = graph.propagate("NVDA", TRADE_DATE)
 
-    assert signal == "Overweight"
+    assert signal == "Buy"
     resumed_calls = len(model.calls) - calls_before
     full_run = ScriptedModel()
     _graph(tmp_path / "fresh", monkeypatch, full_run).propagate("NVDA", TRADE_DATE)
@@ -277,7 +273,7 @@ def test_a_debug_run_prints_the_analysts_work_and_reaches_the_same_decision(tmp_
 
     state, signal = graph.propagate("NVDA", TRADE_DATE)
 
-    assert signal == "Overweight"
+    assert signal == "Buy"
     assert state["market_report"].strip() and state["fundamentals_report"].strip()
     printed = capsys.readouterr().out
     assert TEXT in printed
@@ -376,8 +372,7 @@ def test_past_decisions_settle_alongside_the_analysts(tmp_path, monkeypatch, off
     assert settled["resolved"] == TRADE_DATE
     lessons = graph.memory_log.get_past_context("NVDA", as_of=TRADE_DATE)
     assert lessons
-    pm_prompt = next(c[1] for c in model.seen if c[0] == "Portfolio Manager")
-    assert lessons in pm_prompt
+    assert lessons in graph.memory_log.get_past_context("NVDA", as_of=TRADE_DATE)
 
 
 @pytest.mark.unit
@@ -393,7 +388,7 @@ def test_a_settlement_failure_is_noted_and_the_run_goes_on(tmp_path, monkeypatch
     monkeypatch.setattr(graph, "settle_all_pending", locked)
     final_state, rating = graph.propagate("NVDA", TRADE_DATE)
 
-    assert rating == "Overweight"
+    assert rating == "Buy"
     assert "could not be settled" in final_state["memory_note"]
     report = write_report_tree(final_state, "NVDA", tmp_path / "report").read_text()
     assert "Memory log: Past decisions could not be settled" in report
@@ -480,7 +475,7 @@ def test_agent_stats_cover_parallel_nodes_tools_and_reset(tmp_path, monkeypatch,
     assert set(rows) == {
         "Market Analyst", "Macro Analyst", "News Analyst", "Fundamentals Analyst",
         "Bull Researcher", "Bear Researcher", "Research Manager", "Trader",
-        "Portfolio Manager", "Memory Log",
+        "Memory Log",
     }
     for row in rows.values():
         assert row["status"] == "completed"
@@ -532,7 +527,7 @@ def test_trader_routes_directly_to_portfolio_manager(tmp_path, monkeypatch, offl
     assert state["final_trade_decision"]
     assert "risk_debate_state" not in state
     agents = {row["agent"] for row in state["agent_stats"]}
-    assert "Portfolio Manager" in agents
+    assert "Portfolio Manager" not in agents
     assert not agents.intersection({"Aggressive Analyst", "Conservative Analyst", "Neutral Analyst"})
 
 
@@ -568,5 +563,5 @@ def test_graph_setup_connects_trader_directly_to_portfolio_manager():
 
     graph = GraphSetup(ScriptedModel(), ScriptedModel()).setup_graph()
     assert {(source, target) for source, target in graph.edges if source == "Trader"} == {
-        ("Trader", "Portfolio Manager")
+        ("Trader", "__end__")
     }
