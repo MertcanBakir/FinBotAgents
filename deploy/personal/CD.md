@@ -27,6 +27,11 @@ never rebuilds an image after the CI gate. Production delivery requires both `PR
    confirmation, including whether the worker received the current AWS data
    provider settings.
 
+The private local `.env` is not available to GitHub. Upload supported provider
+settings to the encrypted AWS Parameter Store explicitly when they change; CD
+reads that parameter during deployment. The periodic host provider timer must
+remain disabled so parameter updates take effect only during deployment.
+
 CD runs are serialized separately from CI and are not cancelled by a later push.
 A server-side lock also prevents overlap if a GitHub runner stops while SSM is
 still executing. The pipeline does not start stopped EC2 instances automatically.
@@ -93,7 +98,7 @@ The helper:
 - Requires the existing containers and the three backend Compose entrypoints to
   use the FinBotAgents package. It aborts before mutation on an unexpected layout.
 - Preserves ownership/permissions and atomically updates `LUCRARI_IMAGE` and
-  the three data provider settings in the private host `.env`.
+  the configured data provider settings in the private host `.env`.
 - Recreates only `api`, `worker`, `maintenance` with `--no-deps --no-build`.
   It does not replace other Compose settings, the Caddyfile, Caddy container or
   volumes, CA mount, settings or ChatGPT session.

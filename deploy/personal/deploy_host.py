@@ -275,7 +275,7 @@ class Deployment:
             return previous, None
         try:
             values = self.providers.read_provider_settings()
-            self.providers.check_worker_configuration()
+            self.providers.check_worker_configuration(values)
             return self.providers.updated_env(previous, values), values
         except Exception:
             raise DeploymentError("Could not prepare data provider settings from Parameter Store") from None
@@ -461,7 +461,7 @@ def main():
                     import sync_data_providers as providers
                 except ImportError:
                     raise DeploymentError("Host data provider sync helper is missing") from None
-            names = providers.NAMES if providers is not None else ()
+            names = (*providers.NAMES, *providers.OPTIONAL_NAMES) if providers is not None else ()
             deploy = Deployment(config, Commands(config["directory"], credentials, provider_names=names),
                                 providers=providers)
             if args.retention_preview:

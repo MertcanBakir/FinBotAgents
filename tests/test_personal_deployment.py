@@ -307,7 +307,7 @@ def test_deployment_applies_and_verifies_provider_settings(deployment, same_imag
 
     deploy.providers = SimpleNamespace(
         read_provider_settings=lambda: values,
-        check_worker_configuration=lambda: None,
+        check_worker_configuration=lambda values: None,
         updated_env=lambda text, data: text + f"FRED_API_KEY={data['FRED_API_KEY']}\n",
         worker_matches=verify,
     )
@@ -325,7 +325,7 @@ def test_provider_verification_failure_rolls_back_deployment(deployment):
     deploy, docker, env, original = deployment
     deploy.providers = SimpleNamespace(
         read_provider_settings=lambda: {"FRED_API_KEY": "fake-new-key"},
-        check_worker_configuration=lambda: None,
+        check_worker_configuration=lambda values: None,
         updated_env=lambda text, _: text + "FRED_API_KEY=fake-new-key\n",
         worker_matches=lambda _: False,
     )
