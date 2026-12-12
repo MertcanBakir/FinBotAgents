@@ -4,7 +4,7 @@ import re
 
 import pandas as pd
 
-from finbotagents.dataflows.vendors.yahoo.candles import DailyCandle
+from finbotagents.dataflows.market_data import DailyCandle
 from finbotagents.dataflows.vendors.yahoo.snapshot import _fmt
 from finbotagents.technical_analysis.indicators import trend_comparisons
 from finbotagents.technical_analysis.zones import ZoneEvidence
@@ -116,10 +116,12 @@ def unavailable_report(reason: str, language: str, candle: DailyCandle | None = 
     explanations = {
         "no_market_data": "Yahoo Finance, seçilen tarih için kullanılabilir günlük fiyat verisi döndürmedi.",
         "provider_unavailable": "Yahoo Finance’a erişilemedi. Günlük fiyat verisi alınamadı.",
+        "providers_unavailable": "Yahoo Finance ve Tiingo günlük fiyat verisi sağlayamadı.",
         "no_completed_candle": "Mevcut günlük mumun kapanışı doğrulanamadı. Hesaplamaya uygun tamamlanmış mum yok.",
     } if turkish else {
         "no_market_data": "Yahoo Finance returned no usable daily prices for the selected date.",
         "provider_unavailable": "Yahoo Finance was unavailable. Daily prices could not be retrieved.",
+        "providers_unavailable": "Neither Yahoo Finance nor Tiingo provided usable daily prices.",
         "no_completed_candle": "The available daily candle could not be verified as closed. No completed candles are available.",
     }
     heading = "Teknik analiz verisi yok" if turkish else "Technical analysis unavailable"

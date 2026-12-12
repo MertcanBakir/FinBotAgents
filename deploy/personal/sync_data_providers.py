@@ -16,6 +16,7 @@ else:
 
 PARAMETER = "/finbot/tradingagents/production/data-providers"
 NAMES = ("FRED_API_KEY", "FMP_API_KEY", "SEC_EDGAR_USER_AGENT")
+OPTIONAL_NAMES = ("TIINGO_API_KEY",)
 BASE = Path("/opt/lucrari")
 ENV_PATH = BASE / ".env"
 COMPOSE = [
@@ -25,18 +26,20 @@ COMPOSE = [
 
 
 def run(args, *, input_text=None):
-    environment = {name: value for name, value in os.environ.items() if name not in NAMES}
+    environment = {name: value for name, value in os.environ.items() if name not in (*NAMES, *OPTIONAL_NAMES)}
     result = subprocess.run(args, cwd=BASE, env=environment, text=True, input=input_text,
                             capture_output=True, timeout=180, check=True)
     return result.stdout
 
 
 def updated_env(previous, values):
-    names = "|".join(NAMES)
+    names = "|".join(name for name in (*NAMES, *OPTIONAL_NAMES) if name in values)
     existing = re.compile(rf"^[ \t]*(?:export[ \t]+)?(?:{names})[ \t]*=", re.M)
     lines = [line for line in previous.splitlines(keepends=True) if not existing.match(line)]
     settings = []
-    for name in NAMES:
+    for name in (*NAMES, *OPTIONAL_NAMES):
+        if name not in values:
+            continue
         value = values[name]
         if not isinstance(value, str) or not value or any(char in value for char in "\r\n\x00"):
             raise ValueError("Invalid provider configuration")
@@ -63,7 +66,7 @@ def read_provider_settings():
         "aws", "--region", "eu-west-1", "ssm", "get-parameter", "--name", PARAMETER,
         "--with-decryption", "--query", "Parameter.Value", "--output", "text", "--no-cli-pager",
     ]))
-    if set(values) != set(NAMES):
+    if not set(NAMES) <= set(values) or set(values) - set(NAMES) - set(OPTIONAL_NAMES):
         raise ValueError("Unexpected provider settings")
     return values
 

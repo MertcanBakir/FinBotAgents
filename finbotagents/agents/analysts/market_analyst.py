@@ -11,6 +11,7 @@ from finbotagents.agents.analyst_support.market import (
 from finbotagents.agents.context import get_instrument_context_from_state, get_language_instruction
 from finbotagents.dataflows.config import get_config
 from finbotagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
+from finbotagents.dataflows.market_data import MarketData
 from finbotagents.dataflows.vendors.yahoo.candles import latest_daily_candle
 from finbotagents.horizons import HORIZON_CONFIG, horizon_context, parse_analysis_horizon
 from finbotagents.technical_analysis.indicators import calculate_indicators, profile_indicators
@@ -33,21 +34,24 @@ def create_market_analyst(llm):
         target_days = profile["target_days"]
         language = get_config().get("output_language", "English")
         try:
-            rows = load_prices(
+            prices = load_prices(
                 state["company_of_interest"], date,
                 history_rows=history_rows, interval=profile["primary_timeframe"],
             )
         except NoMarketDataError:
             report = unavailable_report("no_market_data", language)
             return {"messages": [], "market_report": report}
-        except VendorUnavailableError:
-            report = unavailable_report("provider_unavailable", language)
+        except VendorUnavailableError as exc:
+            reason = "providers_unavailable" if str(exc) == "Yahoo and Tiingo market data unavailable" else "provider_unavailable"
+            report = unavailable_report(reason, language)
             return {"messages": [], "market_report": report}
 
+        market_data = prices if isinstance(prices, MarketData) else None
+        rows = market_data.rows if market_data else prices
         if rows is None or rows.empty:
             report = unavailable_report("no_market_data", language)
             return {"messages": [], "market_report": report}
-        candle = latest_daily_candle(rows)
+        candle = market_data.latest_candle if market_data else latest_daily_candle(rows)
         latest_price = rows["Close"].iloc[-1]
         completed = rows if candle.closed is True else rows.iloc[:-1]
         if completed.empty:
@@ -130,6 +134,22 @@ def create_market_analyst(llm):
         report = render_market_report(
             result.text, candle, completed, latest_price, zones, language=language,
         )
-        return {"messages": [result], "market_report": report}
+        if market_data and market_data.source == "tiingo":
+            note = ("Fiyat serisi Tiingo'nun bölünme ve temettüye göre düzeltilmiş verisidir; "
+                    "Yahoo ile düzeltme yöntemi eşdeğerliği doğrulanmamıştır."
+                    if language.strip().casefold() in {"tr", "turkish", "türkçe"}
+                    else "Prices use Tiingo split- and dividend-adjusted data; equivalence with Yahoo's adjustments has not been verified.")
+            report += f"\n\n{note}"
+        output = {"messages": [result], "market_report": report}
+        if market_data:
+            output["market_data_vendor"] = market_data.source
+            output["market_data_adjustment"] = market_data.adjustment
+            output["market_data_provenance"] = {
+                "source": market_data.source, "symbol": market_data.source_symbol,
+                "currency": market_data.currency, "timezone": market_data.timezone,
+                "observed_at": market_data.observed_at, "adjustment": market_data.adjustment,
+                "latest_candle_date": candle.date, "latest_candle_closed": candle.closed,
+            }
+        return output
 
     return market_analyst_node

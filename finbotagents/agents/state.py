@@ -34,6 +34,9 @@ class AgentState(MessagesState):
 
     # research step
     market_report: Annotated[str, "Report from the Market Analyst"]
+    market_data_vendor: str
+    market_data_adjustment: str
+    market_data_provenance: dict
     macro_report: Annotated[str, "Report from the Macro Analyst"]
     news_report: Annotated[str, "Report from the News Analyst on company and world news"]
     fundamentals_report: Annotated[str, "Report from the Fundamentals Analyst"]

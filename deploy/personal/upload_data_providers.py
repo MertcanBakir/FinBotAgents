@@ -1,4 +1,4 @@
-"""Upload the three data-provider settings from a private local dotenv file."""
+"""Upload data-provider settings from a private local dotenv file."""
 
 import argparse
 import json
@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from dotenv import dotenv_values
-from sync_data_providers import NAMES, PARAMETER
+from sync_data_providers import NAMES, OPTIONAL_NAMES, PARAMETER
 
 
 def main():
@@ -24,6 +24,12 @@ def main():
     values = {name: settings.get(name) for name in NAMES}
     if any(not value or any(char in value for char in "\r\n\x00") for value in values.values()):
         parser.error("All three provider settings must have single-line values.")
+    for name in OPTIONAL_NAMES:
+        value = settings.get(name)
+        if value:
+            if any(char in value for char in "\r\n\x00"):
+                parser.error("Optional provider settings must have single-line values.")
+            values[name] = value
     with tempfile.NamedTemporaryFile(mode="w") as payload:
         json.dump({"Name": PARAMETER, "Type": "SecureString", "Value": json.dumps(values),
                    "Tier": "Standard", "Overwrite": True}, payload)

@@ -219,7 +219,7 @@ def _render_agent_text(md: MarkdownIt, text: str) -> str:
 # What each data category serves, as a reader would name it.
 _CATEGORY = {
     "core_stock_apis": "Prices", "technical_indicators": "Indicators", "fundamental_data": "Fundamentals",
-    "news_data": "News", "macro_data": "Macro",
+    "news_data": "News", "macro_data": "Macro", "market": "Market",
 }
 
 
@@ -250,6 +250,9 @@ def _run_details(final_state: dict, settings: dict | None) -> list[tuple[str, st
             _group("research", _fields([s("max_debate_rounds", "?")])),
         ))))
         vendors = {**(s("data_vendors") or {}), **(s("tool_vendors") or {})}
+        if final_state.get("market_data_vendor"):
+            vendors.pop("core_stock_apis", None)
+            vendors["market"] = final_state["market_data_vendor"]
         if vendors:
             details.append(("Data vendors", " ".join(
                 _group(_CATEGORY.get(k, k), _chain(v)) for k, v in vendors.items()
