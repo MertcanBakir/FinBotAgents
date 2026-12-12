@@ -2,11 +2,12 @@
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
 from numbers import Real
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pandas as pd
+
+from finbotagents.dataflows.market_data import DailyCandle
 
 PROVENANCE_COLUMN = "_yahoo_daily_provenance"
 
@@ -36,6 +37,8 @@ def record_daily_provenance(rows, observed_at, metadata):
     timezone = metadata.get("exchangeTimezoneName") or getattr(rows.index, "tz", None)
     if timezone:
         provenance["exchange_timezone"] = str(timezone)
+    if metadata.get("currency"):
+        provenance["currency"] = str(metadata["currency"])
     return provenance
 
 
@@ -87,20 +90,15 @@ def cache_needs_closing_refresh(data, as_of_date, now):
     )
 
 
-@dataclass(frozen=True)
-class DailyCandle:
-    date: str | None = None
-    closed: bool | None = None
-    as_of_timestamp: str | None = None
-    timezone: str | None = None
-    timestamp_basis: str | None = None
-
-
 def latest_daily_candle(rows) -> DailyCandle:
     """Treat same-session data as final only with evidence available at fetch time."""
     if rows is None or rows.empty:
         return DailyCandle()
     bar_date = pd.Timestamp(rows["Date"].iloc[-1]).date()
+    if rows.attrs.get("tiingo_completed_at"):
+        return DailyCandle(date=bar_date.isoformat(), closed=True,
+                           as_of_timestamp=rows.attrs["tiingo_completed_at"], timezone="UTC",
+                           timestamp_basis="data fetch time")
     metadata = rows.attrs.get("yahoo_daily_provenance", {})
     observed = _timestamp(metadata.get("observed_at"))
     market_time = _timestamp(metadata.get("market_time"))

@@ -140,15 +140,26 @@ Docker health or restart alone does not guarantee job health: monitor leases and
 safe job error codes. EC2 is a single point of failure; no HA claim is made.
 
 The worker receives `FRED_API_KEY` for macro series, `FMP_API_KEY` for the
-industry P/E benchmark, and `SEC_EDGAR_USER_AGENT` for SEC requests. FRED is
+industry P/E benchmark, `TIINGO_API_KEY` for the Market Analyst's Yahoo price
+fallback, and `SEC_EDGAR_USER_AGENT` for SEC requests. FRED is
 optional, FMP can fall back to Yahoo Finance, and SEC uses the application
 identity when no custom value is configured.
+
+The market-price fallback requests Tiingo split- and dividend-adjusted daily OHLCV for supported US equity symbols. Without
+verified exchange-session timestamps, it only uses bars at least 48 hours old
+from their UTC date, so the most recent completed session may be unavailable.
+The Tiingo plan must permit the endpoint and requested history for the symbol.
 
 Deployments can store the data-provider settings in a protected AWS Systems
 Manager parameter. The operator configures the parameter and access for the
 instance role. The host timer synchronizes the private worker environment and
 recreates the worker when appropriate; active analyses are allowed to finish.
 Keep parameter values out of Git, CI logs and container images.
+The local `.env` is not automatically sent to EC2. To include the optional
+`TIINGO_API_KEY`, add it to the private 0600 dotenv file and upload the provider
+settings with `deploy/personal/upload_data_providers.py`. The host must first
+have the updated sync helper and Compose configuration installed; the timer then
+applies the encrypted settings when no analysis is active.
 
 On a replacement EC2 host, install the updated `compose.personal.yml`, the
 root-owned `sync_data_providers.py` beside the existing `deploy.py` helper, and
