@@ -1,4 +1,4 @@
-# FinBotAgents — v0.12.1
+# FinBotAgents — v0.12.2
 
 ![FinBotAgents](assets/finbotagents.png)
 

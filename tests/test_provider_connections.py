@@ -178,11 +178,12 @@ def test_all_simple_api_providers_use_fixed_endpoints_and_never_paid_verificatio
         assert "SYNTHETIC_PRIVATE_KEY" not in str(seen[0].url)
 
 
-def test_cd_cannot_deploy_v2_before_explicit_transition_gate():
+def test_cd_uses_deployment_gate_without_schema_variable():
     from pathlib import Path
 
     text = (Path(__file__).resolve().parents[1] / ".github/workflows/cd.yml").read_text()
-    assert "vars.PRODUCTION_DEPLOY_ENABLED == 'true' && vars.BACKEND_SCHEMA_VERSION == '2'" in text
+    assert "if: ${{ vars.PRODUCTION_DEPLOY_ENABLED == 'true' }}" in text
+    assert "BACKEND_SCHEMA_VERSION" not in text
 
 
 def test_api_only_daemon_does_not_need_personal_session(monkeypatch):

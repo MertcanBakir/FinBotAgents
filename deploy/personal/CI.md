@@ -1,5 +1,4 @@
-> Production delivery requires `BACKEND_SCHEMA_VERSION=2`; CI also tests the
-> [schema transition](../transitions/README.md) in disposable databases.
+> CI tests the [schema transition](../transitions/README.md) in disposable databases.
 
 # FinBotAgents CI
 
