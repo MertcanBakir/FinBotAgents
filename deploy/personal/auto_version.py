@@ -17,6 +17,10 @@ def next_version(version, title):
     if not match:
         raise ValueError('Expected a three-part version')
     major, minor, patch = map(int, match.groups())
+    # Only an explicit release title can request the next major version.
+    target = f'{major + 1}.0.0'
+    if re.match(rf'^release: v{re.escape(target)}(?:\s|$)', title, re.I):
+        return target
     if re.match(r'^(?:feat(?:\([^\n)]*\))?!?|fix(?:\([^\n)]*\))?!):', title, re.I):
         return f'{major}.{minor + 1}.0'
     return f'{major}.{minor}.{patch + 1}'
