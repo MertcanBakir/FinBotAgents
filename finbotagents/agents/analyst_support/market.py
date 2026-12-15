@@ -1,8 +1,10 @@
-"""Market data loading and validated indicator-group selection."""
-import json
+"""Market data loading and shared technical calculations."""
+
+from dataclasses import dataclass
 
 from finbotagents.agent_stats import track_data
 from finbotagents.dataflows.errors import (
+    NoMarketDataError,
     VendorError,
     VendorNotConfiguredError,
     VendorUnavailableError,
@@ -12,8 +14,6 @@ from finbotagents.dataflows.symbols import normalize_symbol
 from finbotagents.dataflows.vendors.tiingo import load_daily_prices
 from finbotagents.dataflows.vendors.yahoo.candles import latest_daily_candle
 from finbotagents.dataflows.vendors.yahoo.snapshot import load_verified_market_rows
-
-MAX_GROUPS = 8
 
 
 @track_data("market_price_history")
@@ -58,32 +58,79 @@ def _market_data(rows, symbol, source):
     )
 
 
-def select_indicator_groups(text, optional, required):
-    selected = list(required)
-    notes = []
-    text = text.strip()
-    if text.startswith("```") and text.endswith("```"):
-        text = text.partition("\n")[2][:-3].strip()
+@dataclass(frozen=True)
+class MarketEvidence:
+    """One shared market-data snapshot for the report and local findings."""
+
+    reason: str | None = None
+    data: object = None
+    candle: object = None
+    latest_price: object = None
+    completed: object = None
+    groups: object = None
+    calculated: object = None
+    zones: object = None
+
+
+def prepare_market_calculations(completed, profile):
+    """Calculate the shared report and findings evidence once from completed candles."""
+    from finbotagents.technical_analysis.indicators import calculate_indicators, profile_indicators
+    from finbotagents.technical_analysis.zones import calculate_scipy_zones
+
+    missing = {column: float("nan") for column in ("Open", "High", "Low", "Volume") if column not in completed}
+    if missing:
+        completed = completed.assign(**missing)
+    available = profile_indicators(profile)
+    groups = {group: available[group] for group in profile["market_groups"]}
+    if "obv" in groups:
+        groups["obv"] = groups["obv"][1:]
+    calculated = calculate_indicators(completed, groups, profile["target_days"])
+    atr = calculated.get(available["atr"][0].name)
+    zones = calculate_scipy_zones(completed, profile["zone_lookback"], atr.values if atr is not None else None)
+    return completed, groups, calculated, zones
+
+
+def collect_market_evidence(state):
+    """Load prices, select completed candles and calculate the shared evidence."""
+    from finbotagents.horizons import HORIZON_CONFIG, parse_analysis_horizon
+
+    horizon = parse_analysis_horizon(state.get("analysis_horizon"))
+    profile = HORIZON_CONFIG[horizon]
     try:
-        items = json.loads(text)["groups"]
-    except (ValueError, KeyError, TypeError):
-        return selected, ["No readable optional indicator group selection."]
-    if not isinstance(items, list):
-        return selected, ["No readable optional indicator group selection."]
-    invalid_count = 0
-    overflow = False
-    for item in items:
-        if not isinstance(item, str) or item not in optional:
-            invalid_count += 1
-        elif item not in selected:
-            if len(selected) < MAX_GROUPS:
-                selected.append(item)
-            else:
-                overflow = True
-    if invalid_count:
-        notes.append(f"{invalid_count} requested indicator groups are outside the allowed list.")
-    if overflow:
-        notes.append("Additional indicator groups omitted because the limit is eight.")
-    if not any(group not in required for group in selected):
-        notes.append("No optional indicator groups selected.")
-    return selected, notes
+        data = load_prices(state["company_of_interest"], state["trade_date"],
+                           history_rows=profile["history_rows"], interval=profile["primary_timeframe"])
+    except NoMarketDataError:
+        return MarketEvidence(reason="no_market_data")
+    except VendorUnavailableError as exc:
+        reason = "providers_unavailable" if str(exc) == "Yahoo and Tiingo market data unavailable" else "provider_unavailable"
+        return MarketEvidence(reason=reason)
+    rows = data.rows if isinstance(data, MarketData) else data
+    if rows is None or rows.empty:
+        return MarketEvidence(reason="no_market_data")
+    candle = data.latest_candle if isinstance(data, MarketData) else latest_daily_candle(rows)
+    completed = rows if candle.closed is True else rows.iloc[:-1]
+    if completed.empty:
+        return MarketEvidence(reason="no_completed_candle", candle=candle, latest_price=rows["Close"].iloc[-1])
+    completed, groups, calculated, zones = prepare_market_calculations(completed, profile)
+    return MarketEvidence(data=data if isinstance(data, MarketData) else None, candle=candle,
+                          latest_price=rows["Close"].iloc[-1], completed=completed,
+                          groups=groups, calculated=calculated, zones=zones)
+
+
+def market_findings_from_evidence(state, evidence):
+    from finbotagents.horizons import parse_analysis_horizon
+    from finbotagents.technical_analysis.key_findings import (
+        build_market_findings,
+        unavailable_market_findings,
+    )
+
+    horizon = parse_analysis_horizon(state.get("analysis_horizon"))
+    if evidence.reason:
+        return unavailable_market_findings(state, horizon, evidence.reason)
+    return build_market_findings(state, horizon, evidence.completed, evidence.groups,
+                                 evidence.calculated, evidence.zones, evidence.data)
+
+
+def run_market_findings(state):
+    """Collect market evidence without creating a graph or calling an LLM."""
+    return market_findings_from_evidence(state, collect_market_evidence(state))

@@ -3,7 +3,7 @@ import random
 from unittest.mock import patch
 
 from finbotagents.agents.analyst_support.insider_sales import prepare_insider_sales
-from finbotagents.agents.analyst_support.news import deduplicate_news_blocks
+from finbotagents.agents.analyst_support.news import deduplicate_news_records
 from finbotagents.dataflows.vendors import stocktwits
 
 
@@ -131,20 +131,19 @@ def test_pagination_collects_labels_and_deduplicates_boundary_posts():
     assert 'pages fetched: 2' in result
 
 
-def test_deduplication_keeps_richest_copy_across_sources_and_distinct_reporting():
-    blocks = {
-        'company': '## News\n### Event (source: A, published 2026-01-01)\nshort\n'
-                   'Link: https://example.com/story?utm_source=x\n',
-        'sector': '## Sector\n### Event (source: A, published 2026-01-01)\n'
-                  'A longer summary with additional evidence\nLink: https://example.com/story\n'
-                  '\n### Event (source: B, published 2026-01-01)\nIndependent view\n'
-                  'Link: https://other.com/story\n',
-    }
-    result = deduplicate_news_blocks(blocks)
-    all_text = '\n'.join(result.values())
-    assert all_text.count('source: A') == 1
-    assert 'longer summary' in all_text and 'Independent view' in all_text
-    assert 'All articles duplicate' in result['company']
+def test_deduplication_retains_summaries_and_distinct_reporting():
+    def record(publisher, url, summary):
+        return {'headline': 'Event', 'publisher': publisher, 'published_at': '2026-01-01T00:00:00Z',
+                'updated_at': None, 'source_url': url, 'summary': summary}
+    groups, duplicates = deduplicate_news_records({
+        'company': [record('A', 'https://example.com/story?utm_source=x', 'short')],
+        'sector': [record('A', 'https://example.com/story', 'longer summary'),
+                   record('B', 'https://other.com/story', 'independent view')],
+    })
+    assert duplicates['sector'] == 1
+    assert groups['company'][0]['additional_summaries'] == ['longer summary']
+    assert groups['company'][0]['source_groups'] == ['company', 'sector']
+    assert groups['sector'][0]['publisher'] == 'B'
 
 
 def test_average_uses_only_matching_value_and_positive_share_records():

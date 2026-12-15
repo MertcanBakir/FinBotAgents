@@ -60,8 +60,6 @@ def test_fundamentals_prefetches_all_sources_once_and_writes_one_report(monkeypa
         ("get_income_statement", (ticker, "quarterly", date)),
         ("get_balance_sheet", (ticker, "quarterly", date)),
         ("get_cashflow", (ticker, "quarterly", date)),
-        ("get_estimate_revisions", (ticker, date)),
-        ("get_upcoming_earnings", (ticker, date)),
         ("get_company_guidance", (ticker, date)),
         ("get_analyst_price_targets", (ticker, date)),
         ("get_industry_pe", (ticker, date)),
@@ -81,9 +79,6 @@ def test_fundamentals_prefetches_all_sources_once_and_writes_one_report(monkeypa
         if method == "get_company_pe_history":
             return {"mean_trailing_pe": 46.77, "company_trailing_pe": 21.96,
                     "company_vs_history_mean_pct": -53.04}
-        if method == "get_estimate_revisions":
-            return {"periods": [{"period": "0q", "period_end": "2026-01-31",
-                                 "revenue": {"avg": 103, "currency": "USD"}}]}
         if method == "get_company_guidance":
             return {"guidance": [{"fiscal_period": "FY2026-Q4", "period_type": "quarter",
                                   "period_ends": ["2026-01-31"], "metric": "revenue",
@@ -107,25 +102,24 @@ def test_fundamentals_prefetches_all_sources_once_and_writes_one_report(monkeypa
     llm.bind_tools.assert_not_called()
     system, data = llm.invoke.call_args.args[0]
     assert NO_EXTERNAL_TOOLS in system.content
-    assert "seven level-three headings" in system.content
+    assert "six level-three headings" in system.content
     assert "Turkish" in system.content
     assert date in data.content and ticker in data.content
     for method, _ in expected:
-        if method in {"get_fundamentals", "get_estimate_revisions", "get_company_guidance", "get_upcoming_earnings",
+        if method in {"get_fundamentals", "get_company_guidance",
                       "get_industry_pe", "get_company_pe_history"}:
             continue
         body = ("Data could not be retrieved." if method == "get_balance_sheet"
                 else f"{method} first row\n{method} last row")
         assert f"### {method}\n{body}" in data.content
-    assert "### get_estimate_revisions\n" in data.content
-    assert "### get_upcoming_earnings_and_guidance\n" in data.content
+    assert "### get_company_guidance\n" in data.content
     assert "### get_valuation_benchmarks\n" in data.content
     assert "Insider Sales in the Last Year" not in system.content
     assert "PE Ratio (TTM): 21.01" in data.content
     assert '"company_vs_peer_median_pct": -54.85' in data.content
     assert '"company_vs_history_mean_pct": -55.08' in data.content
     assert "21.96" not in data.content
-    assert '"position": "above", "difference_vs_range": 1' in data.content
+    assert '"metric": "revenue"' in data.content
     assert state["fundamentals_report"] == "### Şirket Özeti ve Değerleme\nRapor."
 
 

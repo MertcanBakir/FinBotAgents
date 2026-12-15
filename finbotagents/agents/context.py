@@ -11,6 +11,15 @@ from finbotagents.dataflows.vendors.yahoo.fundamentals import get_company_profil
 logger = logging.getLogger(__name__)
 
 
+class InstrumentContext(str):
+    """Rendered identity context and the metadata used to create it."""
+
+    def __new__(cls, text: str, identity: dict):
+        value = super().__new__(cls, text)
+        value.identity = dict(identity)
+        return value
+
+
 def get_language_instruction(*, preserve_decision_labels: bool = True) -> str:
     """Return a prompt instruction for the configured output language.
 

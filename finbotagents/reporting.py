@@ -6,11 +6,14 @@ CLI and ``FinBotAgentsGraph.save_reports`` both call this, so a headless / API
 run produces the same on-disk report tree a CLI run does.
 """
 
+import json
 from datetime import datetime
 from pathlib import Path
 
 from finbotagents.agent_stats import append_agent_stats
 from finbotagents.agents.rating import run_rating
+from finbotagents.dataflows.symbols import safe_ticker_component
+from finbotagents.horizons import HORIZON_CONFIG
 
 
 def analyst_names(keys) -> list[str]:
@@ -101,6 +104,49 @@ def write_report_tree(final_state: dict, ticker: str, save_path, settings: dict 
     """
     save_path = Path(save_path)
     save_path.mkdir(parents=True, exist_ok=True)
+    day = final_state.get("trade_date")
+    horizon = final_state.get("analysis_horizon")
+    # Preserve the public report root while keeping manager artifacts distinct.
+    # Unknown legacy states use the old location and never create path components
+    # from unvalidated date/horizon input.
+    from datetime import date
+    try:
+        valid_day = isinstance(day, str) and date.fromisoformat(day).isoformat() == day
+    except ValueError:
+        valid_day = False
+    manager_dir = (save_path / safe_ticker_component(ticker) / day / horizon / "research_manager"
+                   if valid_day and horizon in HORIZON_CONFIG else save_path / "research_manager")
+    manager_context = final_state.get("research_manager_context") or {}
+    plan = final_state.get("research_plan")
+    owned = ("analyst_context.md", "debate_context.md", "research_plan.json", "context_stats.json")
+    for filename in owned:
+        (manager_dir / filename).unlink(missing_ok=True)
+    if manager_context and plan:
+        from finbotagents.agents.schemas import ResearchPlan
+        validated_plan = ResearchPlan.model_validate(plan).model_dump(mode="json")
+        stats = {"ticker": ticker, "date": final_state.get("trade_date"), "horizon": final_state.get("analysis_horizon"),
+                 "selected_analysts": final_state.get("selected_analysts"),
+                 "statuses": manager_context.get("statuses") or {
+                     name: next((line.removeprefix("Status: ") for line in manager_context["analyst_context"].split("### " + name.title(), 1)[-1].splitlines() if line.startswith("Status: ")), "unknown")
+                     for name in ("market", "fundamentals", "macro", "news")},
+                 "section_chars": manager_context["section_chars"], "analyst_chars": len(manager_context["analyst_context"]),
+                 "debate_chars": len(manager_context["debate_context"]), "memory_chars": manager_context["memory_chars"],
+                 "context_content_chars": manager_context.get("context_content_chars", manager_context["context_chars"]),
+                 "context_chars": manager_context["context_chars"], "prompt_chars": manager_context.get("prompt_chars")}
+        contents = {
+            "analyst_context.md": manager_context["analyst_context"],
+            "debate_context.md": manager_context["debate_context"],
+            "research_plan.json": json.dumps(validated_plan, ensure_ascii=False, indent=2, allow_nan=False),
+            "context_stats.json": json.dumps(stats, ensure_ascii=False, indent=2, allow_nan=False),
+        }
+        manager_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            for filename, content in contents.items():
+                (manager_dir / filename).write_text(content, encoding="utf-8")
+        except OSError:
+            for filename in owned:
+                (manager_dir / filename).unlink(missing_ok=True)
+            raise
     language = "tr" if (settings or {}).get("output_language") == "Turkish" else "en"
     parts = _report_parts(final_state, language)
     sections = []

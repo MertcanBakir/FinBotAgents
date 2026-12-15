@@ -35,6 +35,13 @@ _API = "https://api.stocktwits.com/api/2/streams/symbol/{ticker}.json"
 _UA = "finbotagents/0.2 (+https://github.com/TauricResearch/TradingAgents)"
 
 
+class SocialEvidence(str):
+    def __new__(cls, text, statistics):
+        result = super().__new__(cls, text)
+        result.statistics = statistics
+        return result
+
+
 def _created_at(message) -> datetime | None:
     """Parse a message's ISO 8601 ``created_at``; None when missing or malformed."""
     raw = message.get("created_at")
@@ -133,7 +140,7 @@ def fetch_stocktwits_messages(
         # Stop at the window boundary, but do not stop at 30 labels: collect a
         # broader pool before drawing the time-stratified sample.
         if start_date and any(
-            (day := _created_at(m)) and day.date().isoformat() < start_date for m in batch
+            (day := _created_at(m)) and to_utc(day).date().isoformat() < start_date for m in batch
         ):
             break
         cursor = data.get("cursor", {}) if isinstance(data, dict) else {}
@@ -160,6 +167,20 @@ def fetch_stocktwits_messages(
     pool_size = len(messages)
     messages = [m for m in messages if _label(m) in {"Bullish", "Bearish"} and _created_at(m)]
     labeled_pool_size = len(messages)
+    pool_dates = [to_utc(_created_at(m)) for m in messages]
+    pool_bullish = sum(_label(m) == "Bullish" for m in messages)
+    statistics = {
+        "eligible_message_count": labeled_pool_size,
+        "bullish_count": pool_bullish,
+        "bearish_count": labeled_pool_size - pool_bullish,
+        "bullish_ratio_pct": 100 * pool_bullish / labeled_pool_size if labeled_pool_size else None,
+        "bearish_ratio_pct": 100 * (labeled_pool_size - pool_bullish) / labeled_pool_size if labeled_pool_size else None,
+        "first_observation_at": min(pool_dates).isoformat() if pool_dates else None,
+        "last_observation_at": max(pool_dates).isoformat() if pool_dates else None,
+        "pages_fetched": pages,
+        "coverage": "partial_or_unknown",
+        "partial_fetch": bool(fetch_note),
+    }
     messages = _time_sample(messages, max(0, limit), rng or random)
     if not messages:
         return (f"NO_DATA_AVAILABLE: no labeled StockTwits messages in {pool_size} in-window messages; "
@@ -212,7 +233,7 @@ def fetch_stocktwits_messages(
         "Label-only, time-balanced sample: ratios do not represent all users or the full feed. "
         f"Recent feed, not guaranteed monthly coverage. {fetch_note}"
     )
-    return summary + "\n\n" + "\n".join(lines)
+    return SocialEvidence(summary + "\n\n" + "\n".join(lines), statistics)
 
 
 def _label(message):

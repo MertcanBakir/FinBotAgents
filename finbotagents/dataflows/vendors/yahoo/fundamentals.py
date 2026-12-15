@@ -1,8 +1,10 @@
+from contextvars import ContextVar
 from typing import Annotated
 
 import yfinance as yf
 
 from finbotagents.dataflows.date_window import (
+    get_current_date,
     withhold_live_profile,
     withhold_undated_statements,
     withhold_undisclosed_trades,
@@ -10,6 +12,7 @@ from finbotagents.dataflows.date_window import (
 from finbotagents.dataflows.errors import VendorUnavailableError
 from finbotagents.dataflows.net import vendor_reachable
 from finbotagents.dataflows.symbols import normalize_symbol
+from finbotagents.dataflows.vendors.sec_edgar import statement_capture
 from finbotagents.dataflows.vendors.yahoo.common import (
     YAHOO_HOST,
     raise_for_empty,
@@ -18,6 +21,7 @@ from finbotagents.dataflows.vendors.yahoo.common import (
 
 # Quote currencies Yahoo gives in a minor unit, and the main unit of each.
 _MAIN_UNIT = {"GBp": "GBP", "GBX": "GBP", "ZAc": "ZAR", "ILA": "ILS"}
+profile_capture = ContextVar("yahoo_fundamentals_capture", default=None)
 
 
 def get_fundamentals(
@@ -41,6 +45,11 @@ def get_fundamentals(
     info = yf_retry(lambda: yf.Ticker(canonical).info)
     if not info:
         raise_for_empty(ticker, canonical, "fundamentals")
+    capture = profile_capture.get()
+    if capture is not None:
+        capture.update({"source": "Yahoo Finance", "observed_on": get_current_date(),
+                        "fields": {key: info.get(key) for key in
+                                   ("forwardPE", "trailingPE", "returnOnEquity", "debtToEquity", "financialCurrency")}})
 
     # Yahoo gives these two in percent (dividendYield 0.41 is 0.41%; debtToEquity
     # 78.4 is 78.4%, a ratio of 0.78) but the margins and returns as fractions,
@@ -115,6 +124,31 @@ def _statement(ticker, freq, as_of_date, title, quarterly_attr, annual_attr) -> 
     data = yf_retry(lambda: getattr(yf.Ticker(canonical), attr))
     if data is None or data.empty:
         raise_for_empty(ticker, canonical, f"{what} data")
+    capture = statement_capture.get()
+    profile = profile_capture.get() or {}
+    currency = profile.get("fields", {}).get("financialCurrency")
+    if capture is not None and title == "Balance Sheet" and currency:
+        records = []
+        for label, aliases in (("Total Assets", ("Total Assets",)),
+                               ("Current Assets", ("Current Assets",)),
+                               ("Cash and Equivalents", ("Cash And Cash Equivalents",)),
+                               ("Current Liabilities", ("Current Liabilities",)),
+                               ("Total Liabilities", ("Total Liabilities Net Minority Interest",)),
+                               ("Stockholders Equity", ("Stockholders Equity",))):
+            for alias in aliases:
+                if alias not in data.index:
+                    continue
+                for end, value in data.loc[alias].items():
+                    try:
+                        number = float(value)
+                        period_end = end.date().isoformat()
+                    except (TypeError, ValueError, AttributeError):
+                        continue
+                    records.append({"metric": label, "tag": alias, "unit": currency, "value": number,
+                                    "start": None, "end": period_end, "filed_on": None,
+                                    "observed_on": get_current_date(), "source": "Yahoo Finance"})
+                break
+        capture["balance_sheet"] = records
     return f"# {title} data for {canonical} ({freq})\n" + data.to_csv()
 
 

@@ -1,36 +1,33 @@
 """Macroeconomic analysis, one model invocation per report."""
-from concurrent.futures import ThreadPoolExecutor
-
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from finbotagents.agents.analyst_support.collection import (
-    fetch_evidence,
     format_evidence,
-    submit_context,
 )
-from finbotagents.agents.analyst_support.macro import compact_macro, macro_news_only, macro_windows
+from finbotagents.agents.analyst_support.macro import macro_news_only
+from finbotagents.agents.analyst_support.macro_findings import (
+    build_macro_findings,
+    calculate_macro,
+    collect_macro_evidence,
+    render_macro,
+)
 from finbotagents.agents.context import get_instrument_context_from_state, get_language_instruction
 from finbotagents.agents.structured import NO_EXTERNAL_TOOLS
-from finbotagents.agents.tools import get_global_news, get_macro_indicators
 
 
 def create_macro_analyst(llm):
     """Collect macro evidence and generate a report with exactly one model invocation."""
     def macro_node(state):
         trade_date = state["trade_date"]
-        with ThreadPoolExecutor(max_workers=7) as pool:
-            jobs = {indicator: submit_context(pool,
-                fetch_evidence, get_macro_indicators,
-                indicator=indicator, curr_date=trade_date,
-                look_back_days=days, trade_date=trade_date,
-            ) for indicator, days in macro_windows(trade_date, state.get('analysis_horizon', 'medium_3m'))}
-            headlines = submit_context(pool, fetch_evidence, get_global_news,
-                                    curr_date=trade_date, trade_date=trade_date)
-            evidence = "\n\n".join([
-                *[format_evidence(f"FRED {indicator}", compact_macro(job.result(), indicator))
-                  for indicator, job in jobs.items()],
-                format_evidence("Global macro news", macro_news_only(headlines.result())),
-            ])
+        horizon = state.get("analysis_horizon", "medium_3m")
+        collected = collect_macro_evidence(state, [horizon], include_news=True)
+        calculated = calculate_macro(collected, trade_date, horizon)
+        findings = build_macro_findings(state, calculated)
+        evidence = "\n\n".join([
+            *[format_evidence(f"FRED {indicator}", render_macro(item))
+              for indicator, item in calculated.items()],
+            format_evidence("Global macro news", macro_news_only(collected["news"])),
+        ])
         result = llm.invoke([
             SystemMessage(content=(
                 "You are the Macro Analyst. Produce a compact indicator table, a brief explanation "
@@ -51,5 +48,5 @@ def create_macro_analyst(llm):
                 f"Analysis horizon: {state.get('analysis_horizon', 'unspecified')}\n"
                 f"{get_instrument_context_from_state(state)}\n\n{evidence}")),
         ])
-        return {"messages": [result], "macro_report": result.text}
+        return {"messages": [result], "macro_report": result.text, "macro_key_findings": findings}
     return macro_node

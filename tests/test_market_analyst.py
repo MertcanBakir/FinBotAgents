@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 from langchain_core.messages import AIMessage
 
+from finbotagents.agents.analyst_support import market as market_support
 from finbotagents.agents.analysts import market_analyst as market
 from finbotagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
 from finbotagents.dataflows.vendors.yahoo.candles import latest_daily_candle
@@ -25,95 +26,18 @@ def _closed_rows(rows):
     return rows
 
 
-@pytest.mark.parametrize("selection", [
-    '{"groups":["rsi","mfi","bollinger","invalid"]}',
-    '{"groups":["invalid"]}',
-    'not JSON',
-])
-def test_market_uses_one_price_load_and_two_calls_without_default_indicators(monkeypatch, selection):
-    monkeypatch.setattr(market, "get_config", lambda: {"output_language": "English"})
-    rows = pd.DataFrame({
-        "Date": pd.bdate_range(end="2026-11-03", periods=20),
-        "Open": 100.0, "High": 102.0, "Low": 99.0,
-        "Close": range(101, 121), "Volume": 1000,
-    })
-    load = Mock(return_value=_closed_rows(rows))
-    monkeypatch.setattr(market, "load_prices", load)
+def test_market_uses_one_model_call_and_same_horizon_groups(monkeypatch):
+    rows = _closed_rows(_volume_rows([100.0] * 180))
+    monkeypatch.setattr(market_support, "load_prices", Mock(return_value=rows))
     llm = Mock()
-    llm.invoke.side_effect = [AIMessage(content=selection), AIMessage(content="Technical report")]
-
+    llm.invoke.return_value = AIMessage(content="Technical report")
     result = market.create_market_analyst(llm)({
-        "company_of_interest": "NVDA", "trade_date": "2026-11-03", "asset_type": "stock", "analysis_horizon": "medium_3m",
-    })
-
-    assert result["messages"] == [AIMessage(content="Technical report")]
+        "company_of_interest": "NVDA", "trade_date": "2026-11-03", "analysis_horizon": "short_1m"})
+    assert llm.invoke.call_count == 1
     assert "Technical report" in result["market_report"]
-    assert "**Candle status:** Closed" in result["market_report"]
-    assert "**Last observed price:**" not in result["market_report"]
-    assert "\n\nTechnical report\n\n### SciPy support and resistance zones" in result["market_report"]
-    assert "### Support and resistance zones" not in result["market_report"]
-    load.assert_called_once_with("NVDA", "2026-11-03", history_rows=350, interval="1d")
-    assert llm.invoke.call_count == 2
-    llm.bind_tools.assert_not_called()
-    first, second = (call.args[0][-1].content for call in llm.invoke.call_args_list)
-    assert "Date,Open,High,Low,Close,Volume" in first
-    assert "atr_14 ATR %=" in second
-    assert "close_20_ema Price-to-MA %=" in second
-    assert "adx_14 (" in second
-    instructions = llm.invoke.call_args_list[1].args[0][0].content
-    assert "Do not include a summary table" in instructions
-    if '"rsi"' in selection:
-        assert "### sma, ### ema, ### macd, ### adx, ### rvol, ### atr, ### rsi, ### mfi" in instructions
-    if '"rsi"' in selection:
-        assert "### bollinger" not in instructions
-        assert "limit is eight" in second
-        for component in ("macd_12,26,9", "macds_12,26,9", "macdh_12,26,9"):
-            assert any(line.startswith(f"{component}: ") for line in second.splitlines())
-        assert "rsi_14:" in second and "close_200_sma:" in second
-        assert "mfi_14 (0–100 scale):" in second
-        assert "2026-11-03=100" in next(line for line in second.splitlines() if line.startswith("mfi_14 "))
-        assert "2026-11-03=N/A" in second
-    else:
-        assert "rsi_14:" not in second and "mfi_14 " not in second
-    assert ("outside the allowed list" if "invalid" in selection else "No readable") in second
-
-
-def test_market_reports_new_groups_from_daily_rows(monkeypatch):
-    monkeypatch.setattr(market, "get_config", lambda: {"output_language": "English"})
-    close = list(range(100, 169)) + [165]
-    high = [value + 1 for value in close]
-    high[50] = 185
-    high[55] = 190
-    rows = pd.DataFrame({
-        "Date": pd.bdate_range(end="2026-11-03", periods=70),
-        "Open": close,
-        "High": high,
-        "Low": [value - 1 for value in close[:-1]] + [90],
-        "Close": close,
-        "Volume": [100] * 69 + [200],
-    })
-    monkeypatch.setattr(market, "load_prices", Mock(return_value=_closed_rows(rows)))
-    llm = Mock()
-    llm.invoke.side_effect = [
-        AIMessage(content='{"groups":["roc","obv"]}'),
-        AIMessage(content="Technical report"),
-    ]
-    result = market.create_market_analyst(llm)({
-        "company_of_interest": "NVDA", "trade_date": "2026-11-03", "asset_type": "stock", "analysis_horizon": "short_1m",
-    })
-    selection_prompt = llm.invoke.call_args_list[0].args[0][0].content
-    assert "rolling_high_low:" not in selection_prompt
-    evidence = llm.invoke.call_args_list[1].args[0][-1].content
-    lines = {line.split()[0].rstrip(":"): line for line in evidence.splitlines() if "2026-11-03=" in line}
-    assert lines["roc_5"].endswith("2026-11-03=0.609756")
-    assert lines["rvol_20"].endswith("2026-11-03=2.00")
-    assert "SciPy price zones:" in evidence
-    assert "- **Resistance (63 bar):**" in evidence
-    assert "### SciPy support and resistance zones" in result["market_report"]
-    assert "### Support and resistance zones" not in result["market_report"]
-    assert "First formed" in result["market_report"]
-    assert "prior_high_" not in evidence and "prior_low_" not in evidence
-    assert lines["obv"].endswith("2026-11-03=6600.00")
+    evidence = llm.invoke.call_args.args[0][-1].content
+    assert "roc_5 " in evidence and "rsi_14:" in evidence
+    assert result["market_key_findings"]["findings"]["roc_pct"]["5"] == pytest.approx(100 * (279 / 274 - 1))
 
 
 def test_flat_prices_and_zero_volume_do_not_produce_infinite_indicators():
@@ -125,75 +49,33 @@ def test_flat_prices_and_zero_volume_do_not_produce_infinite_indicators():
     assert indicators._rvol(rows, 20).isna().all()
 
 
-@pytest.mark.parametrize(
-    ("horizon", "history_rows", "target_days", "macd", "roc", "obv", "required", "optional"),
-    [
-        ("short_1m", 180, 21, "8,21,5", "5", 20, ("ema", "rsi", "macd", "atr", "rvol"),
-         {"sma", "bollinger", "roc", "vwma", "mfi", "adx", "obv"}),
-        ("medium_3m", 350, 63, "12,26,9", "20", 63, ("sma", "ema", "macd", "adx", "rvol", "atr"),
-         {"rsi", "bollinger", "roc", "vwma", "mfi", "obv"}),
-        ("long_12m", 1000, 252, "24,52,18", "63", 252, ("sma", "roc", "macd", "atr", "adx"),
-         {"ema", "rsi", "bollinger", "vwma", "mfi", "rvol", "obv"}),
-    ],
-)
-def test_selected_horizon_controls_yahoo_and_calculations(
-    monkeypatch, horizon, history_rows, target_days, macd, roc, obv, required, optional,
-):
-    close = pd.Series(range(100, 100 + history_rows), dtype=float)
-    rows = pd.DataFrame({
-        "Date": pd.bdate_range(end="2026-11-03", periods=history_rows),
-        "Open": close, "High": close + 2, "Low": close - 2, "Close": close, "Volume": 100,
-    })
-    load = Mock(return_value=_closed_rows(rows))
-    monkeypatch.setattr(market, "load_prices", load)
+@pytest.mark.parametrize(("horizon", "expected_groups"), [
+    ("short_1m", ("ema", "rsi", "macd", "atr", "rvol", "roc", "obv", "bollinger")),
+    ("medium_3m", ("sma", "ema", "rsi", "macd", "adx", "rvol", "atr", "roc", "obv")),
+    ("long_12m", ("sma", "roc", "macd", "atr", "adx")),
+])
+def test_horizon_selects_same_report_and_findings_groups(monkeypatch, horizon, expected_groups):
+    import json
+    profile = HORIZON_CONFIG[horizon]
+    assert profile["market_groups"] == expected_groups
+    rows = _closed_rows(_volume_rows([100.0] * profile["history_rows"]))
+    monkeypatch.setattr(market_support, "load_prices", Mock(return_value=rows))
     llm = Mock()
-    llm.invoke.side_effect = [
-        AIMessage(content='{"groups":["roc","obv","bollinger","rsi"]}'),
-        AIMessage(content="Technical report"),
-    ]
-
-    market.create_market_analyst(llm)({
-        "company_of_interest": "NVDA", "trade_date": "2026-11-03",
-        "asset_type": "stock", "analysis_horizon": horizon,
-    })
-
-    load.assert_called_once_with("NVDA", "2026-11-03", history_rows=history_rows, interval="1d")
-    assert llm.invoke.call_count == 2
-    selection_data = llm.invoke.call_args_list[0].args[0][-1].content
-    price_rows = selection_data.split("Date,Open,High,Low,Close,Volume\n", 1)[1].splitlines()
-    assert [row.split(",", 1)[0] for row in price_rows] == rows["Date"].tail(target_days).dt.strftime("%Y-%m-%d").tolist()
-    selection_prompt = llm.invoke.call_args_list[0].args[0][0].content
-    assert f"Select up to {8 - len(required)} optional groups" in selection_prompt
-    menu = selection_prompt.split("Optional groups and components: ", 1)[1]
-    assert {entry.split(":", 1)[0] for entry in menu.split("; ")} == optional
-    report_prompt = llm.invoke.call_args_list[1].args[0][0].content
-    assert "3-month run" not in report_prompt
-    assert "Explain where the supplied indicators agree or conflict" in report_prompt
-    assert ", ".join(f"### {group}" for group in required) in report_prompt
-    evidence = llm.invoke.call_args_list[1].args[0][-1].content
-    assert "rolling_high_" not in evidence and "rolling_low_" not in evidence
-    assert f"macdh_{macd} last 3 bars:" in evidence
-    if horizon != "short_1m":
-        assert "close_50_sma vs close_200_sma" in evidence
-        assert "strength change over 5 bars:" in evidence
-    assert "RVOL=" not in evidence
-    if horizon == "long_12m":
-        assert "roc_252 (" in evidence and "adx_21 (" in evidence
-        assert "rvol_63 (" not in evidence and "close_50_ema:" not in evidence
-    for component in ("macd", "macds", "macdh"):
-        assert f"\n{component}_{macd}: " in evidence
-    assert f"\nroc_{roc} (" in evidence
-    line = next(line for line in evidence.splitlines() if line.startswith(f"obv_change_{obv} "))
-    assert line.endswith(f"2026-11-03={obv * 100}.00")
-    assert "could not be calculated" not in evidence
-    assert "N/A" not in line
-    assert rows["Date"].iloc[0].strftime("%Y-%m-%d") not in evidence
+    llm.invoke.return_value = AIMessage(content="Technical report")
+    result = market.create_market_analyst(llm)({"company_of_interest": "NVDA", "trade_date": "2026-11-03", "analysis_horizon": horizon})
+    findings = result["market_key_findings"]
+    json.dumps(findings, allow_nan=False)
+    assert findings["status"] == "available"
+    assert findings["findings"]["close"] == rows.Close.iloc[-1]
+    prompt = llm.invoke.call_args.args[0][0].content
+    for group in profile["market_groups"]:
+        assert f"### {group}" in prompt
 
 
 @pytest.mark.parametrize("horizon", [{}, {"analysis_horizon": "unknown"}])
 def test_market_refuses_missing_or_invalid_horizon_before_loading_data(monkeypatch, horizon):
     load = Mock()
-    monkeypatch.setattr(market, "load_prices", load)
+    monkeypatch.setattr(market_support, "load_prices", load)
     llm = Mock()
     run = market.create_market_analyst(llm)
 
@@ -242,17 +124,14 @@ def test_partial_bar_is_disclosed_but_excluded_from_all_model_calculations(monke
         "session_end": "2026-11-27T18:00:00Z",
         "exchange_timezone": "America/New_York",
     }
-    monkeypatch.setattr(market, "load_prices", Mock(return_value=rows))
+    monkeypatch.setattr(market_support, "load_prices", Mock(return_value=rows))
     llm = Mock()
     recap = (
         "**NVDA — analiz tarihi: 2026-11-27; değerlendirme ufku: 3 ay, yaklaşık 63 işlem günü.** "
         "Son tamamlanmış günlük bar **2026-11-26** tarihlidir; bar kapanmıştır. "
         "Veri zaman damgası: 2026-11-27T11:28:00-05:00, America/New_York."
     )
-    llm.invoke.side_effect = [
-        AIMessage(content='{"groups":[]}'),
-        AIMessage(content=f"## Technical Outlook\n\n{recap}\n\nEvidence\n\n**Rating**: Bearish\n\nFINAL TRANSACTION PROPOSAL: SELL."),
-    ]
+    llm.invoke.return_value = AIMessage(content=f"## Technical Outlook\n\n{recap}\n\nEvidence\n\n**Rating**: Bearish\n\nFINAL TRANSACTION PROPOSAL: SELL.")
     result = market.create_market_analyst(llm)({
         "company_of_interest": "NVDA", "trade_date": "2026-11-27", "analysis_horizon": "medium_3m",
     })
@@ -348,7 +227,7 @@ def test_trend_comparisons_use_available_values_and_histogram_magnitude():
 )
 def test_market_reports_distinct_data_errors_without_calling_models(monkeypatch, error, explanation):
     monkeypatch.setattr(market, "get_config", lambda: {"output_language": "English"})
-    monkeypatch.setattr(market, "load_prices", Mock(side_effect=error))
+    monkeypatch.setattr(market_support, "load_prices", Mock(side_effect=error))
     llm = Mock()
 
     result = market.create_market_analyst(llm)({
@@ -363,7 +242,7 @@ def test_market_reports_distinct_data_errors_without_calling_models(monkeypatch,
 def test_market_discloses_unconfirmed_candle_without_calling_models(monkeypatch):
     monkeypatch.setattr(market, "get_config", lambda: {"output_language": "Turkish"})
     rows = pd.DataFrame({"Date": [pd.Timestamp("2026-11-03")], "Close": [100.0]})
-    monkeypatch.setattr(market, "load_prices", Mock(return_value=rows))
+    monkeypatch.setattr(market_support, "load_prices", Mock(return_value=rows))
     llm = Mock()
 
     result = market.create_market_analyst(llm)({
@@ -469,9 +348,9 @@ def test_misaligned_indicator_series_is_rejected_without_stopping_other_calculat
 
 def test_market_handles_a_missing_volume_column_without_losing_price_indicators(monkeypatch):
     rows = _closed_rows(_volume_rows([100.0] * 60).drop(columns="Volume"))
-    monkeypatch.setattr(market, "load_prices", Mock(return_value=rows))
+    monkeypatch.setattr(market_support, "load_prices", Mock(return_value=rows))
     llm = Mock()
-    llm.invoke.side_effect = [AIMessage(content='{"groups":["mfi","vwma"]}'), AIMessage(content="Technical report")]
+    llm.invoke.return_value = AIMessage(content="Technical report")
 
     result = market.create_market_analyst(llm)({
         "company_of_interest": "NVDA", "trade_date": "2026-11-03", "analysis_horizon": "short_1m",
@@ -479,7 +358,7 @@ def test_market_handles_a_missing_volume_column_without_losing_price_indicators(
 
     assert "Technical report" in result["market_report"]
     evidence = llm.invoke.call_args_list[-1].args[0][-1].content
-    for name in ("mfi_14", "vwma_20", "rvol_20"):
+    for name in ("rvol_20",):
         line = next(line for line in evidence.splitlines() if line.startswith(f"{name}: ") or line.startswith(f"{name} ("))
         assert line.endswith("2026-11-03=N/A")
     assert "2026-11-03=100.00" in next(line for line in evidence.splitlines() if line.startswith("rsi_14: "))

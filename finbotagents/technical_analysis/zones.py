@@ -26,7 +26,7 @@ def _zone_from_pivot(rows, period, side, pivot):
     inside = True  # Formation starts an episode but is not a later contact.
     for index in range(pivot.index + 1, len(rows)):
         low, high = rows.at[index, "Low"], rows.at[index, "High"]
-        if pd.isna(low) or pd.isna(high):
+        if pd.isna(low) or pd.isna(high) or not math.isfinite(low) or not math.isfinite(high) or high < low:
             continue  # A missing range cannot establish that price left the zone.
         overlaps = low <= upper and high >= lower
         if overlaps and not inside:
@@ -56,9 +56,12 @@ class _Pivot:
 def _scipy_pivots(window, atr):
     from scipy.signal import find_peaks
 
+    valid_range = (window[["High", "Low"]].notna().all(axis=1)
+                   & window[["High", "Low"]].abs().lt(math.inf).all(axis=1)
+                   & window["High"].ge(window["Low"]))
     for column, direction, side in (("High", 1, "resistance"), ("Low", -1, "support")):
         prices = window[column]
-        valid = prices.notna() & prices.abs().lt(math.inf)
+        valid = valid_range
         # Treat missing prices as gaps rather than comparing across them.
         for _, segment in prices[valid].groupby((~valid).cumsum()):
             if len(segment) < 3:

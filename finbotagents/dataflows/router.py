@@ -19,7 +19,10 @@ from finbotagents.dataflows.vendors.alpha_vantage import (
     get_stock as get_alpha_vantage_stock,
 )
 from finbotagents.dataflows.vendors.fmp import get_industry_pe as get_fmp_industry_pe
-from finbotagents.dataflows.vendors.fred import get_macro_data as get_fred_macro_data
+from finbotagents.dataflows.vendors.fred import (
+    get_macro_data as get_fred_macro_data,
+    get_macro_observations,
+)
 from finbotagents.dataflows.vendors.sec_edgar import (
     get_balance_sheet as get_sec_edgar_balance_sheet,
     get_cashflow as get_sec_edgar_cashflow,
@@ -40,8 +43,6 @@ from finbotagents.dataflows.vendors.yahoo.market import (
 from finbotagents.dataflows.vendors.yahoo.news import get_global_news_yfinance, get_news_yfinance
 from finbotagents.dataflows.vendors.yahoo.outlook import (
     get_analyst_price_targets,
-    get_estimate_revisions,
-    get_upcoming_earnings,
 )
 from finbotagents.dataflows.vendors.yahoo.valuation import (
     get_company_pe_history,
@@ -71,8 +72,6 @@ TOOLS_CATEGORIES = {
             "get_balance_sheet",
             "get_cashflow",
             "get_income_statement",
-            "get_estimate_revisions",
-            "get_upcoming_earnings",
             "get_company_guidance",
             "get_analyst_price_targets",
             "get_industry_pe",
@@ -91,6 +90,7 @@ TOOLS_CATEGORIES = {
         "description": "Macroeconomic indicators (rates, inflation, labor, growth)",
         "tools": [
             "get_macro_indicators",
+            "get_macro_observations",
         ]
     },
 }
@@ -130,8 +130,6 @@ VENDOR_METHODS = {
         "sec_edgar": get_sec_edgar_income_statement,
         "yfinance": get_yfinance_income_statement,
     },
-    "get_estimate_revisions": {"yfinance": get_estimate_revisions},
-    "get_upcoming_earnings": {"yfinance": get_upcoming_earnings},
     "get_company_guidance": {"sec_edgar": get_company_guidance},
     "get_analyst_price_targets": {"yfinance": get_analyst_price_targets},
     "get_industry_pe": {"fmp": get_fmp_industry_pe, "yfinance": get_yahoo_industry_pe},
@@ -150,6 +148,7 @@ VENDOR_METHODS = {
         "yfinance": get_yfinance_insider_transactions,
     },
     # macro_data
+    "get_macro_observations": {"fred": get_macro_observations},
     "get_macro_indicators": {
         "fred": get_fred_macro_data,
     },
@@ -208,7 +207,7 @@ def no_data_available(error: NoMarketDataError) -> str:
 def route_to_vendor(method: str, *args, **kwargs):
     """Route method calls to appropriate vendor implementation with fallback support."""
     category = get_category_for_method(method)
-    vendor_config = get_vendor(category, method)
+    vendor_config = get_vendor(category, "get_macro_indicators" if method == "get_macro_observations" else method)
     primary_vendors = [v.strip() for v in vendor_config.split(',')]
 
     if method not in VENDOR_METHODS:
@@ -241,7 +240,12 @@ def route_to_vendor(method: str, *args, **kwargs):
         impl_func = vendor_impl[0] if isinstance(vendor_impl, list) else vendor_impl
 
         try:
-            return impl_func(*args, **kwargs)
+            result = impl_func(*args, **kwargs)
+            if (method == 'get_global_news' and kwargs.get('sector_only')
+                    and isinstance(result, str) and result.startswith('DATA_UNAVAILABLE:')):
+                last_unavailable = VendorUnavailableError(result)
+                continue
+            return result
         except VendorUnavailableError as e:
             logger.warning("Vendor %r unavailable for %s: %s; trying next vendor.", vendor, method, e)
             # Kept so an all-unavailable chain can say the vendor was the

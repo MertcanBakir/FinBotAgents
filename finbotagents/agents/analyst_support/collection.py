@@ -4,8 +4,18 @@ import logging
 from contextvars import copy_context
 
 from finbotagents.agent_stats import record_data_outcome
+from finbotagents.dataflows.errors import VendorNotConfiguredError, VendorUnavailableError
 
 logger = logging.getLogger(__name__)
+
+
+class EvidenceFailure(str):
+    """Human-readable evidence with a stable, non-sensitive failure reason."""
+
+    def __new__(cls, text, reason):
+        value = super().__new__(cls, text)
+        value.reason = reason
+        return value
 
 
 def submit_context(pool, fn, *args, **kwargs):
@@ -18,7 +28,10 @@ def fetch_evidence(tool, **args):
         return tool.func(**args) or "No data returned."
     except Exception as exc:
         logger.warning("News Analyst could not fetch %s (%s)", tool.name, type(exc).__name__)
-        return "Data could not be retrieved."
+        reason = ('provider_not_configured' if isinstance(exc, VendorNotConfiguredError)
+                  else 'provider_unavailable' if isinstance(exc, VendorUnavailableError)
+                  else 'provider_error')
+        return EvidenceFailure("Data could not be retrieved.", reason)
 
 
 def format_evidence(label, data):

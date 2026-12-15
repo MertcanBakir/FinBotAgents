@@ -11,14 +11,16 @@ returned by a factory is the agent entry point, not a helper.
 | --- | --- |
 | `collection.py` | Safe evidence loading, source status formatting and context-preserving task submission |
 | `news.py` | Deduplication across company and sector news |
+| `news_findings.py` | Shared News collection and deterministic horizon-specific findings |
 | `insider_sales.py` | Sale filtering, aggregation and weighted price calculations |
-| `macro.py` | Macro source windows and compact numerical evidence |
+| `macro.py` | Macro source windows and news filtering |
+| `macro_findings.py` | Shared structured macro collection, calculations, model evidence and horizon-specific findings |
 | `fundamentals.py` | Financial statement history limits |
-| `market.py` | Instrument price loading and indicator selection parsing |
+| `market.py` | Shared market data collection, completed-candle selection and technical calculations for reports and local findings |
 | `news_render.py` | Deterministic sales tables, social statistics and report composition |
 
 Functions imported by analysts have public names, such as `fetch_evidence`,
-`prepare_insider_sales`, `load_prices` and `select_indicator_groups`. Private
+`prepare_insider_sales`, `load_prices` and `prepare_market_calculations`. Private
 helpers stay within their supporting module. The support package does not import
 analyst factories, preventing circular dependencies.
 

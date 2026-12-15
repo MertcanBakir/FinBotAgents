@@ -3,10 +3,14 @@ from unittest.mock import MagicMock
 import pytest
 from langchain_core.messages import AIMessage
 
+from finbotagents.agents.analyst_support import macro_findings
 from finbotagents.agents.analysts import macro_analyst, news_analyst
 
 
 def test_news_collects_social_for_thirty_days_and_calls_model_once(monkeypatch):
+    from finbotagents.agents.analyst_support import news_findings
+
+    monkeypatch.setattr(news_findings, 'is_historical', lambda day: False)
     calls = []
     monkeypatch.setattr(news_analyst, 'fetch_evidence', lambda tool, **kw:
                         calls.append((tool.name, kw)) or 'evidence')
@@ -18,6 +22,7 @@ def test_news_collects_social_for_thirty_days_and_calls_model_once(monkeypatch):
     result = news_analyst.create_news_analyst(llm)({
         'company_of_interest': 'NVDA', 'trade_date': '2026-01-15',
         'instrument_context': 'Company: NVIDIA; Sector: Semiconductors',
+        'instrument_identity': {'sector': 'Semiconductors'},
     })
     llm.invoke.assert_called_once()
     assert result['news_report'].startswith('Combined report')
@@ -39,7 +44,9 @@ def test_news_collects_social_for_thirty_days_and_calls_model_once(monkeypatch):
 
 def test_macro_collects_six_series_and_global_news_once(monkeypatch):
     calls = []
-    monkeypatch.setattr(macro_analyst, 'fetch_evidence', lambda tool, **kw:
+    monkeypatch.setattr(macro_findings, '_fetch', lambda name, day, days:
+                        calls.append(('get_macro_indicators', {})) or {'reason': 'no_observations'})
+    monkeypatch.setattr(macro_findings, 'fetch_evidence', lambda tool, **kw:
                         calls.append((tool.name, kw)) or 'macro evidence')
     llm = MagicMock()
     llm.invoke.return_value = AIMessage(content='Macro report')
@@ -60,7 +67,11 @@ def test_macro_collects_six_series_and_global_news_once(monkeypatch):
     (macro_analyst, 'create_macro_analyst'),
 ])
 def test_model_failure_does_not_trigger_a_second_call(monkeypatch, module, factory):
-    monkeypatch.setattr(module, 'fetch_evidence', lambda *a, **k: 'Data could not be retrieved.')
+    if module is macro_analyst:
+        monkeypatch.setattr(macro_findings, '_fetch', lambda *a: {'reason': 'provider_error'})
+        monkeypatch.setattr(macro_findings, 'fetch_evidence', lambda *a, **k: 'Data could not be retrieved.')
+    else:
+        monkeypatch.setattr(module, 'fetch_evidence', lambda *a, **k: 'Data could not be retrieved.')
     if module is news_analyst:
         monkeypatch.setattr(module, 'fetch_stocktwits_messages', lambda *a, **k: '')
     llm = MagicMock()

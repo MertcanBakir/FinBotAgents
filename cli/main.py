@@ -91,6 +91,108 @@ def analyze(
         raise typer.Exit(code=1) from None
 
 
+def _collect_key_findings(ticker, date, horizon, analysts):
+    from datetime import date as calendar_date
+
+    from cli.prompts import detect_asset_type
+    from finbotagents.agents.analyst_support.collection import fetch_evidence
+    from finbotagents.agents.analyst_support.fundamentals import collect_fundamentals_evidence
+    from finbotagents.agents.analyst_support.fundamentals_findings import (
+        build_fundamentals_findings,
+    )
+    from finbotagents.agents.analyst_support.macro_findings import (
+        build_macro_findings,
+        calculate_macro,
+        collect_macro_evidence,
+    )
+    from finbotagents.agents.analyst_support.market import run_market_findings
+    from finbotagents.agents.analyst_support.news_findings import (
+        build_news_findings,
+        collect_news_evidence,
+    )
+    from finbotagents.agents.context import build_instrument_context, resolve_instrument_identity
+    from finbotagents.agents.tools import get_global_news, get_insider_transactions, get_news
+    from finbotagents.dataflows.symbols import normalize_symbol
+    from finbotagents.dataflows.vendors.stocktwits import fetch_stocktwits_messages
+    from finbotagents.horizons import HORIZON_CONFIG
+
+    try:
+        if calendar_date.fromisoformat(date).isoformat() != date:
+            raise ValueError("Date must use YYYY-MM-DD")
+        symbol = normalize_symbol(ticker)
+        if not symbol:
+            raise ValueError("Ticker is required")
+        selected = [item.strip().lower() for item in analysts.split(",")]
+        if not selected or any(item not in {"market", "fundamentals", "macro", "news"} for item in selected) or len(set(selected)) != len(selected):
+            raise ValueError("Available analysts: market, fundamentals, macro, news")
+        horizons = list(HORIZON_CONFIG) if horizon == "all" else [parse_analysis_horizon(horizon)]
+    except ValueError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=2) from None
+    results = {}
+    preview_state = {"company_of_interest": symbol, "trade_date": date, "asset_type": detect_asset_type(symbol).value}
+    for name in selected:
+        base = {"company_of_interest": symbol, "trade_date": date}
+        if name == "market":
+            results[name] = {period: run_market_findings({**base, "analysis_horizon": period}) for period in horizons}
+        elif name == "macro":
+            evidence = collect_macro_evidence(base, horizons)
+            results[name] = {period: build_macro_findings(
+                {**base, "analysis_horizon": period}, calculate_macro(evidence, date, period)
+            ) for period in horizons}
+        elif name == "news":
+            identity = resolve_instrument_identity(symbol)
+            asset_type = preview_state["asset_type"]
+            preview_state["instrument_identity"] = identity
+            base.update(asset_type=asset_type, instrument_identity=identity,
+                        instrument_context=build_instrument_context(symbol, asset_type, identity, date))
+            evidence = collect_news_evidence(base, fetch_evidence, get_news, get_global_news,
+                                             get_insider_transactions, fetch_stocktwits_messages,
+                                             include_social=any(HORIZON_CONFIG[p]['news_social'] for p in horizons),
+                                             horizons=horizons)
+            results[name] = {period: build_news_findings({**base, 'analysis_horizon': period}, evidence)
+                             for period in horizons}
+        else:
+            evidence = collect_fundamentals_evidence(base)
+            results[name] = {period: build_fundamentals_findings({**base, "analysis_horizon": period}, evidence)
+                             for period in horizons}
+    return symbol, horizons, selected, results, preview_state
+
+
+@app.command("key-findings")
+def key_findings_command(
+    ticker: str = typer.Option(..., "--ticker"),
+    date: str = typer.Option(..., "--date"),
+    horizon: str = typer.Option(..., "--horizon"),
+    analysts: str = typer.Option("market", "--analysts"),
+):
+    """Generate analyst key findings locally without an LLM."""
+    import json
+    _, _, _, results, _ = _collect_key_findings(ticker, date, horizon, analysts)
+    typer.echo(json.dumps(results, ensure_ascii=False, indent=2, allow_nan=False))
+    if any(result["status"] == "unavailable" for periods in results.values() for result in periods.values()):
+        raise typer.Exit(code=1)
+
+
+@app.command("research-context")
+def research_context_command(
+    ticker: str = typer.Option(..., "--ticker"),
+    date: str = typer.Option(..., "--date"),
+    horizon: str = typer.Option(..., "--horizon"),
+    analysts: str = typer.Option("market,fundamentals,macro,news", "--analysts"),
+):
+    """Preview the analyst context without running researchers or an LLM."""
+    from finbotagents.agents.managers.research_context import build_research_context
+    from finbotagents.horizons import HORIZON_CONFIG
+    symbol, horizons, selected, results, preview_state = _collect_key_findings(ticker, date, horizon, analysts)
+    for period in horizons:
+        state = {**preview_state, "selected_analysts": selected, "analysis_horizon": period, **{f"{name}_key_findings": results[name][period] for name in selected}}
+        context, sections = build_research_context(state)
+        typer.echo(f"Ticker: {symbol} | Date: {date} | Horizon: {period} ({HORIZON_CONFIG[period]['target_days']} trading days) | Analysts: {', '.join(selected)}")
+        typer.echo("Preview excludes debate and memory.\n" + context)
+        typer.echo("Characters: " + ", ".join(f"{name}={len(text)}" for name, text in sections.items()) + f", total={len(context)}\n")
+
+
 @app.command()
 def backtest(
     tickers: str = typer.Argument(..., help="Comma-separated tickers, e.g. NVDA,AAPL"),

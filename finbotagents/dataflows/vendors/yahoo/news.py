@@ -15,6 +15,18 @@ from finbotagents.dataflows.vendors.yahoo.common import yf_retry
 _EARLIEST = datetime.min.replace(tzinfo=UTC)
 
 
+class NewsEvidence(str):
+    """Rendered evidence carrying the records from which it was rendered."""
+
+    def __new__(cls, text, articles, invalid_date_count=0, updated_count=0):
+        result = super().__new__(cls, text)
+        result.articles = articles
+        result.invalid_date_count = invalid_date_count
+        result.updated_count = updated_count
+        result.source = 'Yahoo Finance'
+        return result
+
+
 def _extract_article_data(article: dict) -> dict:
     """Extract article data from yfinance news format (handles nested 'content' structure).
 
@@ -36,6 +48,7 @@ def _extract_article_data(article: dict) -> dict:
             "publisher": (content.get("provider") or {}).get("displayName") or "Unknown",
             "link": url_obj.get("url") or "",
             "pub_date": pub_date,
+            "updated_at": content.get("updatedAt"),
         }
     # Fallback for flat structure. Parse the epoch publish time so flat
     # articles are date-filterable too (otherwise they bypass the
@@ -53,6 +66,7 @@ def _extract_article_data(article: dict) -> dict:
         "publisher": article.get("publisher") or "Unknown",
         "link": article.get("link") or "",
         "pub_date": pub_date,
+        "updated_at": article.get("updated_at"),
     }
 
 
@@ -91,6 +105,18 @@ def _format_articles(articles: list[dict]) -> str:
             out += f"Link: {data['link']}\n"
         out += "\n"
     return out
+
+
+def _known_by_end(article, end_dt):
+    """Do not send a known later revision into a historical report."""
+    raw = article.get('updated_at')
+    if not raw:
+        return True
+    try:
+        updated = datetime.fromisoformat(str(raw).replace('Z', '+00:00'))
+    except ValueError:
+        return False
+    return to_utc(updated).date() <= end_dt.date()
 
 
 def get_news_yfinance(
@@ -132,9 +158,15 @@ def get_news_yfinance(
     start_dt = datetime.strptime(start_date, "%Y-%m-%d")
     end_dt = datetime.strptime(end_date, "%Y-%m-%d")
     # Keep only articles within the requested window (look-ahead safe).
-    in_range = [a for a in articles if in_window(a["pub_date"], start_dt, end_dt)]
+    in_range = [a for a in articles if in_window(a["pub_date"], start_dt, end_dt)
+                and _known_by_end(a, end_dt)]
+    revisions = sum(in_window(a['pub_date'], start_dt, end_dt) and not _known_by_end(a, end_dt)
+                    for a in articles)
     if in_range:
-        return f"## {ticker}{resolved} News, from {start_date} to {end_date}:\n\n{_format_articles(in_range)}"
+        return NewsEvidence(f"## {ticker}{resolved} News, from {start_date} to {end_date}:\n\n{_format_articles(in_range)}", in_range, sum(a['pub_date'] is None for a in articles), revisions)
+
+    if revisions:
+        return 'DATA_UNAVAILABLE: News was revised after the analysis date; earlier versions are unavailable.'
 
     if not feed:
         return (f"<Yahoo Finance news unavailable for {start_date}..{end_date}: Yahoo search "
@@ -144,7 +176,7 @@ def get_news_yfinance(
         (a["pub_date"] for a in articles),
         start_date, end_date, "Yahoo Finance news", subject,
     )
-    return gap or f"No news found for {ticker}{resolved} between {start_date} and {end_date}"
+    return gap or NewsEvidence(f"No news found for {ticker}{resolved} between {start_date} and {end_date}", [])
 
 
 def get_global_news_yfinance(
@@ -184,6 +216,8 @@ def get_global_news_yfinance(
     start_date = start_dt.strftime("%Y-%m-%d")
 
     groups = []
+    invalid_date_count = 0
+    revisions = 0
     first_error = None
 
     for query in search_queries:
@@ -199,24 +233,22 @@ def get_global_news_yfinance(
         group = []
         for article in found or []:
             data = _extract_article_data(article)
-            if in_window(data["pub_date"], start_dt, curr_dt):
+            invalid_date_count += data['pub_date'] is None
+            revisions += in_window(data['pub_date'], start_dt, curr_dt) and not _known_by_end(data, curr_dt)
+            if in_window(data["pub_date"], start_dt, curr_dt) and _known_by_end(data, curr_dt):
                 group.append(data)
         group.sort(key=lambda item: to_utc(item["pub_date"]) if item["pub_date"] else _EARLIEST,
                    reverse=True)
         groups.append(group)
 
     in_window_news = []
-    seen_titles = set()
     for rank in range(max(map(len, groups), default=0)):
         for group in groups:
             if len(in_window_news) >= limit:
                 break
             if rank < len(group):
                 item = group[rank]
-                title = item["title"].casefold()
-                if title not in seen_titles:
-                    seen_titles.add(title)
-                    in_window_news.append(item)
+                in_window_news.append(item)
         if len(in_window_news) >= limit:
             break
     news_str = _format_articles(in_window_news)
@@ -226,9 +258,11 @@ def get_global_news_yfinance(
     if not news_str:
         if first_error:
             raise first_error
+        if revisions:
+            return 'DATA_UNAVAILABLE: News was revised after the analysis date; earlier versions are unavailable.'
         # Results merge several fuzzy searches, so their timestamps prove no
         # continuous coverage; judge the window against the present only.
         gap = coverage_gap((), start_date, as_of_date, "Yahoo Finance global news", "market news")
-        return gap or f"No global news found between {start_date} and {as_of_date}"
+        return gap or NewsEvidence(f"No global news found between {start_date} and {as_of_date}", [])
 
-    return f"## Global Market News, from {start_date} to {as_of_date}:\n\n{news_str}"
+    return NewsEvidence(f"## Global Market News, from {start_date} to {as_of_date}:\n\n{news_str}", in_window_news, invalid_date_count, revisions)

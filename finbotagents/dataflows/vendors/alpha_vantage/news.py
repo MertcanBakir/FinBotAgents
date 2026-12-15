@@ -1,10 +1,23 @@
 
+import json
+from datetime import UTC, datetime
+
 from finbotagents.dataflows.config import get_config
 from finbotagents.dataflows.date_window import withhold_undisclosed_trades
 from finbotagents.dataflows.vendors.alpha_vantage.common import (
     _make_api_request,
     format_datetime_for_api,
 )
+
+
+class AlphaNewsEvidence(str):
+    def __new__(cls, text, articles, invalid_date_count, updated_count):
+        value = super().__new__(cls, text)
+        value.articles = articles
+        value.invalid_date_count = invalid_date_count
+        value.updated_count = updated_count
+        value.source = 'Alpha Vantage'
+        return value
 
 
 def get_news(ticker, start_date, end_date) -> dict[str, str] | str:
@@ -30,7 +43,43 @@ def get_news(ticker, start_date, end_date) -> dict[str, str] | str:
         "limit": str(get_config()["news_article_limit"]),
     }
 
-    return _make_api_request("NEWS_SENTIMENT", params)
+    result = _make_api_request("NEWS_SENTIMENT", params)
+    try:
+        payload = json.loads(result) if isinstance(result, str) else result
+        if not isinstance(payload, dict) or not isinstance(payload.get('feed'), list):
+            return result
+        start = datetime.strptime(start_date, '%Y-%m-%d').date()
+        end = datetime.strptime(end_date, '%Y-%m-%d').date()
+        kept = []
+        invalid_dates = updated_count = 0
+        for article in payload['feed']:
+            if not isinstance(article, dict):
+                continue
+            try:
+                stamp = datetime.strptime(article.get('time_published', ''), '%Y%m%dT%H%M%S').replace(tzinfo=UTC)
+            except (TypeError, ValueError):
+                invalid_dates += 1
+                continue
+            updated = article.get('updated_at')
+            if updated:
+                try:
+                    revision = datetime.fromisoformat(str(updated).replace('Z', '+00:00'))
+                    revision = revision.replace(tzinfo=UTC) if revision.tzinfo is None else revision.astimezone(UTC)
+                    if revision.date() > end:
+                        updated_count += 1
+                        continue
+                except ValueError:
+                    updated_count += 1
+                    continue
+            if start <= stamp.date() <= end:
+                kept.append(article)
+        payload['feed'] = kept
+        if 'items' in payload:
+            payload['items'] = str(len(kept))
+        return AlphaNewsEvidence(json.dumps(payload, ensure_ascii=False, allow_nan=False), kept,
+                                 invalid_dates, updated_count)
+    except (ValueError, TypeError):
+        return 'DATA_UNAVAILABLE: Invalid Alpha Vantage news response.'
 
 
 def get_global_news(
