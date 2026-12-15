@@ -10,6 +10,8 @@ spec.loader.exec_module(module)
 
 
 @pytest.mark.parametrize(('title', 'expected'), [
+    ('release: v1.0.0 — stable', '1.0.0'), ('release: v1.0.0', '1.0.0'),
+    ('release: v2.0.0', '0.8.1'), ('release: v1.0.01', '0.8.1'),
     ('fix: repair', '0.8.1'), ('feat: add feature', '0.9.0'),
     ('feat!: breaking', '0.9.0'), ('fix!: breaking', '0.9.0'),
     ('docs: update', '0.8.1'), ('feature: not feat', '0.8.1'),
