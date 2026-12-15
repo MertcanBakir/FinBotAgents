@@ -21,6 +21,7 @@ class Propagator:
         portfolio_context: str = "",
         *,
         analysis_horizon: str,
+        instrument_identity: dict | None = None,
     ) -> dict[str, Any]:
         """Create the initial state for the agent graph.
 
@@ -35,6 +36,7 @@ class Propagator:
             "company_of_interest": company_name,
             "asset_type": asset_type,
             "instrument_context": instrument_context,
+            "instrument_identity": instrument_identity or {},
             "trade_date": str(trade_date),
             "analysis_horizon": parse_analysis_horizon(analysis_horizon),
             "past_context": past_context,

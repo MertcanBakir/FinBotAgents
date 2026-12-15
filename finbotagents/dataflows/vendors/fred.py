@@ -119,7 +119,7 @@ def get_api_key() -> str:
     return api_key
 
 
-def _resolve_series_id(indicator: str) -> str:
+def resolve_series_id(indicator: str) -> str:
     """Map a friendly alias to a FRED series ID, or pass a raw ID through.
 
     Raises ``ValueError`` when the input is neither a known alias nor a plausible
@@ -141,6 +141,9 @@ def _resolve_series_id(indicator: str) -> str:
         )
     return candidate
 
+
+# Preserve the existing internal alias for callers and tests.
+_resolve_series_id = resolve_series_id
 
 def _fred_today() -> str:
     """FRED's current calendar date (US Central) as ``yyyy-mm-dd``.
@@ -256,9 +259,21 @@ def _read_cached_report(path: Path) -> str | None:
     return None
 
 
-def _fetch_report(series_id: str, as_of_date: str, start_date: str, pit: str) -> tuple[str, bool]:
+def _fetch_series_data(series_id: str, as_of_date: str, start_date: str, pit: str):
+    """Fetch metadata and observations once for either FRED representation."""
     realtime = {"realtime_start": pit, "realtime_end": pit}
     meta = _request("series", {"series_id": series_id, **realtime}).get("seriess") or []
+    if not meta:
+        return [], []
+    observations = _request("series/observations", {
+        "series_id": series_id, "observation_start": start_date, "observation_end": as_of_date,
+        "sort_order": "asc", **realtime,
+    }).get("observations", [])
+    return meta, observations
+
+
+def _fetch_report(series_id: str, as_of_date: str, start_date: str, pit: str) -> tuple[str, bool]:
+    meta, observations = _fetch_series_data(series_id, as_of_date, start_date, pit)
     if not meta:
         return (
             f"FRED series '{series_id}' not found. Pass a known alias "
@@ -269,17 +284,6 @@ def _fetch_report(series_id: str, as_of_date: str, start_date: str, pit: str) ->
     units = info.get("units_short") or info.get("units", "")
     frequency = info.get("frequency", "")
     seasonal = info.get("seasonal_adjustment_short", "")
-
-    observations = _request(
-        "series/observations",
-        {
-            "series_id": series_id,
-            "observation_start": start_date,
-            "observation_end": as_of_date,
-            "sort_order": "asc",
-            **realtime,
-        },
-    ).get("observations", [])
 
     # FRED encodes a missing observation as ".".
     points = [
@@ -344,3 +348,67 @@ def _fetch_report(series_id: str, as_of_date: str, start_date: str, pit: str) ->
     )
 
     return header + summary + note + table, True
+
+
+def get_macro_observations(indicator: str, as_of_date: str, look_back_days: int) -> dict:
+    """Return the full point-in-time FRED window without presentation truncation."""
+    series_id = _resolve_series_id(indicator)
+    start = (date.fromisoformat(as_of_date) - timedelta(days=look_back_days)).isoformat()
+    pit = min(as_of_date, _fred_today())
+    key = (series_id, as_of_date, start, pit)
+    config = get_config()
+    root = config.get("fred_cache_dir") or config["data_cache_dir"]
+    digest = hashlib.sha256(json.dumps(("macro-structured-v1", *key)).encode()).hexdigest()
+    path = Path(root) / "fred" / f"{digest}.json"
+
+    def fetch():
+        meta, rows = _fetch_series_data(series_id, as_of_date, start, pit)
+        if not meta:
+            return {"series_id": series_id, "vintage_date": pit, "observations": [], "reason": "no_series"}
+        return {"series_id": series_id, "vintage_date": pit, "window_start": start,
+                "window_end": as_of_date, "metadata": meta[0], "observations": rows}
+
+    with ExitStack() as stack:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            stack.enter_context(locked(path))
+        except OSError:
+            return fetch()
+        try:
+            if 0 <= time.time() - path.stat().st_mtime < _CACHE_TTL_SECONDS:
+                cached = json.loads(path.read_text(encoding="utf-8"))
+                if _valid_structured_cache(cached, series_id, pit, start, as_of_date):
+                    return cached
+        except (OSError, ValueError):
+            pass
+        result = fetch()
+        if (_valid_structured_cache(result, series_id, pit, start, as_of_date)
+                and any(row["value"] not in (None, "", ".") for row in result["observations"])):
+            try:
+                replace_file(path, lambda temp: Path(temp).write_text(json.dumps(result), encoding="utf-8"))
+            except OSError:
+                logger.debug("Could not write structured FRED cache for %s", series_id)
+        return result
+
+
+def _valid_structured_cache(data, series_id, vintage, start, end):
+    """Validate cache identity and row structure without treating missing values as errors."""
+    if not isinstance(data, dict) or any(data.get(k) != v for k, v in (
+        ("series_id", series_id), ("vintage_date", vintage),
+        ("window_start", start), ("window_end", end),
+    )) or not isinstance(data.get("metadata"), dict) or not isinstance(data.get("observations"), list):
+        return False
+    if not data["observations"]:
+        return False
+    for row in data["observations"]:
+        if not isinstance(row, dict) or "date" not in row or "value" not in row:
+            return False
+        if not isinstance(row["date"], str) or not isinstance(row["value"], (str, int, float, type(None))) or isinstance(row["value"], bool):
+            return False
+        try:
+            observation_date = date.fromisoformat(row["date"])
+            if observation_date.isoformat() != row["date"] or not start <= row["date"] <= end:
+                return False
+        except ValueError:
+            return False
+    return True

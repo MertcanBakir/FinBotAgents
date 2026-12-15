@@ -1,20 +1,14 @@
-"""Run the Market Analyst's indicator selection and report model calls."""
-
+"""Collect market evidence and produce the report and key findings."""
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from finbotagents.agents.analyst_support.market import (
-    MAX_GROUPS,
-    load_prices,
-    select_indicator_groups,
+    collect_market_evidence,
+    market_findings_from_evidence,
 )
 from finbotagents.agents.context import get_instrument_context_from_state, get_language_instruction
 from finbotagents.dataflows.config import get_config
-from finbotagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
-from finbotagents.dataflows.market_data import MarketData
-from finbotagents.dataflows.vendors.yahoo.candles import latest_daily_candle
 from finbotagents.horizons import HORIZON_CONFIG, horizon_context, parse_analysis_horizon
-from finbotagents.technical_analysis.indicators import calculate_indicators, profile_indicators
 from finbotagents.technical_analysis.reporting import (
     indicator_context,
     price_context,
@@ -22,7 +16,6 @@ from finbotagents.technical_analysis.reporting import (
     render_zones,
     unavailable_report,
 )
-from finbotagents.technical_analysis.zones import calculate_scipy_zones
 
 
 def create_market_analyst(llm):
@@ -31,64 +24,26 @@ def create_market_analyst(llm):
         horizon = parse_analysis_horizon(state.get("analysis_horizon"))
         profile = HORIZON_CONFIG[horizon]
         history_rows = profile["history_rows"]
-        target_days = profile["target_days"]
         language = get_config().get("output_language", "English")
-        try:
-            prices = load_prices(
-                state["company_of_interest"], date,
-                history_rows=history_rows, interval=profile["primary_timeframe"],
+
+        market_evidence = collect_market_evidence(state)
+        findings = market_findings_from_evidence(state, market_evidence)
+        if market_evidence.reason:
+            report = unavailable_report(
+                market_evidence.reason, language, market_evidence.candle, market_evidence.latest_price,
             )
-        except NoMarketDataError:
-            report = unavailable_report("no_market_data", language)
-            return {"messages": [], "market_report": report}
-        except VendorUnavailableError as exc:
-            reason = "providers_unavailable" if str(exc) == "Yahoo and Tiingo market data unavailable" else "provider_unavailable"
-            report = unavailable_report(reason, language)
-            return {"messages": [], "market_report": report}
+            return {"messages": [], "market_report": report, "market_key_findings": findings}
 
-        market_data = prices if isinstance(prices, MarketData) else None
-        rows = market_data.rows if market_data else prices
-        if rows is None or rows.empty:
-            report = unavailable_report("no_market_data", language)
-            return {"messages": [], "market_report": report}
-        candle = market_data.latest_candle if market_data else latest_daily_candle(rows)
-        latest_price = rows["Close"].iloc[-1]
-        completed = rows if candle.closed is True else rows.iloc[:-1]
-        if completed.empty:
-            report = unavailable_report("no_completed_candle", language, candle, latest_price)
-            return {"messages": [], "market_report": report}
-        missing = {column: float("nan") for column in ("Open", "High", "Low", "Volume") if column not in completed}
-        if missing:
-            completed = completed.assign(**missing)
-
+        market_data = market_evidence.data
+        candle = market_evidence.candle
+        latest_price = market_evidence.latest_price
+        completed = market_evidence.completed
+        selected_groups = market_evidence.groups
+        calculated = market_evidence.calculated
+        zones = market_evidence.zones
         context = f"{get_instrument_context_from_state(state)}\n{horizon_context(horizon)}"
-        groups = profile_indicators(profile)
-        required = profile["required_groups"]
-        optional = {
-            group: ", ".join(spec.display_label for spec in specs)
-            for group, specs in groups.items() if group not in required
-        }
-
-        selection = llm.invoke([
-            SystemMessage(content=(
-                f"You are the Market Analyst. The required groups are {', '.join(required)}. "
-                f"Select up to {MAX_GROUPS - len(required)} optional groups that complement them "
-                "based on the supplied completed daily history. Return only a JSON object with a "
-                "groups array containing exact optional group codes. Optional groups and components: "
-                + "; ".join(
-                    f"{group}: {description}" for group, description in optional.items()
-                )
-            )),
-            HumanMessage(content=f"Analysis date: {date}\n{context}\n{price_context(completed, target_days)}"),
-        ])
-        selected, notes = select_indicator_groups(selection.text, optional, required)
-        selected_groups = {group: groups[group] for group in selected}
-        calculated = calculate_indicators(completed, selected_groups, target_days)
         indicator_lines = indicator_context(completed, selected_groups, calculated)
-        atr = calculated.get(groups["atr"][0].name)
-        zones = calculate_scipy_zones(
-            completed, profile["zone_lookback"], atr.values if atr is not None else None,
-        )
+        notes = []
         if len(completed) < history_rows:
             notes.append(f"Only {len(completed)} of {history_rows} requested daily bars are confirmed complete.")
         evidence = "\n".join([
@@ -140,7 +95,11 @@ def create_market_analyst(llm):
                     if language.strip().casefold() in {"tr", "turkish", "türkçe"}
                     else "Prices use Tiingo split- and dividend-adjusted data; equivalence with Yahoo's adjustments has not been verified.")
             report += f"\n\n{note}"
-        output = {"messages": [result], "market_report": report}
+        output = {
+            "messages": [result],
+            "market_report": report,
+            "market_key_findings": findings,
+        }
         if market_data:
             output["market_data_vendor"] = market_data.source
             output["market_data_adjustment"] = market_data.adjustment

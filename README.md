@@ -1,4 +1,4 @@
-# FinBotAgents — v0.12.3
+# FinBotAgents — v1.0.0
 
 ![FinBotAgents](assets/finbotagents.png)
 
@@ -65,6 +65,54 @@ and may incur charges.
 For local ChatGPT plan access, use `finbotagents login chatgpt` and
 `finbotagents logout`. Other providers use their configured credentials. Never
 commit credentials, private settings, generated reports or user data.
+
+## Test key findings locally
+
+Generate Market, Fundamentals, Macro or News Analyst key findings without running the analysis graph or an LLM:
+
+```sh
+finbotagents key-findings --ticker NVDA --date 2026-11-03 --horizon medium_3m --analysts market
+finbotagents key-findings --ticker NVDA --date 2026-11-03 --horizon all --analysts market
+finbotagents key-findings --ticker NVDA --date 2026-11-03 --horizon all --analysts market,fundamentals,macro
+finbotagents key-findings --ticker NVDA --date 2026-11-03 --horizon all --analysts news
+```
+
+The command prints JSON grouped by analyst and horizon. Redirect stdout to save it,
+for example append `> findings.json`. `all` calculates each horizon separately;
+fundamentals and macro reuse collected data for all horizons. Macro findings use point-in-time FRED observations without fetching global news. Providers are contacted and the
+normal Yahoo/Tiingo configuration applies. A completely unavailable result returns
+exit code 1 and remains visible in the JSON; partial results return exit code 0.
+Market, fundamentals and macro numeric findings retain calculation precision.
+News feeds are limited samples; observed dates do not establish complete coverage.
+Social findings describe retrieved labeled messages and appear only for the short horizon.
+Historical insider trades are withheld when their public disclosure dates cannot be verified.
+Zone status is `available` when the
+requested price and ATR window is complete, `partial` when usable observations
+remain but the window is incomplete, and `unavailable` when no reliable calculation
+is possible. An unavailable zone list is empty; an available or partial list may
+also be empty when no candidate zones are found.
+
+## Preview the Research Manager context
+
+```sh
+finbotagents research-context --ticker NVDA --date 2026-06-10 --horizon short_1m
+finbotagents research-context --ticker NVDA --date 2026-06-10 --horizon medium_3m
+finbotagents research-context --ticker NVDA --date 2026-06-10 --horizon long_12m
+finbotagents research-context --ticker NVDA --date 2026-06-10 --horizon all
+finbotagents research-context --ticker NVDA --date 2026-06-10 --horizon medium_3m --analysts market,fundamentals
+```
+
+The preview uses the production context renderer and the same collectors as
+`key-findings`. It can access configured data providers, but calls no LLM and
+omits the debate and memory. Character counts are not token counts. By default
+all four analysts are selected. When report saving is enabled, manager artifacts
+are written under `<report directory>/<ticker>/<analysis date>/<horizon>/research_manager/`:
+`analyst_context.md`, `debate_context.md`, `research_plan.json`, and
+`context_stats.json`. These include the context actually sent and its sizes;
+the memory text and full prompt are not saved. The `statuses` in the statistics
+are the statuses actually rendered for the Manager. `context_content_chars` is
+the sum of analyst, debate and memory content lengths; `context_chars` remains
+as a compatibility alias. `prompt_chars` includes the full prompt text.
 
 ## API and reports
 

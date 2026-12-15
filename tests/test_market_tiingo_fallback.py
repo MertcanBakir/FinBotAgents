@@ -145,12 +145,12 @@ def test_market_analyst_end_to_end_yahoo_failure_uses_tiingo(monkeypatch, horizo
     ]
     monkeypatch.setattr(tiingo.requests, "get", Mock(return_value=response))
     llm = Mock()
-    llm.invoke.side_effect = [AIMessage(content='{"groups": []}'), AIMessage(content="Technical report")]
+    llm.invoke.return_value = AIMessage(content="Technical report")
     result = market_analyst.create_market_analyst(llm)({
         "company_of_interest": "NVDA", "trade_date": "2025-01-03",
         "asset_type": "stock", "analysis_horizon": horizon,
     })
     assert result["market_data_vendor"] == "tiingo"
     assert result["market_data_provenance"]["latest_candle_closed"] is True
-    assert f"Calculations used {count} completed daily bars" in llm.invoke.call_args_list[1].args[0][-1].content
+    assert f"Calculations used {count} completed daily bars" in llm.invoke.call_args_list[0].args[0][-1].content
     assert "Technical report" in result["market_report"]

@@ -18,7 +18,7 @@ from .analyst_execution import build_analyst_execution_plan
 
 def _analyst_graph(spec, agent):
     """Keep each analyst's messages private and publish only its report."""
-    output = TypedDict(f"{spec.key.capitalize()}Report", {spec.report_key: str})
+    output = TypedDict(f"{spec.key.capitalize()}Report", {spec.report_key: str, f"{spec.key}_key_findings": dict})
     graph = StateGraph(AgentState, output_schema=output)
     graph.add_node("agent", agent)
     graph.add_edge(START, "agent")
@@ -63,7 +63,9 @@ class GraphSetup:
             "fundamentals": lambda: create_fundamentals_analyst(self.quick_thinking_llm),
         }
 
-        research_manager_node = create_research_manager(self.deep_thinking_llm)
+        manager = create_research_manager(self.deep_thinking_llm)
+        def research_manager_node(state):
+            return manager({**state, "selected_analysts": list(selected_analysts)})
         trader_node = create_trader(self.quick_thinking_llm)
 
 

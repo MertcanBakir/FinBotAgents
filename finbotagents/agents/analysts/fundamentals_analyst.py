@@ -3,65 +3,32 @@ import logging
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from finbotagents.agents.analyst_support.fundamentals import limit_statement_history
+from finbotagents.agents.analyst_support.fundamentals import (
+    collect_fundamentals_evidence,
+    limit_statement_history,
+)
+from finbotagents.agents.analyst_support.fundamentals_findings import build_fundamentals_findings
 from finbotagents.agents.context import get_instrument_context_from_state, get_language_instruction
 from finbotagents.agents.structured import NO_EXTERNAL_TOOLS
 from finbotagents.agents.tools import (
-    get_analyst_price_targets,
     get_balance_sheet,
     get_cashflow,
-    get_estimate_revisions,
-    get_fundamentals,
     get_income_statement,
-    get_upcoming_earnings_and_guidance,
-    get_valuation_benchmarks,
 )
-from finbotagents.dataflows.outlook import compare_consensus_to_guidance
-from finbotagents.dataflows.vendors.yahoo.valuation import compare_pe_benchmarks
 from finbotagents.horizons import HORIZON_CONFIG, parse_analysis_horizon
 
 logger = logging.getLogger(__name__)
 def create_fundamentals_analyst(llm):
     def fundamentals_analyst_node(state):
-        ticker = state["company_of_interest"]
         trade_date = state["trade_date"]
         horizon = parse_analysis_horizon(state.get("analysis_horizon", "medium_3m"))
         months = HORIZON_CONFIG[horizon]["fundamentals_lookback_months"]
         instrument_context = get_instrument_context_from_state(state)
-        dated_args = {"ticker": ticker, "curr_date": trade_date, "trade_date": trade_date}
-        sources = (
-            (get_fundamentals, dated_args),
-            (get_income_statement, dated_args),
-            (get_balance_sheet, dated_args),
-            (get_cashflow, dated_args),
-            (get_estimate_revisions, dated_args),
-            (get_upcoming_earnings_and_guidance, dated_args),
-            (get_analyst_price_targets, dated_args),
-            (get_valuation_benchmarks, dated_args),
-        )
-        data_by_source = {}
-        for tool, args in sources:
-            try:
-                data = tool.func(**args)
-            except Exception as exc:
-                # The router can raise when every configured vendor fails.
-                logger.warning("Fundamentals Analyst could not fetch %s (%s)", tool.name, type(exc).__name__)
-                data = "Data could not be retrieved."
-            data_by_source[tool.name] = data or "No data returned."
-
+        collected = collect_fundamentals_evidence(state)
+        findings = build_fundamentals_findings(state, collected)
+        data_by_source = dict(collected["sources"])
         for tool in (get_income_statement, get_balance_sheet, get_cashflow):
             data_by_source[tool.name] = limit_statement_history(data_by_source[tool.name], months)
-
-        outlook = data_by_source[get_upcoming_earnings_and_guidance.name]
-        if isinstance(outlook, dict):
-            outlook["consensus_comparison"] = compare_consensus_to_guidance(
-                data_by_source[get_estimate_revisions.name], outlook,
-            )
-        benchmarks = data_by_source[get_valuation_benchmarks.name]
-        if isinstance(benchmarks, dict):
-            data_by_source[get_valuation_benchmarks.name] = compare_pe_benchmarks(
-                data_by_source[get_fundamentals.name], benchmarks,
-            )
         evidence = [
             f"### {name}\n{data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)}"
             for name, data in data_by_source.items()
@@ -69,9 +36,9 @@ def create_fundamentals_analyst(llm):
 
         system_message = (
             "You are the Fundamentals Analyst. Write a concise Markdown report for the research team. "
-            "Use exactly seven level-three headings in this order: Company Overview and Valuation, "
-            "Income Statement, Balance Sheet, Cash Flow, EPS and Revenue Revisions, "
-            "Upcoming Earnings and Guidance, and Analyst Price Targets. "
+            "Use exactly six level-three headings in this order: Company Overview and Valuation, "
+            "Income Statement, Balance Sheet, Cash Flow, "
+            "Company Guidance, and Analyst Price Targets. "
             "Translate the headings into the report language. Use the corresponding source block "
             "for each section. Give key figures with their periods and units once. Use compact bullets "
             "or a small table for comparisons. Add a sentence after them only if it contributes a new "
@@ -89,13 +56,9 @@ def create_fundamentals_analyst(llm):
             "the current ratio to summarize liquidity when supported. In Cash Flow, compare like reported "
             "periods, label year-to-date figures, and give free cash flow when supported. Use reported periods "
             "for cash flow and omit standalone quarters derived by subtracting cumulative totals. "
-            "For revisions, focus on the nearest estimate quarter and current fiscal year. Combine the 7- and "
-            "30-day results when they match and use the actual observation dates for revenue revisions. "
-            "For upcoming earnings, distinguish an estimated date or date range from a confirmed date. "
-            "For company guidance, cite its filing date and source link. Use only the supplied "
-            "consensus_comparison for comparisons with guidance, in one sentence without repeating the inputs. "
+            "For company guidance, cite its filing date and source link. "
             "Do not expose internal field names or present inferred fiscal period candidates as dates stated "
-            "by the company. If there is no comparable consensus, say so briefly in plain language. "
+            "by the company. "
             "For Yahoo aggregate targets, give the median, mean, range and any supplied difference from the "
             "reference price in one line. Use the supplied currency and attribute the data to Yahoo. "
             "Omit the introduction, closing summary, summary table, and trade recommendations. "
@@ -111,6 +74,7 @@ def create_fundamentals_analyst(llm):
         return {
             "messages": [result],
             "fundamentals_report": result.text,
+            "fundamentals_key_findings": findings,
         }
 
     return fundamentals_analyst_node

@@ -22,6 +22,7 @@ import logging
 import math
 import os
 import time
+from contextvars import ContextVar
 from datetime import date, datetime
 from pathlib import Path
 
@@ -33,6 +34,46 @@ from finbotagents.dataflows.errors import NoMarketDataError, VendorUnavailableEr
 from finbotagents.dataflows.files import replace_file
 
 logger = logging.getLogger(__name__)
+
+# Optional per-run capture: the report still receives the existing formatted
+# statement, while deterministic consumers retain the original fact metadata.
+statement_capture = ContextVar("sec_statement_capture", default=None)
+
+
+def _capture_facts(facts, kind, day):
+    records = []
+    for label, tags in _STATEMENTS[kind]:
+        for tag in tags:
+            for unit, entries in (facts.get(tag) or {}).get("units", {}).items():
+                for fact in entries:
+                    if fact.get("filed", "9999") > day or not fact.get("end"):
+                        continue
+                    records.append({"metric": label, "tag": tag, "unit": unit,
+                                    "value": fact.get("val"), "start": fact.get("start"),
+                                    "end": fact["end"], "filed_on": fact["filed"],
+                                    "form": fact.get("form"), "source": "SEC EDGAR"})
+    return records
+
+
+def _capture_reported_fcf(company_facts, day):
+    """Retain explicitly tagged issuer FCF facts, including filing provenance."""
+    records = []
+    for namespace, concepts in company_facts.items():
+        if namespace in {"us-gaap", "dei", "ifrs-full"} or not isinstance(concepts, dict):
+            continue
+        for tag, concept in concepts.items():
+            if tag.casefold() != "freecashflow" or not isinstance(concept, dict):
+                continue
+            for unit, entries in concept.get("units", {}).items():
+                for fact in entries:
+                    if (not fact.get("start") or not fact.get("end") or not fact.get("filed")
+                            or fact["filed"] > day or fact["end"] > day):
+                        continue
+                    records.append({"value": fact.get("val"), "unit": unit,
+                                    "start": fact["start"], "end": fact["end"],
+                                    "filed_on": fact["filed"], "form": fact.get("form"),
+                                    "source": "SEC EDGAR", "tag": f"{namespace}:{tag}"})
+    return records
 
 _TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 _FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
@@ -222,6 +263,11 @@ def _statement(kind: str, ticker: str, freq: str, as_of_date: str, title: str) -
     periods = sorted({(end, index) for spans_of in chosen.values() for end, index in spans_of.items()})
     if not periods:
         raise NoMarketDataError(ticker, ticker, f"no {freq} {title.lower()} filed by {as_of_date}")
+    capture = statement_capture.get()
+    if capture is not None:
+        capture[kind] = _capture_facts(us_gaap, kind, as_of_date)
+        if kind == "cashflow":
+            capture["reported_fcf"] = _capture_reported_fcf(facts.get("facts") or {}, as_of_date)
     tagged = {label: line for label, line in lines.items() if line[0]}
     untagged = [label for label in lines if label not in tagged]
     header = (

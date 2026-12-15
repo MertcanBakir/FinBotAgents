@@ -88,34 +88,13 @@ def get_income_statement(
 
 
 @tool
-def get_estimate_revisions(
+def get_company_guidance(
     ticker: Annotated[str, InjectedState("company_of_interest")],
     curr_date: Annotated[str, "analysis date, yyyy-mm-dd"] = None,
     trade_date: Annotated[str, InjectedState("trade_date")] = "",
 ) -> dict | str:
-    """Get dated EPS and revenue consensus estimates and available revision history."""
-    return route_to_vendor("get_estimate_revisions", ticker, as_of(curr_date, trade_date))
-
-
-@tool
-def get_upcoming_earnings_and_guidance(
-    ticker: Annotated[str, InjectedState("company_of_interest")],
-    curr_date: Annotated[str, "analysis date, yyyy-mm-dd"] = None,
-    trade_date: Annotated[str, InjectedState("trade_date")] = "",
-) -> dict:
-    """Get the next earnings date and officially published revenue and EPS outlook."""
-    day = as_of(curr_date, trade_date)
-    result = {}
-    for key, method in (("calendar", "get_upcoming_earnings"), ("company", "get_company_guidance")):
-        try:
-            result[key] = route_to_vendor(method, ticker, day)
-        except Exception as exc:
-            result[key] = {"unavailable": f"Data could not be retrieved ({type(exc).__name__})."}
-    company = result["company"]
-    if isinstance(company, dict) and company.get("confirmed_earnings"):
-        result["calendar"] = company["confirmed_earnings"]
-        result["company"] = {key: value for key, value in company.items() if key != "confirmed_earnings"}
-    return result
+    """Get officially published revenue and EPS guidance."""
+    return route_to_vendor("get_company_guidance", ticker, as_of(curr_date, trade_date))
 
 
 @tool

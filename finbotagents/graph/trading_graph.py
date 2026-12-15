@@ -9,7 +9,11 @@ from typing import Any
 
 import finbotagents
 from finbotagents.agent_stats import AgentStatsHandler
-from finbotagents.agents.context import build_instrument_context, resolve_instrument_identity
+from finbotagents.agents.context import (
+    InstrumentContext,
+    build_instrument_context,
+    resolve_instrument_identity,
+)
 from finbotagents.agents.rating import run_rating
 from finbotagents.dataflows.config import run_config, run_config_context, set_config
 from finbotagents.dataflows.date_window import get_current_date, is_historical
@@ -122,7 +126,7 @@ class FinBotAgentsGraph:
         graph regardless of entry point.
         """
         identity = resolve_instrument_identity(ticker)
-        return build_instrument_context(ticker, asset_type, identity, trade_date)
+        return InstrumentContext(build_instrument_context(ticker, asset_type, identity, trade_date), identity)
 
     def _memory_as_of(self, trade_date) -> str | None:
         """Point-in-time cutoff for past-context lessons (#1251).
@@ -295,14 +299,19 @@ class FinBotAgentsGraph:
         and loads them alongside the analysts (see ``_memory_step``).
         """
         trade_date = _validate_trade_date(trade_date)
-        return self.propagator.create_initial_state(
+        instrument_context = self.resolve_instrument_context(company_name, asset_type, trade_date)
+        initial_state = self.propagator.create_initial_state(
             company_name,
             trade_date,
             asset_type=asset_type,
-            instrument_context=self.resolve_instrument_context(company_name, asset_type, trade_date),
+            instrument_context=str(instrument_context),
+            instrument_identity=getattr(instrument_context, 'identity', {}),
             portfolio_context=portfolio.render(company_name) if portfolio is not None else "",
             analysis_horizon=parse_analysis_horizon(self.config.get("analysis_horizon")),
         )
+        if hasattr(self, "selected_analysts"):
+            initial_state["selected_analysts"] = list(self.selected_analysts)
+        return initial_state
 
     def _memory_step(self, state):
         """The graph's Memory Log step, alongside the analysts (#1428): settle every

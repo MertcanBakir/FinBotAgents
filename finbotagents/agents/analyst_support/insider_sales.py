@@ -8,8 +8,20 @@ from io import StringIO
 
 from dateutil.relativedelta import relativedelta
 
+from finbotagents.agents.analyst_support.collection import EvidenceFailure
+
 _SALE = re.compile(r"^(?:sale|sell|sold)\b", re.IGNORECASE)
 _TRANSACTION_FIELDS = ("transaction_type", "transaction_code", "transaction_description")
+
+
+class InsiderEvidence(str):
+    def __new__(cls, text, rows, csv_format, discarded_records=None, invalid_filing_dates=None):
+        result = super().__new__(cls, text)
+        result.rows = rows
+        result.csv_format = csv_format
+        result.discarded_records = discarded_records or {'invalid_transaction_date': 0, 'invalid_filing_date': 0}
+        result.invalid_filing_dates = invalid_filing_dates
+        return result
 
 
 def prepare_insider_sales(data, trade_date):
@@ -18,16 +30,40 @@ def prepare_insider_sales(data, trade_date):
     start = end - relativedelta(years=1)
     scope = f"Reported insider sales, {start} to {end} (inclusive)"
 
+    discarded = {'invalid_transaction_date': 0, 'invalid_filing_date': 0}
+    invalid_filing_dates = []
+
     def in_scope(row, date_field, type_fields):
+        if not any(_SALE.match(str(row.get(field) or "").strip()) for field in type_fields):
+            return False
         try:
             transaction_date = date.fromisoformat(row.get(date_field, ""))
         except (TypeError, ValueError):
+            discarded['invalid_transaction_date'] += 1
             return False
-        return start <= transaction_date <= end and any(
-            _SALE.match(str(row.get(field) or "").strip()) for field in type_fields
-        )
+        if not start <= transaction_date <= end:
+            return False
+        filing = row.get('filing_date') or row.get('Filing Date')
+        if filing:
+            try:
+                if date.fromisoformat(str(filing)[:10]) > end:
+                    return False
+            except ValueError:
+                discarded['invalid_filing_date'] += 1
+                invalid_filing_dates.append(transaction_date.isoformat())
+                return False
+        return True
+
+    def finish(sales, csv_format=False):
+        if not sales and not any(discarded.values()):
+            return f"{scope}\nNo sales found in the provider's available records."
+        text = (_summarize_sales(sales, trade_date, csv_format=csv_format) if sales
+                else 'Sales could not be verified because transaction dates are invalid.')
+        return InsiderEvidence(f"{scope}\n{text}", sales, csv_format, discarded.copy(), invalid_filing_dates.copy())
 
     if isinstance(data, str):
+        if isinstance(data, EvidenceFailure):
+            return EvidenceFailure(f"{scope}\n{data}", data.reason)
         if data.startswith(("DATA_UNAVAILABLE:", "NO_DATA_AVAILABLE:", "No insider transactions reported",
                             "Data could not be retrieved.", "No data returned.")) or (
             data.startswith("# Insider Transactions for ") and "transactions are withheld" in data
@@ -39,9 +75,7 @@ def prepare_insider_sales(data, trade_date):
             fields = reader.fieldnames or []
             if "Start Date" in fields and {"Text", "Transaction"}.intersection(fields):
                 sales = [row for row in reader if in_scope(row, "Start Date", ("Text", "Transaction"))]
-                if not sales:
-                    return f"{scope}\nNo sales found in the provider's available records."
-                return f"{scope}\n{_summarize_sales(sales, trade_date, csv_format=True)}"
+                return finish(sales, True)
         try:
             data = json.loads(data)
         except ValueError:
@@ -51,8 +85,8 @@ def prepare_insider_sales(data, trade_date):
         sales = [row for row in rows if isinstance(row, dict) and in_scope(
             row, "transaction_date", _TRANSACTION_FIELDS,
         )]
-        if sales:
-            return f"{scope}\n{_summarize_sales(sales, trade_date)}"
+        if sales or any(discarded.values()):
+            return finish(sales)
         if not rows or any(isinstance(row, dict) and any(
             row.get(field) for field in _TRANSACTION_FIELDS
         ) for row in rows):
@@ -60,7 +94,7 @@ def prepare_insider_sales(data, trade_date):
     return f"{scope}\nSales could not be verified from the provider's available data."
 
 
-def _summarize_sales(rows, trade_date, csv_format=False):
+def _summarize_sales(rows, trade_date, csv_format=False, window_days=30):
     """Aggregate reported amounts, defaulting missing currency to USD."""
     def number(value):
         try:
@@ -70,7 +104,7 @@ def _summarize_sales(rows, trade_date, csv_format=False):
             return None
 
     end = date.fromisoformat(trade_date)
-    window_start = end - relativedelta(days=30)
+    window_start = end - relativedelta(days=window_days)
     groups, recent = {}, []
     latest = None
     seen = set()
@@ -87,18 +121,20 @@ def _summarize_sales(rows, trade_date, csv_format=False):
         currency = raw_currency.upper() or 'USD'
         shares = number(row.get('Shares' if csv_format else 'shares'))
         value = number(row.get('Value' if csv_format else 'transaction_value'))
+        price = number(row.get('Price' if csv_format else 'share_price'))
         # A unit price is not an explicitly reported total transaction value.
-        group = groups.setdefault((person, role, currency), {
+        group = groups.setdefault((person, role, currency, not bool(raw_currency)), {
             'person': person, 'role': role, 'currency': currency, 'transactions': 0,
             'known_shares': Decimal(0), 'known_value': Decimal(0),
             'missing_shares': 0, 'missing_value': 0, 'currency_defaulted': False,
-            'priced_shares': Decimal(0), 'priced_value': Decimal(0),
+            'priced_shares': Decimal(0), 'priced_value': Decimal(0), 'priced_records': 0,
         })
         group['transactions'] += 1
         group['currency_defaulted'] |= not bool(raw_currency)
-        if shares is not None and shares > 0 and value is not None:
+        if shares is not None and shares > 0 and (value is not None or price is not None):
             group['priced_shares'] += shares
-            group['priced_value'] += value
+            group['priced_value'] += value if value is not None else price * shares
+            group['priced_records'] += 1
         for field, amount in [('shares', shares), ('value', value)]:
             if amount is None:
                 group[f'missing_{field}'] += 1
@@ -111,16 +147,18 @@ def _summarize_sales(rows, trade_date, csv_format=False):
         if window_start <= date.fromisoformat(day) <= end:
             recent.append(record)
     for group in groups.values():
-        group['calculated_average_price'] = (
-            (group['priced_value'] / group['priced_shares']).quantize(Decimal('0.01'))
-            if group['priced_shares'] else None
-        )
+        try:
+            group['calculated_average_price'] = (
+                (group['priced_value'] / group['priced_shares']).quantize(Decimal('0.01'))
+                if group['priced_shares'] else None
+            )
+        except InvalidOperation:
+            group['calculated_average_price'] = None
         group['average_price_note'] = (
-            'Share-weighted value/shares for matched records only. '
+            'Share-weighted price for matched records only. '
             + ('Missing currency defaulted to USD.' if group['currency_defaulted']
                else f"Currency: {group['currency']}.")
         )
-        del group['priced_value']
     return json.dumps({
         'unique_records': len(seen), 'exact_duplicates_removed': len(rows) - len(seen),
         'by_person_role_currency': list(groups.values()),

@@ -85,6 +85,11 @@ def offline(monkeypatch, tmp_path):
         for vendor in vendors:
             monkeypatch.setitem(vendors, vendor,
                                 lambda *a, _m=method, **k: called.add(_m) or f"{_m} data")
+    monkeypatch.setitem(router.VENDOR_METHODS["get_macro_observations"], "fred",
+                        lambda *a, **k: called.add("get_macro_observations") or {
+                            "vintage_date": TRADE_DATE, "series_id": router.get_macro_observations.__globals__["_resolve_series_id"](a[0]),
+                            "observations": [{"date": TRADE_DATE, "value": "4.0"}],
+                        })
     prices = pd.DataFrame({
         "Date": pd.bdate_range(end=TRADE_DATE, periods=60),
         "Open": 100.0, "High": 101.0, "Low": 99.0, "Close": 100.5, "Volume": 1_000_000,
@@ -172,9 +177,9 @@ def test_a_full_run_reaches_a_logged_decision(tmp_path, monkeypatch, offline, st
                 "investment_plan", "trader_investment_plan", "final_trade_decision"):
         assert state[key].strip(), key
     tool_methods = {"get_news", "get_global_news",
-                    "get_macro_indicators", "get_fundamentals",
+                    "get_macro_observations", "get_fundamentals",
                     "get_balance_sheet", "get_cashflow", "get_income_statement",
-                    "get_insider_transactions", "get_estimate_revisions", "get_upcoming_earnings",
+                    "get_insider_transactions",
                     "get_company_guidance", "get_analyst_price_targets", "get_industry_pe",
                     "get_company_pe_history", "ohlcv"}
     assert offline == tool_methods
@@ -183,7 +188,7 @@ def test_a_full_run_reaches_a_logged_decision(tmp_path, monkeypatch, offline, st
 
 @pytest.mark.unit
 def test_an_interrupted_run_resumes_from_its_checkpoint(tmp_path, monkeypatch, offline):
-    model = ScriptedModel(fail_at=11)            # past the analysts, before the decision
+    model = ScriptedModel(fail_at=10)            # past the analysts, before the decision
     graph = _graph(tmp_path, monkeypatch, model, checkpoint_enabled=True)
     with pytest.raises(RuntimeError, match="provider unavailable"):
         graph.propagate("NVDA", TRADE_DATE)
@@ -481,14 +486,14 @@ def test_agent_stats_cover_parallel_nodes_tools_and_reset(tmp_path, monkeypatch,
         assert row["status"] == "completed"
         assert row["duration_seconds"] >= 0
     market = rows["Market Analyst"]
-    assert market["llm_calls"] == 2
-    assert market["usage_missing"] == 2
+    assert market["llm_calls"] == 1
+    assert market["usage_missing"] == 1
     assert market["tools"] == {}
     assert market["data_accesses"] == {"market_price_history": 1}
     assert rows["Macro Analyst"]["tools"] == {}
     assert rows["Macro Analyst"]["llm_calls"] == 1
     assert rows["Macro Analyst"]["data_accesses"] == {
-        "get_macro_indicators": 6, "get_global_news": 1,
+        "get_macro_observations": 6, "get_global_news": 1,
     }
     fundamentals = rows["Fundamentals Analyst"]
     assert fundamentals["llm_calls"] == 1
@@ -498,8 +503,6 @@ def test_agent_stats_cover_parallel_nodes_tools_and_reset(tmp_path, monkeypatch,
         "get_income_statement": 1,
         "get_balance_sheet": 1,
         "get_cashflow": 1,
-        "get_estimate_revisions": 1,
-        "get_upcoming_earnings": 1,
         "get_company_guidance": 1,
         "get_analyst_price_targets": 1,
         "get_industry_pe": 1,
@@ -509,7 +512,7 @@ def test_agent_stats_cover_parallel_nodes_tools_and_reset(tmp_path, monkeypatch,
     assert news["llm_calls"] == 1
     assert news["tools"] == {}
     assert news["data_accesses"] == {
-        "get_news": 1, "get_global_news": 1, "get_insider_transactions": 1,
+        "get_news": 1, "get_insider_transactions": 1,
     }
     assert rows["Macro Analyst"]["data_outcomes"]["FRED cpi"] == "received"
     assert len(news["data_outcomes"]) == 4

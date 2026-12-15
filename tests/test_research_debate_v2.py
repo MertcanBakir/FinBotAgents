@@ -44,9 +44,12 @@ def test_empty_or_failed_call_fails(side, phase):
         create_researcher(llm, side, phase)(data)
 
 
-def test_manager_rejects_incomplete_debate():
-    with pytest.raises(ValueError, match="Incomplete"):
-        create_research_manager(Mock())({"company_of_interest": "NVDA", "investment_debate_state": {"bull_initial": "thesis"}})
+def test_manager_accepts_incomplete_debate_without_inventing_messages():
+    from tests.test_graph_end_to_end import ScriptedModel
+    result = create_research_manager(ScriptedModel())({"company_of_interest": "NVDA", "analysis_horizon": "medium_3m", "investment_debate_state": {"bull_initial": "thesis"}})
+    assert result["research_plan"]["recommendation"] == "Buy"
+    assert "thesis" in result["research_manager_context"]["debate_context"]
+    assert "Bear initial" not in result["research_manager_context"]["debate_context"]
 
 
 def test_parallel_stages_wait_for_both(tmp_path, monkeypatch, offline):

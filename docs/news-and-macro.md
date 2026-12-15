@@ -33,8 +33,8 @@ this label-only, time-balanced sample, not all users or the full stream.
 Insider sales are summarized in Python by person, role and explicitly supplied
 currency, with the latest transaction and recent-window records. Missing values
 are flagged; missing or blank currencies default to USD, while explicit currencies are preserved.
-The table includes a calculated share-weighted average price using only records
-with both a reported value and positive shares. Python renders this table directly,
+The table includes a calculated share-weighted average price using records
+with positive shares and a reported value or unit price. Python renders this table directly,
 without passing the sales rows or aggregates to the model. There is no coverage
 column or important-sales ranking. A partial-price average gets a small footnote
 marker; the method and limitations are a single sentence. When currency defaults
@@ -44,9 +44,43 @@ One model call generates news, social themes and new developments to watch using
 fixed section markers; Python inserts the numerical sections afterward. Verification
 warnings are brief labels and remaining coverage limits use one short note, rather
 than repeated paragraphs. The catalysts section must not recap news already covered.
-Exact duplicate transaction records are collapsed. Company and sector news are
-deduplicated together by canonical URL or publisher/title/date, keeping the
-richest copy. Distinct reporting about the same event remains available.
+Exact duplicate transaction records are collapsed. Company and sector news use
+one structured deduplication pass for the report and findings: canonical URL or
+publisher, normalized headline and publication day identify equivalent records.
+Different publication days and different known revision timestamps remain distinct.
+Matching URL and publisher/title keys are combined transitively, independent of
+record order, with alternate links and headlines retained.
+Source groups are preserved, and each group reports returned, duplicate and
+retained counts. Distinct reporting about the same event remains available.
+
+The analyst stores deterministic `news_key_findings` on the state. The local
+`key-findings --analysts news` command uses the same collection and calculations
+without a model call. Article metadata is extracted before rendering. Instrument
+and sector query origins remain distinct, and search coverage is unknown. A
+30-day request does not establish a 30-day historical archive. Sector search is
+skipped when classification is unavailable. Short-horizon social findings use
+the retrieved, deduplicated labeled pool; the report keeps its separate random
+sample. Insider windows are 30, 90 and 180 days, subject to provider availability
+and historical disclosure guards. Categories and event importance are not inferred
+from keywords. Findings are not yet sent to the research manager.
+
+Identity is resolved once and its structured fields are retained in graph state.
+The current sector and industry are not used for historical runs because they
+have no point-in-time vintage. Provider errors, missing credentials, unsupported
+sector queries, and historical disclosure restrictions have distinct failure
+reasons when the source supplies enough information to distinguish them.
+The findings record discarded invalid publication dates and known later revisions.
+An `available` source has returned usable evidence, but `coverage: unknown`
+does not imply an exhaustive archive. An incomplete fetch or missing insider
+amount or invalid insider transaction or filing dates makes the overall finding
+`partial`; if all candidate sales have invalid dates their count is null, not zero.
+An invalid filing date is counted only for windows containing its transaction;
+an invalid transaction date remains relevant to every window because its timing
+cannot be determined.
+Timestamps use UTC day boundaries; the configured 30-day lookback includes both
+endpoint dates. News lookbacks come from horizon configuration; the social lookback
+is configured separately. Different news windows are queried separately when a
+combined request could lose newer articles to a provider limit.
 
 The graph publishes `macro_report`, and the service section code is `macro`.
 Research agents consume the macro report and the combined news report.
