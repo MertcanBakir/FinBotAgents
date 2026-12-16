@@ -131,7 +131,7 @@ Run locally with PostgreSQL 17 binaries (or a disposable loopback service):
 
 ```sh
 python deploy/personal/migrate.py --directory deploy/migrations --validate
-python -m pytest -m integration tests/test_database_migrations_postgres.py
+python -m pytest -m integration tests/deployment/test_database_migrations_postgres.py
 ```
 
 `TEST_MIGRATION_DATABASE_URL` may point only to a disposable loopback PostgreSQL

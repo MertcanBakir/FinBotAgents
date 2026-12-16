@@ -18,17 +18,7 @@ APIProvider = Literal[
     "google",
     "xai",
     "deepseek",
-    "qwen",
-    "qwen-cn",
-    "glm",
-    "glm-cn",
-    "minimax",
-    "minimax-cn",
     "openrouter",
-    "mistral",
-    "kimi",
-    "groq",
-    "nvidia",
 ]
 
 

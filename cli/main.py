@@ -96,17 +96,19 @@ def _collect_key_findings(ticker, date, horizon, analysts):
 
     from cli.prompts import detect_asset_type
     from finbotagents.agents.analyst_support.collection import fetch_evidence
-    from finbotagents.agents.analyst_support.fundamentals import collect_fundamentals_evidence
-    from finbotagents.agents.analyst_support.fundamentals_findings import (
+    from finbotagents.agents.analyst_support.fundamentals.evidence import (
+        collect_fundamentals_evidence,
+    )
+    from finbotagents.agents.analyst_support.fundamentals.findings import (
         build_fundamentals_findings,
     )
-    from finbotagents.agents.analyst_support.macro_findings import (
+    from finbotagents.agents.analyst_support.macro.findings import (
         build_macro_findings,
         calculate_macro,
         collect_macro_evidence,
     )
-    from finbotagents.agents.analyst_support.market import run_market_findings
-    from finbotagents.agents.analyst_support.news_findings import (
+    from finbotagents.agents.analyst_support.market.findings import run_market_findings
+    from finbotagents.agents.analyst_support.news.findings import (
         build_news_findings,
         collect_news_evidence,
     )

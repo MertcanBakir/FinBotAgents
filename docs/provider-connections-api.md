@@ -36,15 +36,13 @@ The owner can also use their own API-key connections.
 `allowed_models` in trusted server settings is the model allowlist. Do not show
 all local CLI models as if they were enabled on this backend. Operators can
 configure any supported simple API-key provider: `openai`, `anthropic`, `google`,
-`xai`, `deepseek`, `qwen`, `qwen-cn`, `glm`, `glm-cn`, `minimax`, `minimax-cn`,
-`openrouter`, `mistral`, `kimi`, `groq`, `nvidia`. The user only supplies keys for
+`xai`, `deepseek`, `openrouter`. The user only supplies keys for
 providers they choose; one connection may serve both tiers.
 
 Models remain subject to the user's provider account access and API billing.
 API-key mode does not query a per-user model catalog or permit arbitrary model
 IDs/endpoints from the request. A server model allowlist is not proof of account
-entitlement. Azure, Bedrock and arbitrary OpenAI-compatible endpoints are
-outside this credential contract.
+entitlement. Custom endpoints are outside this credential contract.
 
 ## Create, list, verify, remove a connection
 

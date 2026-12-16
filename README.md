@@ -18,8 +18,9 @@ CLI, a headless service and an authenticated API with an asynchronous worker.
 
 An analysis specifies a date and a horizon: `short_1m`, `medium_3m` or
 `long_12m`. Research depth is configurable from one to five rounds. The final
-rating is `Buy`, `Hold` or `Sell` when a
-reliable rating cannot be determined. The trader's action is a separate field.
+rating is `Buy`, `Overweight`, `Hold`, `Underweight` or `Sell`; it is `REVIEW`
+when a reliable rating cannot be determined. The trader's action is a separate
+field: `Buy`, `Hold`, `Sell` or `None` when no action is available.
 
 Market analysis calculates technical indicators and price zones from verified
 price rows. Other analysts use financial statements, news and macroeconomic
@@ -40,6 +41,11 @@ source .venv/bin/activate
 python -m pip install -e '.[dev,backend]'
 cp .env.example .env
 ```
+
+Supported providers are OpenAI, ChatGPT (personal sign-in), Anthropic, Google,
+xAI, DeepSeek and OpenRouter. When switching providers, update the provider,
+model IDs and endpoint overrides for both tiers. Remove unsupported entries
+from hosted `allowed_models` before deploying.
 
 Configure your provider and any required data-source credentials privately using
 [`.env.example`](.env.example), then start an interactive analysis:
@@ -137,27 +143,46 @@ has no separate analyst content; the research view includes counterarguments and
 | [Analyst architecture](docs/analyst-architecture.md) | Analyst and support-module responsibilities |
 | [News and macro](docs/news-and-macro.md), [macro evidence](docs/macro-evidence.md) | Source collection and evidence handling |
 
+See the [documentation index](docs/README.md) for guides and operational references, including [analyst presentation contracts](docs/analyst-architecture.md#research-manager-presentation-contracts).
+
 ## Repository map
 
 | Path | Responsibility |
 | --- | --- |
-| `cli/` | Interactive commands, prompts, display and reports |
-| `finbotagents/agents/` | Analysts, researchers, managers, trader and output schemas |
+| `cli/` | Commands, model and provider selection, validation and display |
+| `finbotagents/agents/analysts/` | Analyst graph nodes and model orchestration |
+| `finbotagents/agents/analyst_support/` | Shared collection and fundamentals, market, macro and news support packages |
+| `finbotagents/agents/analyst_support/{fundamentals,market,macro,news}/` | Domain evidence, calculations, findings and rendering |
+| `finbotagents/agents/` | Researchers, managers, trader and output schemas |
 | `finbotagents/graph/` | Graph construction, execution state and checkpoints |
 | `finbotagents/dataflows/` | Data providers, routing, dates, symbols and caching |
 | `finbotagents/technical_analysis/` | Indicators and price-zone calculations |
 | `finbotagents/llm_clients/` | Model providers and credentials |
 | `finbotagents/memory/` | Local decision log, settlement and reflection |
 | `finbotagents/service/` | Headless engine, contracts and hosted backend |
+| `finbotagents/service/backend/repositories/` | Provider, catalog and decision-memory persistence |
 | `finbotagents/backtest.py`, `finbotagents/portfolio.py` | Backtesting and portfolio context |
-| `tests/`, `examples/`, `docs/` | Verification, examples and reference guides |
+| `tests/`, `tests/support/` | Offline tests and shared fixtures |
+| `examples/`, `docs/` | Examples and reference guides |
 | `deploy/` | Database migrations and deployment tooling |
 
 ## Development and operations
 
+Keep analyst orchestration in `finbotagents/agents/analysts/` and deterministic
+evidence processing in `finbotagents/agents/analyst_support/`. Register new
+analysts in the graph and CLI. Add data providers under
+`finbotagents/dataflows/vendors/` and configure their routing and fallback rules.
+
+Place offline tests in the matching directory under `tests/`. Check that changes
+preserve public interfaces, financial calculations, point-in-time behavior,
+prompts, serialized state and migration behavior. Mark tests requiring external
+services with `integration` and run them in an isolated environment.
+
 ```sh
 python -m pytest
 ruff check .
+python -m compileall -q finbotagents cli
+python -m pytest --collect-only -q -m integration
 ```
 
 The default test selection excludes integration tests that require external

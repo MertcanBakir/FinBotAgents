@@ -41,14 +41,6 @@ def create_llm_client(
         from .google_client import GoogleClient
         return GoogleClient(model, base_url, **kwargs)
 
-    if provider_lower == "azure":
-        from .azure_client import AzureOpenAIClient
-        return AzureOpenAIClient(model, base_url, **kwargs)
-
-    if provider_lower == "bedrock":
-        from .bedrock_client import BedrockClient
-        return BedrockClient(model, base_url, **kwargs)
-
     from .openai_client import OpenAIClient, is_openai_compatible
     if is_openai_compatible(provider_lower):
         return OpenAIClient(model, base_url, provider=provider_lower, **kwargs)

@@ -158,8 +158,8 @@ jobs:
           mkdir -p test-results
           python deploy/personal/migrate.py --directory deploy/migrations --validate
           python -m coverage run -m pytest -m integration -q \
-            tests/test_database_migrations_postgres.py tests/test_provider_connections_postgres.py \
-            tests/test_hosted_backend_postgres.py --junitxml=test-results/junit-migrations.xml
+            tests/deployment/test_database_migrations_postgres.py tests/deployment/test_provider_connections_postgres.py \
+            tests/deployment/test_hosted_backend_postgres.py --junitxml=test-results/junit-migrations.xml
       - name: Upload PostgreSQL coverage data
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

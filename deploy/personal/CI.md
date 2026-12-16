@@ -89,7 +89,7 @@ To also exercise the full canonical FinBot migration chain and FinBot-specific
 portfolio and RPC contracts, run locally with a FinBot checkout:
 
 ```sh
-FINBOT_ROOT=/path/to/FinBot python -m pytest -m integration tests/test_hosted_backend_postgres.py
+FINBOT_ROOT=/path/to/FinBot python -m pytest -m integration tests/deployment/test_hosted_backend_postgres.py
 ```
 
 The FinBot-only cases are skipped in public CI. CI supplies a disposable

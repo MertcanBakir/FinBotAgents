@@ -74,9 +74,7 @@ def sanitize(prefs: dict, asset_type) -> dict:
         kept["analysts"] = [a.value for a in allowed]
 
     provider = prefs.get("llm_provider")
-    # Region-specific providers (qwen-cn) are picked in a second prompt, so the
-    # base key is what the provider menu matches.
-    base = (provider or "").split("-cn")[0]
+    base = provider if isinstance(provider, str) else None
     if base and base in {key for _, key, _ in _llm_provider_table()}:
         kept["llm_provider"] = provider
         if isinstance(prefs.get("backend_url"), str) and prefs["backend_url"]:
