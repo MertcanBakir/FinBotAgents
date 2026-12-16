@@ -2,10 +2,8 @@
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from finbotagents.agents.analyst_support.market import (
-    collect_market_evidence,
-    market_findings_from_evidence,
-)
+from finbotagents.agents.analyst_support.market.evidence import collect_market_evidence
+from finbotagents.agents.analyst_support.market.findings import market_findings_from_evidence
 from finbotagents.agents.context import get_instrument_context_from_state, get_language_instruction
 from finbotagents.dataflows.config import get_config
 from finbotagents.horizons import HORIZON_CONFIG, horizon_context, parse_analysis_horizon

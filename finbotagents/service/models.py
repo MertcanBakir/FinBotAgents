@@ -14,8 +14,7 @@ from finbotagents.horizons import AnalysisHorizon
 Analyst = Literal["market", "macro", "news", "fundamentals"]
 Rating = Literal["Buy", "Overweight", "Hold", "Underweight", "Sell", "REVIEW"]
 Provider = Literal[
-    "chatgpt", "openai", "anthropic", "google", "xai", "deepseek", "qwen", "qwen-cn",
-    "glm", "glm-cn", "minimax", "minimax-cn", "openrouter", "mistral", "kimi", "groq", "nvidia",
+    "chatgpt", "openai", "anthropic", "google", "xai", "deepseek", "openrouter",
 ]
 
 

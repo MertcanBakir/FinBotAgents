@@ -2,7 +2,7 @@
 
 Macro remains a single model invocation. Six FRED series and relevant global
 headlines are collected before invocation. Supporting logic lives in
-`agents/analyst_support/macro.py`, outside the analyst entry point.
+`agents/analyst_support/macro/evidence.py`, outside the analyst entry point.
 
 | Series | Short horizon | Medium horizon | Long horizon |
 | --- | --- | --- | --- |

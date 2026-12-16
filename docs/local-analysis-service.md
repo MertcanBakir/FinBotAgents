@@ -86,7 +86,7 @@ them private. The hosted backend has its own PostgreSQL memory and evaluator.
 ## Testing and containers
 
 ```sh
-python -m pytest -q tests/test_analysis_service.py
+python -m pytest -q tests/service/test_analysis_service.py
 ```
 
 Tests use isolated temporary storage and fake graph/provider boundaries. The

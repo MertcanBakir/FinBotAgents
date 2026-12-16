@@ -4,8 +4,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from finbotagents.agents.analyst_support.collection import (
     format_evidence,
 )
-from finbotagents.agents.analyst_support.macro import macro_news_only
-from finbotagents.agents.analyst_support.macro_findings import (
+from finbotagents.agents.analyst_support.macro.evidence import macro_news_only
+from finbotagents.agents.analyst_support.macro.findings import (
     build_macro_findings,
     calculate_macro,
     collect_macro_evidence,

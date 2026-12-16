@@ -7,13 +7,13 @@ from finbotagents.agents.analyst_support.collection import (
     fetch_evidence,
     format_evidence,
 )
-from finbotagents.agents.analyst_support.news_findings import (
+from finbotagents.agents.analyst_support.news.findings import (
     build_news_findings,
     collect_news_evidence,
     prepare_news_records,
     render_news_records,
 )
-from finbotagents.agents.analyst_support.news_render import (
+from finbotagents.agents.analyst_support.news.rendering import (
     compose_news_report,
     insider_table,
     social_sample_line,

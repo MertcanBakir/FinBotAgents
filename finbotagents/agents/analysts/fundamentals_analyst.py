@@ -3,11 +3,11 @@ import logging
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from finbotagents.agents.analyst_support.fundamentals import (
+from finbotagents.agents.analyst_support.fundamentals.evidence import (
     collect_fundamentals_evidence,
     limit_statement_history,
 )
-from finbotagents.agents.analyst_support.fundamentals_findings import build_fundamentals_findings
+from finbotagents.agents.analyst_support.fundamentals.findings import build_fundamentals_findings
 from finbotagents.agents.context import get_instrument_context_from_state, get_language_instruction
 from finbotagents.agents.structured import NO_EXTERNAL_TOOLS
 from finbotagents.agents.tools import (

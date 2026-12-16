@@ -1,0 +1,184 @@
+"""Agents on the schema-only structured-output path must not invite tool calls (#1130).
+
+`with_structured_output` binds exactly one tool (the schema). A prompt that
+primes tool use makes models emit an unknown `web_search` call, which discards
+the structured attempt and forces a free-text retry — an extra LLM round trip
+and the loss of typed output.
+
+These assert the constraint reaches the *rendered* prompt each agent actually
+sends, not merely that the constant is referenced in the module.
+"""
+from __future__ import annotations
+
+from unittest.mock import MagicMock
+
+import pytest
+
+from finbotagents.agents.structured import NO_EXTERNAL_TOOLS
+
+
+def _capturing_llm(captured: dict, result):
+    """LLM whose structured binding records the prompt it was handed."""
+    structured = MagicMock()
+    structured.invoke.side_effect = lambda prompt: (
+        captured.__setitem__("prompt", prompt) or result
+    )
+    llm = MagicMock()
+    llm.with_structured_output.return_value = structured
+    return llm
+
+
+def _prompt_text(prompt) -> str:
+    """Flatten a captured prompt (str, message list, or objects) to text."""
+    if isinstance(prompt, str):
+        return prompt
+    parts = []
+    for m in prompt:
+        parts.append(m.get("content", "") if isinstance(m, dict) else getattr(m, "content", ""))
+    return "\n".join(str(p) for p in parts)
+
+
+
+
+
+
+
+
+
+
+@pytest.mark.unit
+def test_fundamentals_prefetches_all_sources_once_and_writes_one_report(monkeypatch):
+    from langchain_core.messages import AIMessage
+
+    import finbotagents.agents.analysts.fundamentals_analyst as fundamentals
+    from finbotagents.agents import tools
+    from finbotagents.dataflows.config import run_config
+
+    ticker, date = "NVDA", "2026-01-15"
+    expected = [
+        ("get_fundamentals", (ticker, date)),
+        ("get_income_statement", (ticker, "quarterly", date)),
+        ("get_balance_sheet", (ticker, "quarterly", date)),
+        ("get_cashflow", (ticker, "quarterly", date)),
+        ("get_company_guidance", (ticker, date)),
+        ("get_analyst_price_targets", (ticker, date)),
+        ("get_industry_pe", (ticker, date)),
+        ("get_company_pe_history", (ticker, date)),
+    ]
+    calls = []
+
+    def fetch(method, *args):
+        calls.append((method, args))
+        if method == "get_balance_sheet":
+            raise RuntimeError("vendor failed")
+        if method == "get_fundamentals":
+            return "PE Ratio (TTM): 21.01\nForward PE: 10.49"
+        if method == "get_industry_pe":
+            return {"median_trailing_pe": 46.53, "company_trailing_pe": 21.01,
+                    "company_vs_peer_median_pct": -54.85}
+        if method == "get_company_pe_history":
+            return {"mean_trailing_pe": 46.77, "company_trailing_pe": 21.96,
+                    "company_vs_history_mean_pct": -53.04}
+        if method == "get_company_guidance":
+            return {"guidance": [{"fiscal_period": "FY2026-Q4", "period_type": "quarter",
+                                  "period_ends": ["2026-01-31"], "metric": "revenue",
+                                  "currency": "USD", "low": 98, "high": 102}]}
+        return f"{method} first row\n{method} last row"
+
+    def write_report(messages):
+        assert calls == expected
+        return AIMessage(content="### Şirket Özeti ve Değerleme\nRapor.")
+
+    monkeypatch.setattr(tools, "route_to_vendor", fetch)
+    llm = MagicMock()
+    llm.invoke.side_effect = write_report
+    with run_config({"output_language": "Turkish"}):
+        state = fundamentals.create_fundamentals_analyst(llm)({
+            "company_of_interest": ticker,
+            "trade_date": date,
+        })
+
+    llm.invoke.assert_called_once()
+    llm.bind_tools.assert_not_called()
+    system, data = llm.invoke.call_args.args[0]
+    assert NO_EXTERNAL_TOOLS in system.content
+    assert "six level-three headings" in system.content
+    assert "Turkish" in system.content
+    assert date in data.content and ticker in data.content
+    for method, _ in expected:
+        if method in {"get_fundamentals", "get_company_guidance",
+                      "get_industry_pe", "get_company_pe_history"}:
+            continue
+        body = ("Data could not be retrieved." if method == "get_balance_sheet"
+                else f"{method} first row\n{method} last row")
+        assert f"### {method}\n{body}" in data.content
+    assert "### get_company_guidance\n" in data.content
+    assert "### get_valuation_benchmarks\n" in data.content
+    assert "Insider Sales in the Last Year" not in system.content
+    assert "PE Ratio (TTM): 21.01" in data.content
+    assert '"company_vs_peer_median_pct": -54.85' in data.content
+    assert '"company_vs_history_mean_pct": -55.08' in data.content
+    assert "21.96" not in data.content
+    assert '"metric": "revenue"' in data.content
+    assert state["fundamentals_report"] == "### Şirket Özeti ve Değerleme\nRapor."
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("source", "expected"), [
+    (
+        "# Insider Transactions data for NVDA\nStart Date,Text\n2026-01-14,Stock Gift at price 0\n",
+        "No sales found in the provider's available records.",
+    ),
+    (
+        '{"data":[{"transaction_date":"2026-01-14","acquisition_or_disposal":"D"}]}',
+        "Sales could not be verified from the provider's available data.",
+    ),
+    ("DATA_UNAVAILABLE: provider unavailable", "DATA_UNAVAILABLE: provider unavailable"),
+])
+def test_news_insider_sales_distinguishes_empty_and_unavailable(source, expected):
+    from finbotagents.agents.analyst_support.news.insider_sales import prepare_insider_sales
+
+    assert prepare_insider_sales(source, "2026-01-15").endswith(expected)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("horizon", "keeps_year_ago"), [
+    ("short_1m", False), ("medium_3m", True), ("long_12m", True),
+])
+def test_fundamentals_limits_sec_statement_history_by_horizon(monkeypatch, horizon, keeps_year_ago):
+    from langchain_core.messages import AIMessage
+
+    from finbotagents.agents import tools
+    from finbotagents.agents.analysts.fundamentals_analyst import create_fundamentals_analyst
+
+    header = "# SEC EDGAR facts filed on or before 2026-11-13, at the values filed then"
+    statement = (
+        f"# Statement, USD in millions\n{header}\n\nPeriod,Value\n"
+        "2025-06-25,10\n2025-06-26,20\n2025-07-27 (6 months),30\n"
+        "2025-12-25,40\n2025-12-26,50\n2026-07-26 (6 months),60\n"
+    )
+    methods = {"get_income_statement", "get_balance_sheet", "get_cashflow"}
+    monkeypatch.setattr(tools, "route_to_vendor",
+                        lambda method, *_: statement if method in methods else "Other data")
+    llm = MagicMock()
+    llm.invoke.return_value = AIMessage(content="Report.")
+    create_fundamentals_analyst(llm)({
+        "company_of_interest": "NVDA", "trade_date": "2026-11-13", "analysis_horizon": horizon,
+    })
+
+    llm.invoke.assert_called_once()
+    _, evidence = llm.invoke.call_args.args[0]
+    assert evidence.content.count(header) == 3
+    assert evidence.content.count("2026-07-26 (6 months),60") == 3
+    assert evidence.content.count("2025-12-26,50") == 3
+    assert evidence.content.count("2025-07-27 (6 months),30") == (3 if keeps_year_ago else 0)
+    assert evidence.content.count("2025-06-26,20") == (3 if keeps_year_ago else 0)
+    assert "2025-06-25,10" not in evidence.content
+
+
+@pytest.mark.unit
+def test_constraint_text_is_unambiguous():
+    assert "do not call external tools" in NO_EXTERNAL_TOOLS.lower()
+    # No template braces: it is embedded in ChatPromptTemplate strings, where
+    # braces would be parsed as input variables.
+    assert "{" not in NO_EXTERNAL_TOOLS and "}" not in NO_EXTERNAL_TOOLS

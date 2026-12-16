@@ -15,11 +15,8 @@ from cli.prefs import load_last_run, sanitize, save_last_run
 from cli.prompts import (
     ask_anthropic_effort,
     ask_gemini_thinking_config,
-    ask_glm_region,
-    ask_minimax_region,
     ask_openai_reasoning_effort,
     ask_output_language,
-    ask_qwen_region,
     detect_asset_type,
     ensure_api_key,
     ensure_signed_in,
@@ -28,7 +25,6 @@ from cli.prompts import (
     parse_analysis_date,
     parse_analysts,
     parse_ticker,
-    prompt_openai_compatible_url,
     resolve_backend_url,
     select_analysts,
     select_deep_thinking_agent,
@@ -38,6 +34,7 @@ from cli.prompts import (
 )
 from finbotagents.default_config import DEFAULT_CONFIG, brand_env
 from finbotagents.horizons import HORIZON_LABELS, parse_analysis_horizon
+from finbotagents.llm_clients.api_key_env import PROVIDER_API_KEY_ENV
 from finbotagents.llm_clients.factory import REASONING_EFFORT_PROVIDERS
 from finbotagents.llm_clients.openai_client import check_endpoint
 
@@ -80,8 +77,14 @@ def _check_tier_providers(main_provider: str, backend_url: str | None = None) ->
     else has been paid for; a provider no tier uses needs no key.
     """
     used = []
+    if main_provider.lower() not in PROVIDER_API_KEY_ENV:
+        console.print(f"Unsupported LLM provider: {main_provider}", markup=False)
+        raise typer.Exit(code=1)
     for tier in ("quick", "deep"):
         provider = (DEFAULT_CONFIG.get(f"{tier}_think_provider") or main_provider).lower()
+        if provider not in PROVIDER_API_KEY_ENV:
+            console.print(f"Unsupported {tier} LLM provider: {provider}", markup=False)
+            raise typer.Exit(code=1)
         on_main = provider == main_provider.lower()
         if not on_main:
             variable = f"FINBOTAGENTS_{tier.upper()}_THINK_LLM"
@@ -261,28 +264,11 @@ def _prompt_selections(prefs, flags):
         )
         selected_llm_provider, backend_url = select_llm_provider(prefs.get("llm_provider"))
 
-        # Providers with regional endpoints prompt for the region as a secondary
-        # step so the main dropdown stays clean (mainland China and international
-        # accounts cannot share API keys).
-        if selected_llm_provider == "qwen":
-            selected_llm_provider, backend_url = ask_qwen_region()
-        elif selected_llm_provider == "minimax":
-            selected_llm_provider, backend_url = ask_minimax_region()
-        elif selected_llm_provider == "glm":
-            selected_llm_provider, backend_url = ask_glm_region()
-
         # Honor an explicit env backend URL even when the provider was chosen
         # interactively, so it isn't overwritten by the menu default (#978).
         backend_url = resolve_backend_url(
             selected_llm_provider, backend_url, env_url=DEFAULT_CONFIG["backend_url"]
         )
-
-        # The generic OpenAI-compatible endpoint has no default; ask for it if
-        # neither the menu nor the environment supplied one.
-        if selected_llm_provider == "openai_compatible" and not backend_url:
-            remembered_url = (prefs.get("backend_url")
-                              if prefs.get("llm_provider") == selected_llm_provider else None)
-            backend_url = prompt_openai_compatible_url(remembered_url)
 
     _check_tier_providers(selected_llm_provider, backend_url)
 

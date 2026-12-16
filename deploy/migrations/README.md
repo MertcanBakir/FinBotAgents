@@ -55,7 +55,7 @@ The `analysis-reports` bucket must remain private.
 The canonical FinBot integration cases can be run with a full FinBot checkout:
 
 ```sh
-FINBOT_ROOT=/absolute/path/to/FinBot python -m pytest -q -m integration tests/test_hosted_backend_postgres.py
+FINBOT_ROOT=/absolute/path/to/FinBot python -m pytest -q -m integration tests/deployment/test_hosted_backend_postgres.py
 ```
 
 It creates an ephemeral local database and uses the canonical FinBot migration

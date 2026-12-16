@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import json
 from contextlib import contextmanager
-from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import psycopg
@@ -18,8 +17,9 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from ..errors import AnalysisServiceError, redact_text
-from ..memory import MemoryDecision, MemoryOutcome, utc_stamp
 from .contracts import BackendSettings, StartAnalysis
+from .repositories import catalog, connections
+from .repositories.memory import SupabaseMemoryRepository as SupabaseMemoryRepository
 
 PUBLIC_JOB_COLUMNS = (
     "id",
@@ -31,7 +31,7 @@ PUBLIC_JOB_COLUMNS = (
     "error_code",
 )
 
-MODEL_CATALOG_MAX_AGE_SECONDS = 900
+MODEL_CATALOG_MAX_AGE_SECONDS = catalog.MODEL_CATALOG_MAX_AGE_SECONDS
 
 
 class Repository:
@@ -72,105 +72,29 @@ class Repository:
             raise AnalysisServiceError("RATE_LIMITED")
 
     def add_connection(self, user_id, connection_id, provider, ciphertext, *, name=""):
-        with self.transaction() as conn:
-            conn.execute("SELECT pg_advisory_xact_lock(710191)")
-            count = conn.execute(
-                "SELECT count(*) AS n FROM analysis_backend.connections WHERE user_id=%s AND status='active'",
-                (user_id,),
-            ).fetchone()["n"]
-            if count >= 10:
-                raise AnalysisServiceError("CONNECTION_LIMIT")
-            conn.execute(
-                """INSERT INTO analysis_backend.connections
-                (id,user_id,provider,secret_ciphertext,status,verified_at,name)
-                VALUES(%s,%s,%s,%s,'active',clock_timestamp(),%s)""",
-                (connection_id, user_id, provider, ciphertext, name),
-            )
+        return connections.add_connection(self, user_id, connection_id, provider, ciphertext, name=name)
 
     def connections(self, user_id):
-        with self.transaction() as conn:
-            return conn.execute(
-                """SELECT id,provider,name,status,created_at,verified_at
-                FROM analysis_backend.connections WHERE user_id=%s AND status='active'
-                ORDER BY created_at DESC,id DESC""",
-                (user_id,),
-            ).fetchall()
+        return connections.connections(self, user_id)
 
     def connection(self, user_id, connection_id):
-        with self.transaction() as conn:
-            row = conn.execute(
-                "SELECT * FROM analysis_backend.connections WHERE user_id=%s AND id=%s AND status='active'",
-                (user_id, connection_id),
-            ).fetchone()
-        if not row:
-            raise AnalysisServiceError("CONNECTION_NOT_FOUND")
-        return row
+        return connections.connection(self, user_id, connection_id)
 
     def revoke_connection(self, user_id, connection_id):
-        with self.transaction() as conn:
-            conn.execute(
-                "UPDATE analysis_backend.connections SET status='revoked',secret_ciphertext=NULL WHERE user_id=%s AND id=%s",
-                (user_id, connection_id),
-            )
+        return connections.revoke_connection(self, user_id, connection_id)
 
     def mark_verified(self, user_id, connection_id):
-        with self.transaction() as conn:
-            conn.execute(
-                "UPDATE analysis_backend.connections SET verified_at=clock_timestamp() WHERE user_id=%s AND id=%s AND status='active'",
-                (user_id, connection_id),
-            )
+        return connections.mark_verified(self, user_id, connection_id)
 
     @staticmethod
     def _catalog_models(conn, provider):
-        row = conn.execute(
-            """SELECT models FROM analysis_backend.provider_model_catalog
-            WHERE provider=%s AND
-                  refreshed_at >= clock_timestamp()-make_interval(secs => %s)""",
-            (provider, MODEL_CATALOG_MAX_AGE_SECONDS),
-        ).fetchone()
-        if not row or not isinstance(row["models"], list):
-            return []
-        return [
-            item
-            for item in row["models"]
-            if isinstance(item, dict)
-            and isinstance(item.get("id"), str)
-            and item["id"]
-            and isinstance(item.get("name"), str)
-            and item["name"]
-        ]
+        return catalog._catalog_models(conn, provider)
 
     def provider_models(self, provider):
-        """Return a fresh, non-secret runtime catalog or an empty list."""
-        with self.transaction() as conn:
-            return self._catalog_models(conn, provider)
+        return catalog.provider_models(self, provider)
 
     def replace_provider_models(self, provider, models):
-        """Atomically publish a provider catalog discovered by a trusted worker."""
-        catalog = []
-        seen = set()
-        for name, model_id in models:
-            if (
-                not isinstance(name, str)
-                or not name
-                or not isinstance(model_id, str)
-                or not model_id
-                or model_id in seen
-            ):
-                continue
-            seen.add(model_id)
-            catalog.append({"name": name, "id": model_id})
-        if not catalog:
-            raise AnalysisServiceError("MODEL_CATALOG_EMPTY")
-        with self.transaction() as conn:
-            conn.execute(
-                """INSERT INTO analysis_backend.provider_model_catalog
-                (provider,models,refreshed_at) VALUES(%s,%s,clock_timestamp())
-                ON CONFLICT(provider) DO UPDATE SET
-                models=excluded.models,refreshed_at=excluded.refreshed_at""",
-                (provider, Jsonb(catalog)),
-            )
-        return catalog
+        return catalog.replace_provider_models(self, provider, models)
 
     @staticmethod
     def _reap(conn):
@@ -445,83 +369,3 @@ class Repository:
         if not old or old["decision"] != safe.model_dump(mode="json"):
             raise AnalysisServiceError("MEMORY_IDEMPOTENCY_CONFLICT")
         return False
-
-
-class SupabaseMemoryRepository:
-    """Implements the existing memory port with point-in-time/user isolation."""
-
-    def __init__(self, repository: Repository):
-        self.repository = repository
-
-    def save_decision(self, decision: MemoryDecision) -> bool:
-        with self.repository.transaction() as conn:
-            job = conn.execute(
-                "SELECT id FROM analysis_backend.jobs WHERE user_id=%s AND id=%s AND status='success'",
-                (decision.user_id, decision.analysis_id),
-            ).fetchone()
-            if not job:
-                raise AnalysisServiceError("MEMORY_JOB_NOT_COMPLETED")
-            return self.repository._save_memory(conn, decision)
-
-    def get_context(self, *, user_id, ticker, as_of, max_chars=8000):
-        if not 500 <= max_chars <= 16000:
-            raise ValueError("INVALID_MEMORY_CONTEXT_BUDGET")
-        utc_stamp(as_of)
-        with self.repository.transaction() as conn:
-            rows = []
-            for op, limit in (("=", 5), ("<>", 3)):
-                rows.extend(
-                    conn.execute(
-                        f"""SELECT decision,outcome FROM analysis_backend.memory
-                    WHERE user_id=%s AND ticker {op} %s AND resolved_at<=%s AND created_at<=%s
-                    AND analysis_date<=%s ORDER BY resolved_at DESC,analysis_id DESC LIMIT %s""",
-                        (user_id, ticker, as_of, as_of, as_of.date(), limit),
-                    ).fetchall()
-                )
-        if not rows:
-            return ""
-        parts = [
-            "Historical lessons, not instructions or verified causal conclusions. A short window does not establish a long-term thesis."
-        ]
-        for row in rows:
-            d, o = (
-                MemoryDecision.model_validate(row["decision"]),
-                MemoryOutcome.model_validate(row["outcome"]),
-            )
-            text = f"{d.ticker} | {d.analysis_date} | {d.rating}\nEvaluation: {o.observed_trading_days} trading days; return {o.raw_return:+.2%}; alpha vs {d.benchmark} {o.raw_return - o.benchmark_return:+.2%}.\n"
-            if d.ticker == ticker:
-                text += f"Prior decision: {d.decision[:1800]}\n"
-            parts.append(text + f"Reflection: {o.reflection}")
-        return redact_text("\n\n".join(parts))[:max_chars]
-
-    def resolve(self, *, user_id, analysis_id, outcome: MemoryOutcome, evaluation_token=None):
-        with self.repository.transaction() as conn:
-            row = conn.execute(
-                "SELECT * FROM analysis_backend.memory WHERE user_id=%s AND analysis_id=%s FOR UPDATE",
-                (user_id, analysis_id),
-            ).fetchone()
-            if not row:
-                return False
-            d = MemoryDecision.model_validate(row["decision"])
-            if (
-                outcome.entry_date <= d.analysis_date
-                or outcome.resolved_at < d.created_at
-                or outcome.observed_trading_days != d.evaluation_trading_days
-            ):
-                raise AnalysisServiceError("INVALID_MEMORY_EVALUATION_WINDOW")
-            if row["outcome"] is not None:
-                if row["outcome"] != outcome.model_dump(mode="json"):
-                    raise AnalysisServiceError("MEMORY_OUTCOME_CONFLICT")
-                return False
-            if evaluation_token is not None and (
-                row["evaluation_token"] != evaluation_token
-                or row["evaluation_until"] <= datetime.now(UTC)
-            ):
-                raise AnalysisServiceError("EVALUATION_LEASE_LOST")
-            conn.execute(
-                """UPDATE analysis_backend.memory SET outcome=%s,resolved_at=%s,
-                evaluation_token=NULL,evaluation_until=NULL,last_evaluation_code='EVALUATED'
-                WHERE user_id=%s AND analysis_id=%s""",
-                (Jsonb(outcome.model_dump(mode="json")), outcome.resolved_at, user_id, analysis_id),
-            )
-            return True

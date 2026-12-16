@@ -145,23 +145,12 @@ def create_app(*, repository, authenticator, vault, probe, storage, dispatcher: 
                     }
                 )
         personal = repository.settings.personal_chatgpt_enabled and user_id == repository.settings.personal_user_id
-        return {
-            "providers": providers,
-            "unavailable": {
-                **(
-                    {"chatgpt": "MODEL_CATALOG_UNAVAILABLE"}
-                    if personal and not chatgpt_models
-                    else (
-                        {}
-                        if personal
-                        else {"chatgpt": "PERSONAL_OWNER_ONLY"}
-                    )
-                ),
-                "openai_compatible": "CUSTOM_ENDPOINTS_DISABLED",
-                "azure": "HOSTED_ENDPOINT_NOT_CONFIGURED",
-                "bedrock": "PER_USER_IAM_NOT_CONFIGURED",
-            },
-        }
+        unavailable = {}
+        if not personal:
+            unavailable["chatgpt"] = "PERSONAL_OWNER_ONLY"
+        elif not chatgpt_models:
+            unavailable["chatgpt"] = "MODEL_CATALOG_UNAVAILABLE"
+        return {"providers": providers, "unavailable": unavailable}
 
     @app.get("/v1/connections")
     def connections(user_id: User):
