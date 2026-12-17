@@ -9,7 +9,9 @@ from finbotagents.dataflows.date_window import get_current_date
 from finbotagents.dataflows.errors import VendorUnavailableError
 from finbotagents.dataflows.symbols import normalize_symbol, safe_ticker_component
 from finbotagents.dataflows.vendors.yahoo.common import yf_retry
-from finbotagents.dataflows.vendors.yahoo.fundamentals import _MAIN_UNIT
+from finbotagents.dataflows.vendors.yahoo.fundamentals import (
+    _MAIN_UNIT, profile_capture, recent_identity_profile, record_profile_reuse,
+)
 
 
 def _number(value):
@@ -33,13 +35,25 @@ def _observation(ticker, as_of_date, _name, fetch):
 
 def get_analyst_price_targets(ticker, as_of_date=None):
     def fetch(symbol, _day):
-        ticker = yf.Ticker(symbol)
-        raw = yf_retry(ticker.get_analyst_price_targets) or {}
+        profile = recent_identity_profile(symbol, _day)
+        raw = {
+            "current": profile.get("currentPrice"), "currency": profile.get("currency"),
+            **{key: profile.get(f"target{key.title()}Price") for key in ("low", "high", "mean", "median")},
+        }
+        if (raw["currency"] and all((_number(raw[k]) or 0) > 0
+                                    for k in ("current", "low", "high", "mean", "median"))
+                and raw["low"] <= raw["median"] <= raw["high"]
+                and raw["low"] <= raw["mean"] <= raw["high"]):
+            record_profile_reuse(_day)
+        else:
+            raw = yf_retry(lambda: yf.Ticker(symbol).get_analyst_price_targets()) or {}
         targets = {key: _number(raw.get(key)) for key in ("current", "low", "high", "mean", "median")}
         if not any(targets[key] is not None for key in ("low", "high", "mean", "median")):
             return {}
         try:
-            currency = (yf_retry(ticker.get_info) or {}).get("currency")
+            currency = raw.get("currency") or profile.get("currency")
+            if not currency and profile_capture.get() is None:
+                currency = (yf_retry(lambda: yf.Ticker(symbol).get_info()) or {}).get("currency")
         except VendorUnavailableError:
             currency = None
         targets["quote_currency"] = currency

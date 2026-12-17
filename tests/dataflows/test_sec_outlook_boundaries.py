@@ -346,3 +346,33 @@ def test_fcf_table_captures_precise_values_for_both_verified_years():
         date(2026, 9, 3),
     )
     assert "reported_fcf" not in restricted
+
+
+def test_quarter_year_guidance_heading_ignores_prior_year_comparison():
+    blocks = ["Financial Guidance", "Fourth Quarter 2026 Guidance",
+              "•Net sales are expected to be between $240.0 billion and $247.0 billion, compared with fourth quarter 2025."]
+    row, = sec_outlook._guidance(blocks, "release", "2026-10-29")
+    assert (row["fiscal_period"], row["low"], row["high"]) == ("FY2026-Q4", 240e9, 247e9)
+    assert sec_outlook._period("Growth compared with fourth quarter 2025") is None
+
+
+def test_fiscal_outlook_distinguishes_year_quarter_adjustments_and_bookings():
+    def table(period, revenue, eps):
+        return f"""<table><tr><td colspan="6">{period}</td></tr>
+        <tr><td>$ in millions except for per share amounts</td><td></td><td>Outlook (b)</td><td>Adjustments</td></tr>
+        <tr><td>GAAP</td></tr>
+        <tr><td>Total net revenue</td><td></td><td>{revenue}</td><td>$80</td></tr>
+        <tr><td>Diluted net income per share</td><td></td><td>{eps}</td></tr>
+        <tr><td>Non-GAAP</td></tr><tr><td>Net Bookings</td><td>$10 to $20</td></tr></table>"""
+    year = table("Fiscal Year Ending March 31, 2027", "$7,980 to $8,180", "$0.57 to $0.75")
+    quarter = table("Three Months Ending December 31, 2026", "$3,270 to $3,420", "$1.30 to $1.44")
+    rows = sec_outlook._table_guidance(year + quarter, "release", "2026-11-09")
+    assert [(r["fiscal_period"], r["metric"], r["low"], r["high"]) for r in rows] == [
+        ("FY2027", "revenue", 7980e6, 8180e6), ("FY2027", "eps", .57, .75),
+        ("FY2027-Q3", "revenue", 3270e6, 3420e6), ("FY2027-Q3", "eps", 1.30, 1.44)]
+    assert rows[-1]["period_ends"] == ["2026-12-31"]
+    assert rows[-1]["basis"] == "gaap"
+    shifted = year.replace("$7,980 to $8,180", "").replace("$80", "$8 to $9")
+    assert [r["metric"] for r in sec_outlook._table_guidance(shifted, "release", "2026-11-09")] == ["eps"]
+    assert sec_outlook._table_guidance(quarter, "release", "2026-11-09") == []
+    assert sec_outlook._table_guidance(year.replace("Outlook", "Actual"), "release", "2026-11-09") == []

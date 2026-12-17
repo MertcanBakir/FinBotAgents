@@ -86,7 +86,7 @@ def test_fundamentals_prefetches_all_sources_once_and_writes_one_report(monkeypa
         return f"{method} first row\n{method} last row"
 
     def write_report(messages):
-        assert calls == expected
+        assert sorted(calls) == sorted(expected)
         return AIMessage(content="### Şirket Özeti ve Değerleme\nRapor.")
 
     monkeypatch.setattr(tools, "route_to_vendor", fetch)

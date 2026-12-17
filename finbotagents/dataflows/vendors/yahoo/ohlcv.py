@@ -5,6 +5,7 @@ from collections.abc import Mapping
 import pandas as pd
 import yfinance as yf
 
+from finbotagents.analyst_metrics import increment
 from finbotagents.dataflows.config import get_config
 from finbotagents.dataflows.errors import NoMarketDataError
 from finbotagents.dataflows.files import replace_file
@@ -248,6 +249,7 @@ def load_ohlcv(
                 ):
                     data = cached
 
+    increment("cache_miss" if data is None else "cache_hit")
     if data is None:
         # yf.download catches every error, a rate limit included, and returns
         # an empty frame. Ticker.history raises the rate limit, so it is retried.

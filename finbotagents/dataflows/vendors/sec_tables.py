@@ -9,9 +9,90 @@ from finbotagents.dataflows.vendors import sec_edgar
 from finbotagents.dataflows.vendors.sec_parsing import _DATE, _NUMBER, _parse_date
 
 
+def _range_outlook(soup, url, filed):
+    """Read GAAP ranges in an explicit Outlook column, ignoring adjustments/bookings."""
+    records = []
+    fiscal_end = None
+    for table in soup.find_all("table"):
+        if "outlook" not in table.get_text(" ", strip=True).casefold():
+            continue
+        rows = []
+        for tr in table.find_all("tr"):
+            if tr.find_parent("table") is not table:
+                continue
+            # Preserve the actual column, including blank/spacer cells. Never
+            # promote an adjustment when the published outlook cell is empty.
+            cells = {}
+            column = 0
+            for td in tr.find_all(["td", "th"], recursive=False):
+                text = " ".join(td.get_text(" ", strip=True).split())
+                if text:
+                    cells[column] = text
+                span = str(td.get("colspan", "1"))
+                column += int(span) if re.fullmatch(r"[1-9]\d{0,3}", span) else 1
+            if cells:
+                rows.append(cells)
+        header = None
+        for i, row in enumerate(rows):
+            if not re.fullmatch(r"\$ in millions except for per share amounts", next(iter(row.values())), re.I):
+                continue
+            columns = [k for k, v in row.items() if re.fullmatch(r"Outlook(?:\s*\(\w+\))?", v, re.I)]
+            if len(columns) == 1:
+                header, outlook_column = i, columns[0]
+                break
+        if header is None:
+            continue
+        periods = re.findall(rf"\b(Fiscal Year|Three Months) Ending\s+({_DATE})",
+                             " ".join(c for row in rows[:header] for c in row.values()), re.I)
+        if len(periods) != 1:
+            continue
+        kind, label = periods[0]
+        end = _parse_date(label)
+        if not end or end.isoformat() < filed:
+            continue
+        annual = kind.lower() == "fiscal year"
+        if annual:
+            fiscal_end = end
+            period = f"FY{end.year}"
+        else:
+            if not fiscal_end or end > fiscal_end:
+                continue
+            months = (fiscal_end.year - end.year) * 12 + fiscal_end.month - end.month
+            if months not in (0, 3, 6, 9):
+                continue
+            period = f"FY{fiscal_end.year}-Q{4 - months // 3}"
+        gaap = False
+        for row in rows[header + 1:]:
+            name = next(iter(row.values())).casefold()
+            if name == "gaap":
+                gaap = True
+                continue
+            if name in {"non-gaap", "non gaap"}:
+                break
+            metric = {"total net revenue": "revenue", "diluted net income per share": "eps"}.get(name)
+            if not gaap or not metric or outlook_column not in row:
+                continue
+            match = re.fullmatch(rf"\$\s*({_NUMBER})\s+to\s+\$\s*({_NUMBER})", row[outlook_column], re.I)
+            if not match:
+                continue
+            scale = 1_000_000 if metric == "revenue" else 1
+            low, high = (round(float(x.replace(",", "")) * scale, 6) for x in match.groups())
+            if high < low:
+                continue
+            records.append({
+                "metric": metric, "basis": "gaap" if metric == "eps" else None,
+                "currency": None, "uses_dollar_sign": True, "fiscal_period": period,
+                "period_ends": [end.isoformat()], "period_type": "year" if annual else "quarter",
+                "filed_on": filed, "source_url": url, "low": low, "high": high,
+            })
+    return records
+
+
 def _table_guidance(html, url, filed):
     """Read explicitly labelled guidance tables; reject ambiguous columns and values."""
     soup = BeautifulSoup(html, "html.parser")
+    if ranges := _range_outlook(soup, url, filed):
+        return ranges
     for table in soup.find_all("table"):
         before = " ".join(table.find_all_previous(string=True, limit=12)[::-1])
         if not re.search(r"\b(?:guidance|outlook)\b", before[-600:], re.I):

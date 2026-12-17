@@ -325,6 +325,8 @@ def test_a_row_filed_only_year_to_date_keeps_its_figure_beside_a_row_filed_by_qu
     columns = _table(out)[1]
     assert columns["Operating Cash Flow"] == ["", "120"]
     assert columns["Capital Expenditure"] == ["10", ""]
+    assert columns["Period start"] == ["2026-04-01", "2026-01-01"]
+    assert columns["Period type"] == ["standalone quarter", "year-to-date"]
 
 
 @pytest.mark.unit

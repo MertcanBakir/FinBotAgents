@@ -3,6 +3,7 @@ from datetime import date, timedelta
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from finbotagents.analyst_metrics import measured_analyst, timed_call
 from finbotagents.agents.analyst_support.collection import (
     fetch_evidence,
     format_evidence,
@@ -27,13 +28,14 @@ from finbotagents.horizons import HORIZON_CONFIG
 
 
 def create_news_analyst(llm):
+    @measured_analyst
     def news_node(state):
         trade_date = state["trade_date"]
         horizon = state.get('analysis_horizon', 'medium_3m')
         start_date = (date.fromisoformat(trade_date) - timedelta(days=HORIZON_CONFIG[horizon]['news_days'])).isoformat()
         social_start = (date.fromisoformat(trade_date) - timedelta(days=HORIZON_CONFIG['short_1m']['news_social_days'])).isoformat()
         context = get_instrument_context_from_state(state)
-        collected = collect_news_evidence(
+        collected = timed_call("collection_seconds", collect_news_evidence,
             {**state, "instrument_context": context}, fetch_evidence, get_news,
             get_global_news, get_insider_transactions, fetch_stocktwits_messages,
         )
@@ -46,7 +48,7 @@ def create_news_analyst(llm):
             block = format_evidence(label, data)
             if label != 'Insider sales':
                 blocks.append(block)
-        result = llm.invoke([
+        result = timed_call("llm_seconds", llm.invoke, [
             SystemMessage(content=(
                 "You are the News Analyst. Use exactly these literal headings: "
                 "### NEWS, ### REACTION, ### CATALYSTS; translate their content, not the markers.\n"

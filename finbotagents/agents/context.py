@@ -1,11 +1,11 @@
-"""Prompt context shared by the agents: instrument identity, output language and portfolio."""
+"""Prompt context shared by the agents: instrument identity and output language."""
 
 import functools
 import logging
 from collections.abc import Mapping
 from typing import Any
 
-from finbotagents.dataflows.date_window import is_historical
+from finbotagents.dataflows.date_window import get_current_date, is_historical
 from finbotagents.dataflows.vendors.yahoo.fundamentals import get_company_profile
 
 logger = logging.getLogger(__name__)
@@ -97,6 +97,10 @@ def _identity(ticker: str) -> dict:
         value = _clean_identity_value(info.get(source_key))
         if value:
             identity[target_key] = value
+    currency = _clean_identity_value(info.get("currency"))
+    if currency and currency.isascii() and currency.isalpha() and len(currency) == 3:
+        identity["quote_currency"] = currency
+        identity["currency_observed_on"] = get_current_date()
     return identity
 
 
@@ -197,18 +201,3 @@ def report_or_absent(text: str, source: str) -> str:
     return f"(No {source} report in this run: it is not available, not an empty finding.)"
 
 
-def get_portfolio_context_from_state(state: Mapping[str, Any]) -> str:
-    """Return the caller's portfolio block, or a notice that none was given.
-
-    A run without portfolio context must not read as a flat book: the agents
-    would otherwise size as if the caller held nothing, which is a claim about
-    an account we were never told about.
-    """
-    context = state.get("portfolio_context")
-    if isinstance(context, str) and context.strip():
-        return context
-    return (
-        "Portfolio context: not provided. You do not know the caller's current "
-        "holdings or cash, so do not assume a flat book; give direction and "
-        "sizing guidance in terms the caller can apply to their own position."
-    )

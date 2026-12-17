@@ -5,11 +5,17 @@ import os
 
 import requests
 
+from finbotagents.analyst_metrics import http_attempt
 from finbotagents.dataflows.date_window import get_current_date, is_historical
 from finbotagents.dataflows.errors import (
     NoMarketDataError,
     VendorNotConfiguredError,
     VendorUnavailableError,
+)
+from finbotagents.dataflows.fundamentals_runtime import (
+    remaining_timeout,
+    request_with_retry,
+    runtime,
 )
 
 _BASE = "https://financialmodelingprep.com/stable"
@@ -17,10 +23,15 @@ _BASE = "https://financialmodelingprep.com/stable"
 
 def _rows(endpoint, key, **params):
     try:
-        response = requests.get(
-            f"{_BASE}/{endpoint}", params=params, headers={"apikey": key},
-            timeout=10, allow_redirects=False,
-        )
+        def fetch():
+            timeout = remaining_timeout()
+            stats = runtime.get()
+            with http_attempt(stats) as observation:
+                response = requests.get(f"{_BASE}/{endpoint}", params=params, headers={"apikey": key},
+                                        timeout=timeout, allow_redirects=False)
+                observation.response = response
+                return response
+        response = request_with_retry(fetch)
         if response.status_code != 200:
             raise VendorUnavailableError(f"FMP {endpoint} returned HTTP {response.status_code}")
         rows = response.json()

@@ -32,6 +32,15 @@ _PROJECT = "https://github.com/MertcanBakir/FinBotAgents"
 _UPSTREAM = "https://github.com/TauricResearch/TradingAgents"
 
 _CSS = """
+.stats-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(8rem,1fr)); gap:.6rem; font-family:var(--sans); }
+.stats-cards > div { background:var(--wash); padding:.65rem; border-radius:5px; }
+.stats-cards small,.stats-cards strong { display:block; }
+.gantt { margin:1rem 0; font: .8rem var(--sans); }
+.gantt-row { display:grid; grid-template-columns:minmax(8rem, 1fr) 2fr; gap:.5rem; margin:.3rem 0; }
+.gantt-row > div { background:var(--wash); }
+.gantt-row i { display:block; height:1rem; background:var(--accent); min-width:2px; }
+details summary { cursor:pointer; color:var(--accent); }
+details p { min-width:14rem; white-space:normal; overflow-wrap:anywhere; }
 :root {
   --paper: #fbfbfa; --ink: #1c2126; --muted: #5d6670; --rule: #e2e5e8; --wash: #f2f4f5;
   --accent: #087a59; --up: #087a59; --down: #b4372f; --level: #5d6670; --edge: #d3d8dc; --mark: #878f97;
@@ -176,6 +185,34 @@ th, td { padding: 0.45rem 0.7rem; text-align: left; vertical-align: top; border-
 th { font-weight: 600; border-bottom-color: var(--muted); }
 tbody tr:last-child td { border-bottom: 0; }
 
+.stats-table table { table-layout: fixed; font-size: .72rem; }
+.stats-table th, .stats-table td { padding: .4rem .25rem; overflow-wrap: anywhere; }
+.stats-table th { white-space: nowrap; }
+.stats-table thead th { font-size: .68rem; }
+.stats-table td:not(:first-child), .stats-table th:not(:first-child) { text-align: right; }
+.stats-table-1 th:first-child, .stats-table-2 th:first-child { width: 20%; }
+.stats-table-1 th:last-child { width: 22%; }
+.stats-table-2 th:last-child { width: 13%; }
+.stats-table-1 th:last-child, .stats-table-1 td:last-child { text-align: left; }
+.stats-toggle { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.stats-toggle + label { cursor: pointer; color: var(--accent); }
+.stats-toggle + label::before { content: '▸ '; }
+.stats-toggle:checked + label::before { content: '▾ '; }
+.stats-toggle:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stats-detail { display: none; }
+.stats-main:has(.stats-toggle:checked) + .stats-detail { display: table-row; }
+.stats-table .stats-detail td { text-align: left; background: var(--wash); padding: .65rem 1rem .65rem 1.3rem; }
+.stats-detail ul { margin: 0; padding-left: 1.2rem; }
+.stats-detail li { padding: .15rem 0; overflow-wrap: anywhere; }
+.stats-status { display: inline-block; padding: .08rem .35rem; margin: .1rem; border-radius: .35rem; background: var(--wash); white-space: normal; }
+.stats-status.success { color: var(--up); }
+.stats-status.recovered { color: #a67500; }
+.stats-status.partial { color: #c05b12; }
+.stats-status.failed { color: var(--down); }
+.stats-status.skipped { color: var(--muted); }
+.gantt-axis { display: flex; justify-content: space-between; padding-left: 34%; color: var(--muted); }
+@media (max-width: 42rem) { .stats-table table { min-width: 40rem; } }
+
 @media (max-width: 34rem) {
   body { font-size: 16px; }
   .page { padding: 2rem 1rem 3rem; }
@@ -288,6 +325,12 @@ def render_report(ticker: str, final_state: dict, settings: dict | None, parts) 
         contents.append(f'<li><a href="#s{n}"><span class="num">{escape(numeral)}</span> '
                         f'<span class="label">{escape(name)}</span></a><ul>{agents}</ul></li>')
         body.append(f'<section id="s{n}"><h2>{escape(heading)}</h2>')
+        if _folder == "5_statistics":
+            from finbotagents.statistics_report import render_html
+            language = "tr" if (settings or {}).get("output_language") == "Turkish" else "en"
+            body.append(render_html(final_state.get("agent_stats") or [], final_state.get("statistics_metadata") or {}, language))
+            body.append("</section>")
+            continue
         for m, (agent, _filename, text) in enumerate(written, 1):
             body.append(f'<h3 id="s{n}-{m}">{escape(agent)}</h3>\n{_render_agent_text(md, text)}')
         body.append("</section>")

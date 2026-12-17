@@ -24,7 +24,6 @@ from cli.display import (
 )
 from cli.selections import get_user_selections, unattended_gaps
 from cli.stats_handler import StatsCallbackHandler
-from finbotagents.agent_stats import append_agent_stats
 from finbotagents.agents.rating import is_review, run_rating
 from finbotagents.dataflows.symbols import safe_ticker_component
 from finbotagents.default_config import DEFAULT_CONFIG, brand_env
@@ -88,7 +87,7 @@ def _build_run_config(selections: dict, checkpoint: bool | None) -> dict:
     return config
 
 
-def run_analysis(checkpoint: bool | None = None, portfolio=None, flags=None):
+def run_analysis(checkpoint: bool | None = None, flags=None):
     flags = flags or {}
     # With no terminal nothing can answer a prompt: name every question still
     # open before any model is called, rather than stopping at the first one.
@@ -209,7 +208,7 @@ def run_analysis(checkpoint: bool | None = None, portfolio=None, flags=None):
         # instrument identity; the graph's Memory Log step settles past
         # decisions and loads their lessons alongside the analysts.
         init_agent_state = graph.create_run_state(
-            selections["ticker"], selections["analysis_date"], selections["asset_type"], portfolio
+            selections["ticker"], selections["analysis_date"], selections["asset_type"]
         )
         # Pass callbacks to graph config for tool execution tracking
         # (LLM tracking is handled separately via LLM constructor)
@@ -219,7 +218,7 @@ def run_analysis(checkpoint: bool | None = None, portfolio=None, flags=None):
         # actually saves and resumes on the CLI path (#1249); a no-op when
         # checkpointing is disabled. Torn down in the finally below.
         checkpoint_tid = graph.begin_checkpoint(
-            selections["ticker"], selections["analysis_date"], selections["asset_type"], portfolio
+            selections["ticker"], selections["analysis_date"], selections["asset_type"]
         )
         if checkpoint_tid is not None:
             args.setdefault("config", {}).setdefault("configurable", {})["thread_id"] = checkpoint_tid
@@ -306,13 +305,14 @@ def run_analysis(checkpoint: bool | None = None, portfolio=None, flags=None):
                 final_state.update(chunk)
             final_state["analysis_horizon"] = config["analysis_horizon"]
             final_state["agent_stats"] = graph.agent_stats.snapshot()
+            final_state["statistics_metadata"] = getattr(graph, "statistics_metadata", lambda: {})()
 
             # Clean run: log the decision, then drop this run's checkpoint so a
             # later run starts fresh. A mid-stream failure skips both, keeping
             # the checkpoint for resume.
             graph.record_decision(selections["ticker"], selections["analysis_date"], final_state)
             graph.clear_checkpoint_on_success(
-                selections["ticker"], selections["analysis_date"], selections["asset_type"], portfolio
+                selections["ticker"], selections["analysis_date"], selections["asset_type"]
             )
         finally:
             # Always restore the plain uncheckpointed graph, even on failure.
@@ -329,9 +329,6 @@ def run_analysis(checkpoint: bool | None = None, portfolio=None, flags=None):
         for section in message_buffer.report_sections:
             if section in final_state:
                 content = final_state[section]
-                if section == "final_trade_decision" and content:
-                    language = "tr" if config.get("output_language") == "Turkish" else "en"
-                    content = append_agent_stats(content, final_state["agent_stats"], language)
                 message_buffer.update_report_section(section, content)
 
         update_display(layout, stats_handler=stats_handler, start_time=start_time)

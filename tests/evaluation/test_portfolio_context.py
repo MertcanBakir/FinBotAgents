@@ -13,7 +13,6 @@ import json
 
 import pytest
 
-from finbotagents.agents.context import get_portfolio_context_from_state
 from finbotagents.portfolio import PortfolioContext, load_portfolio
 
 HOLDING = {
@@ -57,19 +56,6 @@ def test_a_holding_under_a_broker_alias_is_the_analyzed_instrument(held, analyze
     text = book.render(analyzed)
     assert f"Current position in {canonical}: 2 units" in text
     assert "Other positions: ETHUSDT 1" in text   # as listed
-
-
-@pytest.mark.unit
-def test_absent_context_is_reported_as_not_provided():
-    notice = get_portfolio_context_from_state({"company_of_interest": "AAPL"})
-    assert "not provided" in notice.lower()
-    assert "no position" not in notice.lower()  # missing must not read as flat
-
-
-@pytest.mark.unit
-def test_rendered_context_reaches_the_agents_from_state():
-    block = get_portfolio_context_from_state({"portfolio_context": "Portfolio: flat", "company_of_interest": "AAPL"})
-    assert block == "Portfolio: flat"
 
 
 @pytest.mark.unit
@@ -136,22 +122,17 @@ def _bare_graph(tmp_path):
 
 
 @pytest.mark.unit
-def test_create_run_state_renders_the_portfolio_once(tmp_path):
+def test_initial_state_has_no_portfolio_context(tmp_path):
     graph = _bare_graph(tmp_path)
-    state = graph.create_run_state("AAPL", "2026-08-14", portfolio=PortfolioContext.model_validate(HOLDING))
-    assert "120" in state["portfolio_context"]
-    assert graph.create_run_state("AAPL", "2026-08-14")["portfolio_context"] == ""
+    state = graph.create_run_state("AAPL", "2026-08-14")
+    assert "portfolio_context" not in state
+    assert "portfolio_seconds" not in graph._pre_statistics
 
 
 @pytest.mark.unit
-def test_checkpoint_signature_changes_with_the_portfolio(tmp_path):
+def test_checkpoint_signature_has_no_portfolio_dependency(tmp_path):
     graph = _bare_graph(tmp_path)
-    none = graph._run_signature("stock")
-    flat = graph._run_signature("stock", PortfolioContext())
-    held = graph._run_signature("stock", PortfolioContext.model_validate(HOLDING))
-    assert len({none, flat, held}) == 3
-
-
+    assert "portfolio=" not in graph._run_signature("stock")
 
 
 @pytest.mark.unit
@@ -164,11 +145,7 @@ def test_research_team_stays_blind_to_the_portfolio():
 
 @pytest.mark.unit
 def test_completed_run_clears_the_checkpoint_it_wrote(tmp_path, monkeypatch):
-    """The clear must key on the same portfolio the run was checkpointed under.
-
-    Keyed on a different one it deletes nothing, and the next identical call
-    resumes the finished thread and returns the old decision without running.
-    """
+    """A completed run clears the same checkpoint signature used at startup."""
     import finbotagents.graph.trading_graph as tg
 
     graph = _bare_graph(tmp_path)
@@ -182,13 +159,11 @@ def test_completed_run_clears_the_checkpoint_it_wrote(tmp_path, monkeypatch):
     graph.propagator.get_graph_args = lambda callbacks=None: {}
     graph._log_state = lambda *a, **k: None
     graph.graph = type("G", (), {"invoke": lambda self, i, **k: {"final_trade_decision": "Rating: Hold\n\nx", "final_rating": "Hold"}})()
-    book = PortfolioContext.model_validate(HOLDING)
-
-    written = graph._run_signature("stock", book)  # what begin_checkpoint keys on
+    written = graph._run_signature("stock")  # what begin_checkpoint keys on
     cleared = []
     monkeypatch.setattr(tg, "clear_checkpoint", lambda d, t, dt, signature: cleared.append(signature))
 
-    graph._run_graph("AAPL", "2026-08-14", "stock", checkpoint_thread_id=None, portfolio=book)
+    graph._run_graph("AAPL", "2026-08-14", "stock", checkpoint_thread_id=None)
 
     assert cleared == [written]
 

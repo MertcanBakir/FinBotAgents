@@ -20,6 +20,7 @@ from pathlib import Path
 import pytz
 from dateutil.relativedelta import relativedelta
 
+from finbotagents.analyst_metrics import increment
 from finbotagents.dataflows.config import get_config
 from finbotagents.dataflows.errors import VendorNotConfiguredError
 from finbotagents.dataflows.files import locked, replace_file
@@ -378,9 +379,11 @@ def get_macro_observations(indicator: str, as_of_date: str, look_back_days: int)
             if 0 <= time.time() - path.stat().st_mtime < _CACHE_TTL_SECONDS:
                 cached = json.loads(path.read_text(encoding="utf-8"))
                 if _valid_structured_cache(cached, series_id, pit, start, as_of_date):
+                    increment("cache_hit")
                     return cached
         except (OSError, ValueError):
             pass
+        increment("cache_miss")
         result = fetch()
         if (_valid_structured_cache(result, series_id, pit, start, as_of_date)
                 and any(row["value"] not in (None, "", ".") for row in result["observations"])):

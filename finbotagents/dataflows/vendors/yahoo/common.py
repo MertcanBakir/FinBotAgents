@@ -8,8 +8,13 @@ import time
 import yfinance as yf
 from yfinance.exceptions import YFPricesMissingError, YFRateLimitError
 
+from finbotagents.analyst_metrics import current_source, increment
 from finbotagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
 from finbotagents.dataflows.net import vendor_reachable
+from finbotagents.dataflows.vendors.yahoo.timing import observe_yahoo
+from finbotagents.dataflows.fundamentals_runtime import runtime, RETRY_STATUS, retry_after, remaining_timeout
+import requests
+from curl_cffi.requests.exceptions import Timeout as CurlTimeout, ConnectionError as CurlConnectionError
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +40,8 @@ def raise_for_empty(symbol: str, canonical: str, what: str) -> None:
     An empty answer from a Yahoo that cannot be reached is not an answer about
     the symbol, so the host is probed before "this symbol has no {what}" is said.
     """
+    if runtime.get() is not None:
+        raise VendorUnavailableError(f"Yahoo Finance returned an empty response for {what}")
     if not vendor_reachable(YAHOO_HOST):
         raise VendorUnavailableError(f"Yahoo Finance is unreachable; no {what} was retrieved")
     raise NoMarketDataError(symbol, canonical, f"no {what}")
@@ -75,17 +82,44 @@ def yf_retry(func, max_retries=3, base_delay=2.0):
     """
     for attempt in range(max_retries + 1):
         try:
-            return func()
-        except YFRateLimitError as exc:
+            stats = runtime.get()
+            if stats is None:
+                with observe_yahoo(current_source()):
+                    return func()
+            remaining_timeout()
+            with observe_yahoo(stats):
+                return func()
+        except Exception as exc:
+            stats = runtime.get()
+            if stats is not None:
+                if _answered_empty(exc):
+                    return None
+                response = getattr(exc, "response", None)
+                transient = (isinstance(exc, (YFRateLimitError, requests.Timeout, requests.ConnectionError, TimeoutError, ConnectionError, CurlTimeout, CurlConnectionError))
+                             or getattr(response, "status_code", None) in RETRY_STATUS)
+                if isinstance(exc, (requests.Timeout, TimeoutError, CurlTimeout)):
+                    stats["timeouts"] += 1
+                if transient and attempt < max_retries:
+                    delay = max(base_delay * (2 ** attempt), retry_after(response))
+                    if (delay <= stats.get("yahoo_retry_budget", 14)
+                            and ("deadline" not in stats or delay < stats["deadline"] - time.monotonic())):
+                        stats["yahoo_retry_budget"] = stats.get("yahoo_retry_budget", 14) - delay
+                        stats["retries"] += 1
+                        time.sleep(delay)
+                        continue
+                raise VendorUnavailableError(f"Yahoo Finance request failed: {type(exc).__name__}") from exc
+            if isinstance(exc, (requests.Timeout, TimeoutError, CurlTimeout)):
+                increment("timeouts")
+            if not isinstance(exc, YFRateLimitError):
+                if _answered_empty(exc):
+                    return None
+                raise VendorUnavailableError(f"Yahoo Finance request failed: {type(exc).__name__}") from exc
             if attempt < max_retries:
                 delay = base_delay * (2 ** attempt)
+                increment("retries")
                 logger.warning(f"Yahoo Finance rate limited, retrying in {delay:.0f}s (attempt {attempt + 1}/{max_retries})")
                 time.sleep(delay)
             else:
                 raise VendorUnavailableError(
                     f"Yahoo Finance rate limited after {max_retries} retries: {exc}"
                 ) from exc
-        except Exception as exc:
-            if _answered_empty(exc):
-                return None
-            raise VendorUnavailableError(f"Yahoo Finance request failed: {type(exc).__name__}") from exc

@@ -13,6 +13,7 @@ from time import monotonic
 from typing import Literal
 
 from langchain_core.callbacks import BaseCallbackHandler
+from finbotagents.analyst_metrics import measure_source
 from pydantic import BaseModel, ConfigDict, Field
 
 AGENTS = frozenset(
@@ -30,9 +31,30 @@ AGENTS = frozenset(
 )
 
 
+def _safe_metrics(value):
+    """Remove arbitrary vendor error text, which can contain URLs or credentials."""
+    if isinstance(value, list):
+        return [_safe_metrics(item) for item in value]
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            if key == "reason" and isinstance(item, str):
+                lower = item.lower()
+                result[key] = ("timeout" if "timeout" in lower else
+                               "unavailable" if "unavailable" in lower else "provider error")
+            else:
+                result[key] = _safe_metrics(item)
+        return result
+    return value
+
+
 class AgentRunStats(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
     duration_seconds: float = Field(ge=0)
+    start_seconds: float | None = None
+    end_seconds: float | None = None
+    llm_seconds: float | None = None
+    llm_details: list[dict] = Field(default_factory=list)
     status: Literal["running", "completed", "error"]
     llm_calls: int = Field(default=0, ge=0)
     tokens_in: int = Field(default=0, ge=0)
@@ -42,6 +64,8 @@ class AgentRunStats(BaseModel):
     tools: dict[str, int] = Field(default_factory=dict)
     data_accesses: dict[str, int] = Field(default_factory=dict)
     data_outcomes: dict[str, Literal["received", "empty", "unavailable", "skipped"]] = Field(default_factory=dict)
+    analyst_performance: dict = Field(default_factory=dict)
+    fundamentals_performance: dict = Field(default_factory=dict)
 
 
 class AgentStats(AgentRunStats):
@@ -60,6 +84,7 @@ class AgentStatsHandler(BaseCallbackHandler):
 
     def reset(self):
         with self._lock:
+            self.started = monotonic()
             self._owners = {}
             self._runs = {}
             self._calls = {}
@@ -80,6 +105,8 @@ class AgentStatsHandler(BaseCallbackHandler):
                     "ended": None,
                     "status": "running",
                     "llm_calls": 0,
+                    "llm_seconds": 0.0,
+                    "llm_details": [],
                     "tokens_in": 0,
                     "tokens_out": 0,
                     "usage_missing": 0,
@@ -87,6 +114,8 @@ class AgentStatsHandler(BaseCallbackHandler):
                     "tools": Counter(),
                     "data_accesses": Counter(),
                     "data_outcomes": {},
+                    "fundamentals_performance": {},
+                    "analyst_performance": {},
                 }
             self._owners[run_id] = owner
 
@@ -109,7 +138,7 @@ class AgentStatsHandler(BaseCallbackHandler):
                 return
             owner = self._owners.get(parent_run_id)
             self._owners[run_id] = owner
-            self._calls[run_id] = (owner, kind)
+            self._calls[run_id] = (owner, kind, monotonic())
             if owner is not None:
                 row = self._runs[owner]
                 if kind == "llm":
@@ -129,9 +158,11 @@ class AgentStatsHandler(BaseCallbackHandler):
 
     def on_llm_end(self, response, *, run_id, **kwargs):
         with self._lock:
-            owner, kind = self._calls.pop(run_id, (None, None))
+            owner, kind, started = self._calls.pop(run_id, (None, None, None))
             if owner is None:
                 return
+            self._runs[owner]["llm_seconds"] += monotonic() - started
+            detail = {"duration_seconds": monotonic() - started, "status": "completed"}
             usage = None
             with contextlib.suppress(IndexError, AttributeError, TypeError):
                 usage = getattr(response.generations[0][0].message, "usage_metadata", None)
@@ -149,12 +180,17 @@ class AgentStatsHandler(BaseCallbackHandler):
                 row["tokens_in"] += usage.get("input_tokens", 0)
                 row["tokens_out"] += usage.get("output_tokens", 0)
                 row["usage_missing"] -= 1
+                detail.update(tokens_in=usage["input_tokens"], tokens_out=usage["output_tokens"])
+            self._runs[owner]["llm_details"].append(detail)
 
     def _call_error(self, run_id):
         with self._lock:
-            owner, _ = self._calls.pop(run_id, (None, None))
+            owner, kind, started = self._calls.pop(run_id, (None, None, None))
             if owner is not None:
                 self._runs[owner]["errors"] += 1
+                if kind == "llm":
+                    self._runs[owner]["llm_seconds"] += monotonic() - started
+                    self._runs[owner]["llm_details"].append({"duration_seconds": monotonic() - started, "status": "error"})
 
     def on_llm_error(self, error, *, run_id, **kwargs):
         self._call_error(run_id)
@@ -183,6 +219,19 @@ class AgentStatsHandler(BaseCallbackHandler):
             if owner is not None:
                 self._runs[owner]["data_outcomes"][source] = status
 
+    def analyst_performance(self, parent_run_id, performance):
+        with self._lock:
+            owner = self._owners.get(parent_run_id)
+            if owner is not None:
+                self._runs[owner]["analyst_performance"] = performance
+
+    def fundamentals_performance(self, parent_run_id, performance):
+        with self._lock:
+            owner = self._owners.get(parent_run_id)
+            if owner is not None:
+                self._runs[owner]["fundamentals_performance"] = performance
+                self._runs[owner]["errors"] = max(self._runs[owner]["errors"], performance.get("source_errors", 0))
+
     def snapshot(self):
         with self._lock:
             grouped = {}
@@ -201,9 +250,15 @@ class AgentStatsHandler(BaseCallbackHandler):
                 }
                 values.update(
                     duration_seconds=max(0, (row["ended"] or now) - row["started"]),
+                    start_seconds=max(0, row["started"] - self.started),
+                    end_seconds=max(0, (row["ended"] or now) - self.started),
+                    llm_seconds=row["llm_seconds"],
+                    llm_details=list(row["llm_details"]),
                     tools=dict(row["tools"]),
                     data_accesses=dict(row["data_accesses"]),
                     data_outcomes=dict(row["data_outcomes"]),
+                    fundamentals_performance=_safe_metrics(row["fundamentals_performance"]),
+                    analyst_performance=_safe_metrics(row["analyst_performance"]),
                 )
                 grouped.setdefault(row["agent"], []).append(AgentRunStats(**values))
             result = []
@@ -225,6 +280,9 @@ class AgentStatsHandler(BaseCallbackHandler):
                         counter.update(getattr(r, key))
                     totals[key] = dict(counter)
                 totals["data_outcomes"] = runs[-1].data_outcomes
+                totals["llm_seconds"] = sum(r.llm_seconds for r in runs)
+                totals["fundamentals_performance"] = runs[-1].fundamentals_performance
+                totals["analyst_performance"] = runs[-1].analyst_performance
                 status = (
                     "error"
                     if any(r.status == "error" for r in runs)
@@ -252,6 +310,22 @@ def record_data_outcome(source, status):
             handler.data_outcome(callbacks.parent_run_id, source, status)
 
 
+def record_fundamentals_performance(performance):
+    record_analyst_performance(performance, fundamentals=True)
+
+
+def record_analyst_performance(performance, *, fundamentals=False):
+    from langgraph.config import get_config
+    try:
+        callbacks = get_config().get("callbacks")
+    except RuntimeError:
+        return
+    for handler in getattr(callbacks, "handlers", ()):
+        if isinstance(handler, AgentStatsHandler):
+            record = handler.fundamentals_performance if fundamentals else handler.analyst_performance
+            record(callbacks.parent_run_id, performance)
+
+
 def track_data(name):
     """Count logical data fetches, including ones outside LangChain tools."""
 
@@ -268,7 +342,7 @@ def track_data(name):
                 handlers, parent = (), None
             failed = False
             try:
-                return fn(*args, **kwargs)
+                return measure_source(name, fn, *args, **kwargs)
             except Exception:
                 failed = True
                 raise
@@ -309,6 +383,34 @@ def render_agent_stats(rows, language="en"):
     )
     for row in rows:
         lines.append(f"\n##### {row['agent']}")
+        performance = row.get("analyst_performance") or row.get("fundamentals_performance") or {}
+        if performance:
+            label = "Paralel veri toplama" if tr else "Parallel collection"
+            if row["agent"] == "Market Analyst":
+                label = "Veri toplama ve hesaplama" if tr else "Collection and calculations"
+            lines.append(f"- {label}: {performance['collection_seconds']:.2f}s; LLM: {performance.get('llm_seconds', 0):.2f}s")
+            for name, item in performance.get("sources", {}).items():
+                cache = f"{item['cache_hit']}/{item['cache_miss']}" if item['cache_hit'] or item['cache_miss'] else "N/A"
+                lines.append(f"- {name}: {item['duration_seconds']:.2f}s; {item['status']}; retry: {item['retries']}; timeout: {item['timeouts']}; HTTP: {item.get('http_requests', 'N/A')}; cache hit/miss: {cache}")
+                if "provider" in item:
+                    lines[-1] += f"; provider: {item['provider']}; fallback: {item['fallback']}"
+                if calls := item.get("yahoo_calls"):
+                    label = "Yahoo çağrıları" if tr else "Yahoo calls"
+                    lines.append(f"  - {label} ({len(calls)}): " + ", ".join(f"{t:.3f}s" for t in calls))
+                if durations := item.get("yahoo_seconds"):
+                    label = "Yahoo oturumu (bekleme dahil)" if tr else "Yahoo session (including wait)"
+                    lines.append(f"  - {label}: {durations.get('session', 0):.3f}s "
+                                 f"(cookie: {durations.get('cookie', 0):.3f}s, crumb: {durations.get('crumb', 0):.3f}s); "
+                                 f"HTTP {'veri' if tr else 'data'}: {durations.get('data', 0):.3f}s")
+                if cached := item.get("profile_cache"):
+                    label = "Önbellekten alınan profil" if tr else "Cached profile"
+                    lines.append(f"  - {label}: {cached['source']} ({cached['observed_on']})")
+                for failure in item.get("provider_failures", []):
+                    lines.append(f"  - {failure['method']}: {failure['provider']}: {failure['reason']}")
+                for query, duration in item.get("queries", {}).items():
+                    provider = item.get("providers", {}).get(query.split(":")[0], {})
+                    suffix = f"; provider: {provider['provider']}; fallback: {provider['fallback']}" if provider else ""
+                    lines.append(f"  - {query}: {duration:.2f}s{suffix}")
         for label, key in (
             ("Veri erişimleri" if tr else "Data accesses", "data_accesses"),
         ):

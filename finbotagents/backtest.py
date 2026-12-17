@@ -9,9 +9,7 @@ instrument's regional benchmark, so there is nothing to record separately.
 Scope: this evaluates decision quality. It is not a portfolio simulator, and
 must not grow one. Turning a rating into a filled order needs a quantity, a fill
 price and a cash ledger, none of which the system has; inventing them here would
-put an execution model behind an evaluation tool. Cells are therefore
-independent, and a portfolio, when given, is the same standing book for every
-cell rather than a position carried forward.
+put an execution model behind an evaluation tool. Cells are independent.
 """
 
 from __future__ import annotations
@@ -146,7 +144,6 @@ def run_backtest(
     dates: list[str],
     config: dict,
     asset_type: str = "stock",
-    portfolio=None,
     selected_analysts=("market", "macro", "news", "fundamentals"),
     run_id: str | None = None,
     progress: Callable[[int, int, str, str], None] | None = None,
@@ -184,7 +181,7 @@ def run_backtest(
         if progress:
             progress(index, len(todo), ticker, date)
         try:
-            graph.propagate(ticker, date, asset_type, portfolio=portfolio)
+            graph.propagate(ticker, date, asset_type)
             result.cells_run += 1
         except Exception as exc:  # one unreachable vendor must not end the sweep
             logger.warning("Backtest cell %s %s failed: %s", ticker, date, exc)

@@ -2,6 +2,8 @@
 
 import requests
 
+from finbotagents.analyst_metrics import http_attempt
+
 
 def get_scrubbed(url: str, *, params: dict, timeout: float, secret: str, passthrough=()):
     """``requests.get`` plus ``raise_for_status``, with ``secret`` kept out of errors.
@@ -15,7 +17,9 @@ def get_scrubbed(url: str, *, params: dict, timeout: float, secret: str, passthr
     Statuses in ``passthrough`` are returned for the caller to handle.
     """
     try:
-        response = requests.get(url, params=params, timeout=timeout)
+        with http_attempt() as observation:
+            response = requests.get(url, params=params, timeout=timeout)
+            observation.response = response
         if response.status_code not in passthrough:
             response.raise_for_status()
         return response
@@ -31,7 +35,8 @@ def vendor_reachable(url: str, timeout: float = 5.0) -> bool:
     cases indistinguishable. Called only when a result is empty.
     """
     try:
-        requests.head(url, timeout=timeout, allow_redirects=True)
+        with http_attempt() as observation:
+            observation.response = requests.head(url, timeout=timeout, allow_redirects=True)
         return True
     except requests.RequestException:
         return False

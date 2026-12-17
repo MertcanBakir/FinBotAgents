@@ -108,7 +108,7 @@ def test_render_hides_tools_and_successes_and_groups_source_issues_under_errors(
     assert "Errors: Example source (unavailable)" in english
 
 
-def test_stats_are_inside_final_decision_in_markdown_and_html(tmp_path):
+def test_stats_are_separate_from_final_decision_in_markdown_and_html(tmp_path):
     h = AgentStatsHandler()
     owner = node(h, "Market Analyst")
     h.on_chain_end({}, run_id=owner)
@@ -120,9 +120,30 @@ def test_stats_are_inside_final_decision_in_markdown_and_html(tmp_path):
     assert html.index("DECISION") < html.rindex("Agent Execution Statistics")
     assert "Market Analyst" in markdown and "Market Analyst" in html
     decision = (tmp_path / "4_decision" / "decision.md").read_text()
-    assert decision.startswith("DECISION\n\n#### Agent Execution Statistics")
+    assert decision == "DECISION"
+    import json
+    assert json.loads((tmp_path / "5_statistics" / "agent_stats.json").read_text())["agents"] == state["agent_stats"]
     write_report_tree({"final_trade_decision": "DECISION"}, "TEST", tmp_path)
     assert (tmp_path / "4_decision" / "decision.md").read_text() == "DECISION"
+    assert not (tmp_path / "5_statistics" / "agent_stats.json").exists()
+
+
+def test_legacy_portfolio_timing_is_ignored_when_writing_new_reports(tmp_path):
+    import json
+
+    handler = AgentStatsHandler()
+    owner = node(handler, "Market Analyst")
+    handler.on_chain_end({}, run_id=owner)
+    state = {"final_trade_decision": "DECISION", "agent_stats": handler.snapshot(),
+             "statistics_metadata": {"portfolio_seconds": 1.2, "state_seconds": 0.1}}
+    write_report_tree(state, "TEST", tmp_path, settings={"output_language": "Turkish"})
+    for filename in ("complete_report.md", "complete_report.html"):
+        text = (tmp_path / filename).read_text()
+        assert "Portföy bağlamı hazırlığı" not in text
+        assert "Başlangıç durumunun oluşturulması" in text
+    saved = json.loads((tmp_path / "5_statistics" / "agent_stats.json").read_text())
+    assert "portfolio_seconds" not in saved["pre_analysis"]
+    assert saved["pre_analysis"]["state_seconds"] == 0.1
 
 
 def test_direct_data_access_uses_current_nested_graph_owner():

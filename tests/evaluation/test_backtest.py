@@ -50,7 +50,7 @@ class _FakeGraph:
         self.settled = []
         _FakeGraph.instances.append(self)
 
-    def propagate(self, ticker, trade_date, asset_type="stock", portfolio=None):
+    def propagate(self, ticker, trade_date, asset_type="stock"):
         self.calls.append((ticker, trade_date))
         if (ticker, trade_date) in _FakeGraph.fail_on:
             raise RuntimeError("vendor exploded")

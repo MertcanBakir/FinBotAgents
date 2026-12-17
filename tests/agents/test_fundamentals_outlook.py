@@ -50,3 +50,33 @@ def test_sec_guidance_reads_dated_exhibits_and_matches_verified_estimate_period(
     assert guidance["period_ends"] == ["2026-10-25", "2026-11-01"]
     assert guidance["fiscal_period"] == "FY2027-Q3"
     assert (guidance["currency"], guidance["low"], guidance["high"]) == ("USD", 105840000000, 110160000000)
+
+
+def test_price_targets_retry_uses_fresh_ticker_and_shared_profile(monkeypatch):
+    from finbotagents.dataflows.vendors.yahoo import outlook
+    from finbotagents.dataflows.vendors.yahoo.fundamentals import profile_capture
+    from finbotagents.dataflows.fundamentals_runtime import runtime
+    import requests
+
+    instances = []
+    class Ticker:
+        def __init__(self, symbol):
+            instances.append(self)
+        def get_analyst_price_targets(self):
+            if len(instances) == 1:
+                raise requests.Timeout()
+            return {"current": 10, "median": 12}
+        def get_info(self):
+            raise AssertionError("shared profile must avoid a second request")
+    monkeypatch.setattr(outlook.yf, "Ticker", Ticker)
+    monkeypatch.setattr(outlook, "get_current_date", lambda: "2026-01-01")
+    monkeypatch.setattr("finbotagents.dataflows.vendors.yahoo.common.time.sleep", lambda _: None)
+    profile_token = profile_capture.set({})
+    runtime_token = runtime.set({"timeouts": 0, "retries": 0})
+    try:
+        result = outlook.get_analyst_price_targets("MU", "2026-01-01")
+    finally:
+        runtime.reset(runtime_token)
+        profile_capture.reset(profile_token)
+    assert result["median"] == 12
+    assert len(instances) == 2

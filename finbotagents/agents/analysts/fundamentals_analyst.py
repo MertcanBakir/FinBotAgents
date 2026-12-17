@@ -1,5 +1,6 @@
 import json
 import logging
+from time import monotonic
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -16,6 +17,7 @@ from finbotagents.agents.tools import (
     get_income_statement,
 )
 from finbotagents.horizons import HORIZON_CONFIG, parse_analysis_horizon
+from finbotagents.agent_stats import record_fundamentals_performance
 
 logger = logging.getLogger(__name__)
 def create_fundamentals_analyst(llm):
@@ -66,10 +68,16 @@ def create_fundamentals_analyst(llm):
             + get_language_instruction(preserve_decision_labels=False)
         )
         source_data = "\n\n".join(evidence)
-        result = llm.invoke([
-            SystemMessage(content=system_message),
-            HumanMessage(content=f"Analysis date: {trade_date}\n{instrument_context}\n\n{source_data}"),
-        ])
+        llm_started = monotonic()
+        try:
+            result = llm.invoke([
+                SystemMessage(content=system_message),
+                HumanMessage(content=f"Analysis date: {trade_date}\n{instrument_context}\n\n{source_data}"),
+            ])
+        finally:
+            if "performance" in collected:
+                collected["performance"]["llm_seconds"] = monotonic() - llm_started
+                record_fundamentals_performance(collected["performance"])
 
         return {
             "messages": [result],

@@ -14,7 +14,7 @@ from rich.table import Table
 from rich.text import Text
 
 from cli.display_buffer import MessageBuffer
-from finbotagents.agent_stats import append_agent_stats
+from finbotagents.statistics_report import render_markdown
 from finbotagents.graph.analyst_execution import (
     ANALYST_NODE_SPECS,
     AnalystExecutionPlan,
@@ -288,10 +288,11 @@ def display_complete_report(final_state, language="en"):
     # IV. Final Decision
     if final_state.get("final_trade_decision"):
         console.print(Panel("[bold]IV. Final Decision[/bold]", border_style="green"))
-        decision = append_agent_stats(
-            final_state["final_trade_decision"], final_state.get("agent_stats"), language
-        )
-        console.print(Panel(Markdown(decision), title="Final Decision", border_style="blue", padding=(1, 2)))
+        console.print(Panel(Markdown(final_state["final_trade_decision"]), title="Final Decision", border_style="blue", padding=(1, 2)))
+    if final_state.get("agent_stats"):
+        title = "Agent Çalışma İstatistikleri" if language == "tr" else "Agent Execution Statistics"
+        console.print(Panel(f"[bold]V. {title}[/bold]", border_style="green"))
+        console.print(Markdown(render_markdown(final_state["agent_stats"], final_state.get("statistics_metadata") or {}, language)))
 
 
 def update_research_team_status(status):
