@@ -29,15 +29,23 @@ from pathlib import Path
 import requests
 
 from finbotagents import __version__
+from finbotagents.analyst_metrics import http_attempt
 from finbotagents.dataflows.config import get_config
 from finbotagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
 from finbotagents.dataflows.files import replace_file
+from finbotagents.dataflows.fundamentals_runtime import (
+    remaining_timeout,
+    request_with_retry,
+    runtime,
+    sec_rate_limit,
+)
 
 logger = logging.getLogger(__name__)
 
 # Optional per-run capture: the report still receives the existing formatted
 # statement, while deterministic consumers retain the original fact metadata.
 statement_capture = ContextVar("sec_statement_capture", default=None)
+company_facts_cache = ContextVar("sec_company_facts_cache", default=None)
 
 
 def _capture_facts(facts, kind, day):
@@ -149,7 +157,17 @@ def _user_agent() -> str:
 def _request(url: str) -> requests.Response:
     """Read a public EDGAR document, respecting SEC's identification rule."""
     try:
-        response = requests.get(url, headers={"User-Agent": _user_agent()}, timeout=30)
+        def fetch():
+            if runtime.get() is not None:
+                sec_rate_limit()
+            timeout = remaining_timeout() if runtime.get() is not None else 30
+            with http_attempt(runtime.get()) as observation:
+                response = requests.get(url, headers={"User-Agent": _user_agent()}, timeout=timeout)
+                observation.response = response
+            if runtime.get() is not None:
+                runtime.get()["http_requests"] += len(getattr(response, "history", ()))
+            return response
+        response = request_with_retry(fetch)
         response.raise_for_status()
         return response
     except requests.RequestException as exc:
@@ -170,10 +188,17 @@ def _cached_json(url: str, name: str) -> dict:
     path = Path(get_config()["data_cache_dir"]) / "sec_edgar" / name
     if path.exists() and time.time() - path.stat().st_mtime < _CACHE_TTL_SECONDS:
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if runtime.get() is not None:
+                runtime.get()["cache_hit"] += 1
+            return data
         except ValueError:
             pass  # a truncated file is a miss, not a failure
+    if runtime.get() is not None:
+        runtime.get()["cache_miss"] += 1
     data = _fetch_json(url)
+    if runtime.get() is not None:
+        remaining_timeout()
     path.parent.mkdir(parents=True, exist_ok=True)
     replace_file(path, lambda temp: Path(temp).write_text(json.dumps(data), encoding="utf-8"))
     return data
@@ -198,7 +223,7 @@ def _span_index(fact: dict, spans: tuple[tuple[int, int], ...]) -> int | None:
 
 
 def _as_of(facts: dict, tags: tuple[str, ...], as_of_date: str, spans: tuple[tuple[int, int], ...],
-           forms: tuple[str, ...] = ()) -> tuple[dict, str]:
+           forms: tuple[str, ...] = (), *, starts: dict | None = None) -> tuple[dict, str]:
     """({(period end, span index): value}, unit) for the tags the filer reports, as known then.
 
     A period reported more than once takes its latest filing on or before the
@@ -231,16 +256,23 @@ def _as_of(facts: dict, tags: tuple[str, ...], as_of_date: str, spans: tuple[tup
             if latest:
                 chosen_unit = unit
                 values.update({key: fact["val"] for key, fact in latest.items()})
+                if starts is not None:
+                    starts.update({key: fact.get("start") for key, fact in latest.items()})
     return dict(sorted(values.items())), chosen_unit
 
 
 def _statement(kind: str, ticker: str, freq: str, as_of_date: str, title: str) -> str:
     as_of_date = as_of_date or datetime.now().strftime("%Y-%m-%d")
-    cik = cik_for(ticker)
+    cache = company_facts_cache.get()
+    key = ticker.strip().upper()
+    cached = cache.get(key) if cache is not None else None
+    cik = cached[0] if cached is not None else cik_for(ticker)
     if cik is None:
         raise NoMarketDataError(ticker, ticker, "not a US SEC filer")
 
-    facts = _cached_json(_FACTS_URL.format(cik=cik), f"CIK{cik}.json")
+    facts = cached[1] if cached is not None else _cached_json(_FACTS_URL.format(cik=cik), f"CIK{cik}.json")
+    if cache is not None and cached is None:
+        cache[key] = (cik, facts)
     us_gaap = (facts.get("facts") or {}).get("us-gaap")
     if not us_gaap:
         raise NoMarketDataError(ticker, ticker, "US filer with no us-gaap facts")
@@ -252,7 +284,13 @@ def _statement(kind: str, ticker: str, freq: str, as_of_date: str, title: str) -
     else:
         spans, names = (_SPANS["annual"],), [""]
     forms = () if quarterly else _ANNUAL_FORMS
-    lines = {label: _as_of(us_gaap, tags, as_of_date, spans, forms) for label, tags in _STATEMENTS[kind]}
+    cashflow = kind == "cashflow"
+    starts = {}
+    lines = {
+        label: _as_of(us_gaap, tags, as_of_date, spans, forms,
+                      starts=starts.setdefault(label, {}) if cashflow else None)
+        for label, tags in _STATEMENTS[kind]
+    }
     # Each row takes the shortest span it reports for a period, and a column
     # holds one span of one period, so a row filed only to date keeps its figure
     # beside a row filed by quarter.
@@ -281,11 +319,21 @@ def _statement(kind: str, ticker: str, freq: str, as_of_date: str, title: str) -
     # read a column off (#1517).
     rows = [",".join(["Period"] + [label if unit == "USD" else f"{label} ({unit})"
                                    for label, (_, unit) in tagged.items()])]
+    if cashflow:
+        rows[0] += ",Period start,Period type"
     for end, index in periods:
         cells = []
+        row_starts = set()
         for label, (values, unit) in tagged.items():
             value = values.get((end, index)) if chosen[label].get(end) == index else None
             cells.append("" if value is None else _millions(value) if unit == "USD" else f"{value:.2f}")
+            if cashflow and value is not None:
+                row_starts.add(starts[label].get((end, index)))
+        if cashflow:
+            # Only label a common start when every populated metric agrees.
+            start = next(iter(row_starts)) if len(row_starts) == 1 else None
+            span = "annual" if not quarterly else "year-to-date" if index else "standalone quarter"
+            cells.extend([start or "unknown or mixed", span if start else "unverified"])
         rows.append(",".join([end + names[index]] + cells))
     return header + "\n".join(rows) + "\n"
 

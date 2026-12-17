@@ -5,6 +5,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from finbotagents.agents.analyst_support.market.evidence import collect_market_evidence
 from finbotagents.agents.analyst_support.market.findings import market_findings_from_evidence
 from finbotagents.agents.context import get_instrument_context_from_state, get_language_instruction
+from finbotagents.analyst_metrics import measured_analyst, timed_call
 from finbotagents.dataflows.config import get_config
 from finbotagents.horizons import HORIZON_CONFIG, horizon_context, parse_analysis_horizon
 from finbotagents.technical_analysis.reporting import (
@@ -17,6 +18,7 @@ from finbotagents.technical_analysis.reporting import (
 
 
 def create_market_analyst(llm):
+    @measured_analyst
     def market_analyst_node(state):
         date = state["trade_date"]
         horizon = parse_analysis_horizon(state.get("analysis_horizon"))
@@ -24,7 +26,7 @@ def create_market_analyst(llm):
         history_rows = profile["history_rows"]
         language = get_config().get("output_language", "English")
 
-        market_evidence = collect_market_evidence(state)
+        market_evidence = timed_call("collection_seconds", collect_market_evidence, state)
         findings = market_findings_from_evidence(state, market_evidence)
         if market_evidence.reason:
             report = unavailable_report(
@@ -51,7 +53,7 @@ def create_market_analyst(llm):
             *indicator_lines, *(["SciPy price zones:", render_zones(zones)] if zones else []), *notes,
         ])
         indicator_headings = ", ".join(f"### {name}" for name in selected_groups) or "none"
-        result = llm.invoke([
+        result = timed_call("llm_seconds", llm.invoke, [
             SystemMessage(content=(
                 "You are the Market Analyst. Write a concise technical report in Markdown. "
                 "Use these sections in order: Price and Volume, Selected Indicators, "

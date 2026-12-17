@@ -68,7 +68,17 @@ def _exhibits(cik, accession):
 
 
 
+_QUARTER_HEADING = re.compile(
+    rf"^{_QUARTER}\s+(20\d{{2}})\s+(?:financial\s+)?(?:guidance|outlook)\b", re.I
+)
+
+
 def _period(text):
+    # A bare year is safe in a dedicated heading, not a YoY comparison sentence.
+    heading = _QUARTER_HEADING.match(text)
+    if heading:
+        number = _QUARTERS[heading[1].lower()] if heading[1] else int(heading[2])
+        return int(heading[3]), number
     quarter = re.search(_QUARTER, text, re.I)
     year = re.search(_YEAR, text, re.I)
     if not year:
@@ -141,7 +151,7 @@ def _bounds(text, metric):
 def _guidance(blocks, url, filed):
     document = " ".join(blocks)
     for index, block in enumerate(blocks):
-        if not re.match(
+        if not _QUARTER_HEADING.match(block) and not re.match(
             r"^(?:(?:FY\s*20\d{2}|20\d{2}|\w+ quarter)\s+)?"
             r"(?:financial )?(?:outlook|guidance)\b",
             block,

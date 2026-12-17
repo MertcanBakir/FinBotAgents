@@ -13,14 +13,16 @@ from finbotagents.agents.analyst_support.macro.findings import (
 )
 from finbotagents.agents.context import get_instrument_context_from_state, get_language_instruction
 from finbotagents.agents.structured import NO_EXTERNAL_TOOLS
+from finbotagents.analyst_metrics import measured_analyst, timed_call
 
 
 def create_macro_analyst(llm):
     """Collect macro evidence and generate a report with exactly one model invocation."""
+    @measured_analyst
     def macro_node(state):
         trade_date = state["trade_date"]
         horizon = state.get("analysis_horizon", "medium_3m")
-        collected = collect_macro_evidence(state, [horizon], include_news=True)
+        collected = timed_call("collection_seconds", collect_macro_evidence, state, [horizon], include_news=True)
         calculated = calculate_macro(collected, trade_date, horizon)
         findings = build_macro_findings(state, calculated)
         evidence = "\n\n".join([
@@ -28,7 +30,7 @@ def create_macro_analyst(llm):
               for indicator, item in calculated.items()],
             format_evidence("Global macro news", macro_news_only(collected["news"])),
         ])
-        result = llm.invoke([
+        result = timed_call("llm_seconds", llm.invoke, [
             SystemMessage(content=(
                 "You are the Macro Analyst. Produce a compact indicator table, a brief explanation "
                 "of conflicting signals and at most three evidence-supported transmission channels "

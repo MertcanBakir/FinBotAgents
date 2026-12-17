@@ -1,7 +1,7 @@
 """Reusable report-tree writer shared by the CLI and the programmatic API.
 
-Writes a run's per-section markdown (analysts, research, trading, risk,
-portfolio) plus a consolidated ``complete_report.md`` under ``save_path``. The
+Writes a run's per-section markdown plus a consolidated ``complete_report.md``
+under ``save_path``. The
 CLI and ``FinBotAgentsGraph.save_reports`` both call this, so a headless / API
 run produces the same on-disk report tree a CLI run does.
 """
@@ -10,10 +10,10 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from finbotagents.agent_stats import append_agent_stats
 from finbotagents.agents.rating import run_rating
 from finbotagents.dataflows.symbols import safe_ticker_component
 from finbotagents.horizons import HORIZON_CONFIG
+from finbotagents.statistics_report import render_markdown
 
 
 def analyst_names(keys) -> list[str]:
@@ -84,11 +84,12 @@ def _report_parts(final_state: dict, language="en") -> list[tuple[str, str, list
             for key in path:
                 value = (value or {}).get(key)
             if value:
-                if path == ("final_trade_decision",):
-                    value = append_agent_stats(value, final_state.get("agent_stats"), language)
                 written.append((agent, filename, value))
         if written:
             parts.append((heading, folder, written))
+    if rows := final_state.get("agent_stats"):
+        title = "Agent Çalışma İstatistikleri" if language == "tr" else "Agent Execution Statistics"
+        parts.append((f"V. {title}", "5_statistics", [(title, "statistics.md", render_markdown(rows, final_state.get("statistics_metadata") or {}, language))]))
     return parts
 
 
@@ -149,12 +150,20 @@ def write_report_tree(final_state: dict, ticker: str, save_path, settings: dict 
             raise
     language = "tr" if (settings or {}).get("output_language") == "Turkish" else "en"
     parts = _report_parts(final_state, language)
+    stats_path = save_path / "5_statistics" / "agent_stats.json"
+    if final_state.get("agent_stats"):
+        stats_path.parent.mkdir(exist_ok=True)
+        metadata = {key: value for key, value in (final_state.get("statistics_metadata") or {}).items()
+                    if key != "portfolio_seconds"}
+        stats_path.write_text(json.dumps({"agents": final_state["agent_stats"], "pre_analysis": metadata}, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    else:
+        stats_path.unlink(missing_ok=True)
     sections = []
     for heading, folder, written in parts:
         (save_path / folder).mkdir(exist_ok=True)
         for _agent, filename, text in written:
             (save_path / folder / filename).write_text(text, encoding="utf-8")
-        content = "\n\n".join(f"### {agent}\n{text}" for agent, _filename, text in written)
+        content = "\n\n".join(text if folder == "5_statistics" else f"### {agent}\n{text}" for agent, _filename, text in written)
         sections.append(f"## {heading}\n\n{content}")
 
     (save_path / "complete_report.md").write_text(
@@ -180,4 +189,6 @@ def write_report_tree(final_state: dict, ticker: str, save_path, settings: dict 
         for _agent, filename, _path in agents:
             if (folder, filename) not in current_files:
                 (save_path / folder / filename).unlink(missing_ok=True)
+    if not final_state.get("agent_stats"):
+        (save_path / "5_statistics" / "statistics.md").unlink(missing_ok=True)
     return save_path / "complete_report.md"

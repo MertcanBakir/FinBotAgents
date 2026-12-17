@@ -1,12 +1,21 @@
 """Yahoo's company P/E history and a sample of same-industry peers."""
 
+import json
+from calendar import monthrange
 from contextlib import suppress
-from datetime import datetime
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from statistics import mean, median
+from urllib.parse import quote
 
 import yfinance as yf
+from yfinance.const import _BASE_URL_
+from yfinance.data import YfData
 
+from finbotagents.dataflows.config import get_config
 from finbotagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
+from finbotagents.dataflows.files import replace_file
+from finbotagents.dataflows.fundamentals_runtime import runtime
 from finbotagents.dataflows.vendors.yahoo.common import yf_retry
 from finbotagents.dataflows.vendors.yahoo.outlook import _number, _observation
 
@@ -87,27 +96,92 @@ def get_industry_pe(ticker, as_of_date=None):
     return result
 
 
+def _pe_window_start(end, quarters):
+    if type(quarters) is not int or quarters < 2:
+        raise ValueError("pe_history_quarters must be an integer of at least 2")
+    year, month = divmod(end.year * 12 + end.month - 1 - 3 * quarters, 12)
+    last_day = monthrange(year, month + 1)[1]
+    return date(year, month + 1, min(end.day, last_day)) + timedelta(days=1)
+
+
+def _quarterly_pe(symbol, start, end):
+    # get_valuation_measures slices after fetching all metrics. Use its shared
+    # yfinance transport and the same quarterly Trailing P/E series directly.
+    url = f"{_BASE_URL_}/ws/fundamentals-timeseries/v1/finance/timeseries/{quote(symbol, safe='')}"
+    epoch = date(1970, 1, 1)
+    params = {
+        "symbol": symbol, "type": "quarterlyPeRatio",
+        "period1": (start - epoch).days * 86400,
+        "period2": ((end - epoch).days + 1) * 86400,
+    }
+    payload = yf_retry(lambda: YfData().get_raw_json(url, params=params)) or {}
+    series = payload.get("timeseries") or {}
+    if series.get("error"):
+        raise VendorUnavailableError("Yahoo quarterly P/E request failed")
+    values = {}
+    for item in series.get("result") or []:
+        for point in item.get("quarterlyPeRatio") or []:
+            if not isinstance(point, dict):
+                continue
+            try:
+                period_end = date.fromisoformat(point["asOfDate"])
+            except (KeyError, ValueError, TypeError):
+                continue
+            value = _positive((point.get("reportedValue") or {}).get("raw"))
+            if start <= period_end <= end and value is not None:
+                values[period_end.isoformat()] = value
+    return values
+
+
+def _read_pe_history(path, symbol, day, start, quarters):
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        age = (datetime.now(UTC) - datetime.fromisoformat(payload["saved_at"])).total_seconds()
+        values = payload["observations"]
+        if (payload["symbol"] == symbol and payload["observed_on"] == day
+                and 0 <= age <= 86400 and isinstance(values, dict) and 2 <= len(values) <= quarters
+                and all(start <= date.fromisoformat(end) <= date.fromisoformat(day) and _positive(value)
+                        for end, value in values.items())):
+            return values
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        pass
+    return {}
+
+
+def _pe_summary(observations):
+    return {
+        "frequency": "quarterly", "observation_count": len(observations),
+        "first_period_end": min(observations), "last_period_end": max(observations),
+        "mean_trailing_pe": round(mean(observations.values()), 2),
+        "median_trailing_pe": round(median(observations.values()), 2),
+    }
+
+
 def get_company_pe_history(ticker, as_of_date=None):
     def fetch(symbol, day):
-        frame = yf_retry(lambda: yf.Ticker(symbol).get_valuation_measures(freq="quarterly", periods=20))
-        if frame is None or "Trailing P/E" not in frame.index:
-            return {}
-        series = frame.loc["Trailing P/E"]
-        observations = {}
-        for label, value in series.items():
-            try:
-                period_end = datetime.strptime(label, "%m/%d/%Y").date().isoformat()
-            except (TypeError, ValueError):
-                continue
-            if period_end <= day and (multiple := _positive(value)) is not None:
-                observations[period_end] = multiple
+        # _observation validates the ticker and rejects historical runs first.
+        stats = runtime.get()
+        config = get_config()
+        quarters = config.get("pe_history_quarters", 20)
+        end = date.fromisoformat(day)
+        start = _pe_window_start(end, quarters)
+        path = Path(config["data_cache_dir"]) / "yahoo_pe_history" / f"{symbol}-{day}-{quarters}q.json"
+        cached = _read_pe_history(path, symbol, day, start, quarters)
+        if stats is not None:
+            key = "cache_hit" if cached else "cache_miss"
+            stats[key] = stats.get(key, 0) + 1
+        if cached:
+            return _pe_summary(cached)
+        values = _quarterly_pe(symbol, start, end)
+        observations = dict(sorted(values.items())[-quarters:])
         if len(observations) < 2:
             return {}
-        return {
-            "frequency": "quarterly", "observation_count": len(observations),
-            "first_period_end": min(observations), "last_period_end": max(observations),
-            "mean_trailing_pe": round(mean(observations.values()), 2),
-            "median_trailing_pe": round(median(observations.values()), 2),
-        }
+        with suppress(OSError, ValueError, TypeError):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            payload = json.dumps({"symbol": symbol, "observed_on": day,
+                                  "saved_at": datetime.now(UTC).isoformat(),
+                                  "observations": observations}, allow_nan=False)
+            replace_file(path, lambda tmp: Path(tmp).write_text(payload, encoding="utf-8"))
+        return _pe_summary(observations)
 
     return _observation(ticker, as_of_date, "company_pe_history", fetch)

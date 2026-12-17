@@ -79,8 +79,8 @@ def test_headless_service_real_graph_injects_user_memory_without_cli_side_effect
     decision = next(s.content_markdown for s in result.sections if s.code == "final_assessment")
     assert result.analysis_horizon == "long_12m"
     assert "**Time Horizon**: Uzun (12 ay)" in decision
-    assert "Agent Çalışma İstatistikleri" in decision
-    assert "Market Analyst" in decision
+    assert "Agent Çalışma İstatistikleri" not in decision
+    assert "Market Analyst" not in decision
     assert any("HEADLESS_MEMORY_LESSON" in prompt for prompt in captured)
     assert before == data_config._config
     assert cli_memory.read_text() == "CLI_MEMORY_UNCHANGED"
@@ -411,6 +411,12 @@ def test_agent_stats_cover_parallel_nodes_tools_and_reset(tmp_path, monkeypatch,
     assert market["usage_missing"] == 1
     assert market["tools"] == {}
     assert market["data_accesses"] == {"market_price_history": 1}
+    for analyst, count in (("Market", 1), ("News", 2), ("Macro", 7)):
+        perf = rows[f"{analyst} Analyst"]["analyst_performance"]
+        assert perf["collection_seconds"] > 0
+        assert perf["llm_seconds"] > 0
+        assert len(perf["sources"]) == count
+        assert all(source["duration_seconds"] >= 0 for source in perf["sources"].values())
     assert rows["Macro Analyst"]["tools"] == {}
     assert rows["Macro Analyst"]["llm_calls"] == 1
     assert rows["Macro Analyst"]["data_accesses"] == {

@@ -140,6 +140,7 @@ def build_default_config() -> dict:
         # News / data fetching parameters
         # Increase for longer lookback strategies or to broaden macro coverage;
         # decrease to reduce token usage in agent prompts.
+        "pe_history_quarters": 20,          # Trailing P/E lookback, in quarters
         "news_article_limit": 12,             # max articles per ticker (ticker-news)
         "global_news_article_limit": 10,      # max articles for global/macro news
         "global_news_lookback_days": 30,       # macro news lookback window

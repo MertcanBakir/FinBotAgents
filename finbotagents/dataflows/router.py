@@ -1,6 +1,7 @@
 import logging
 
 from finbotagents.agent_stats import track_data
+from finbotagents.analyst_metrics import call_provider
 from finbotagents.dataflows.config import get_config
 from finbotagents.dataflows.errors import (
     NoMarketDataError,
@@ -235,32 +236,55 @@ def route_to_vendor(method: str, *args, **kwargs):
     last_unavailable: VendorUnavailableError | None = None
     failed: Exception | None = None     # a vendor that raised something untyped
     first_error: Exception | None = None
-    for vendor in vendor_chain:
+    for vendor_index, vendor in enumerate(vendor_chain):
         vendor_impl = VENDOR_METHODS[method][vendor]
         impl_func = vendor_impl[0] if isinstance(vendor_impl, list) else vendor_impl
 
         try:
-            result = impl_func(*args, **kwargs)
+            from finbotagents.dataflows.fundamentals_runtime import runtime
+            measurement = runtime.get()
+            started = __import__("time").monotonic()
+            try:
+                result = call_provider(vendor, vendor_index > 0, impl_func, *args, **kwargs)
+            finally:
+                if measurement is not None:
+                    measurement.setdefault("queries", {})[f"{method}:{vendor}"] = __import__("time").monotonic() - started
             if (method == 'get_global_news' and kwargs.get('sector_only')
                     and isinstance(result, str) and result.startswith('DATA_UNAVAILABLE:')):
                 last_unavailable = VendorUnavailableError(result)
                 continue
+            if measurement is not None:
+                unavailable = ((isinstance(result, str) and result.startswith(("DATA_UNAVAILABLE", "NO_DATA_AVAILABLE")))
+                               or (isinstance(result, dict) and bool(result.get("unavailable") or result.get("error") or result.get("guidance_unavailable"))))
+                if unavailable:
+                    reason = result if isinstance(result, str) else (result.get("unavailable") or result.get("error") or result.get("guidance_unavailable"))
+                    measurement.setdefault("provider_failures", []).append({"method": method, "provider": vendor, "reason": str(reason)[:200]})
+                else:
+                    measurement.setdefault("providers", {})[method] = {"provider": vendor, "fallback": vendor_index > 0}
             return result
         except VendorUnavailableError as e:
+            if measurement is not None:
+                measurement.setdefault("provider_failures", []).append({"method": method, "provider": vendor, "reason": str(e)[:200]})
             logger.warning("Vendor %r unavailable for %s: %s; trying next vendor.", vendor, method, e)
             # Kept so an all-unavailable chain can say the vendor was the
             # problem, rather than reporting nothing about the symbol.
             last_unavailable = e
             continue
         except VendorNotConfiguredError as e:
+            if measurement is not None:
+                measurement.setdefault("provider_failures", []).append({"method": method, "provider": vendor, "reason": type(e).__name__})
             logger.warning("Vendor %r not configured for %s; trying next vendor.", vendor, method)
             if first_error is None:
                 first_error = e  # Surface it if no other vendor can serve the call.
             continue
         except NoMarketDataError as e:
+            if measurement is not None:
+                measurement.setdefault("provider_failures", []).append({"method": method, "provider": vendor, "reason": type(e).__name__})
             last_no_data = e  # No data here; another configured vendor may have it
             continue
         except Exception as e:
+            if measurement is not None:
+                measurement.setdefault("provider_failures", []).append({"method": method, "provider": vendor, "reason": type(e).__name__})
             # Don't let one vendor's failure crash the call when another can
             # serve it, but never swallow silently: a broken primary must be
             # visible in the logs (#989), not hidden behind a fallback's verdict.

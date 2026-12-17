@@ -1,3 +1,4 @@
+from datetime import UTC
 from types import SimpleNamespace
 
 import pandas as pd
@@ -37,8 +38,8 @@ def test_fmp_uses_own_profile_and_exact_snapshot(monkeypatch, tmp_path):
         return SimpleNamespace(status_code=200, json=lambda: rows)
 
     monkeypatch.setattr(fmp.requests, "get", request)
+    monkeypatch.setattr(valuation, "_quarterly_pe", lambda *args: {})
     monkeypatch.setattr(valuation.yf, "Ticker", lambda _: SimpleNamespace(
-        get_valuation_measures=lambda **_: pd.DataFrame(),
         get_info=lambda: pytest.fail("Yahoo peer fallback was called"),
     ))
     with run_config({"data_cache_dir": str(tmp_path)}):
@@ -71,12 +72,12 @@ def test_yahoo_fallback_keeps_peer_and_company_history_separate(monkeypatch, tmp
             get_info=lambda: {"industryKey": "other" if symbol == "D" else "semiconductors",
                               "market": "ca_market" if symbol == "E" else "us_market",
                               "trailingPE": prices[symbol]},
-            get_valuation_measures=lambda **_: pd.DataFrame(
-                [[30, 24, 30, -1, 999]], index=["Trailing P/E"],
-                columns=["Current", "9/30/2026", "6/30/2026", "3/31/2026", "12/31/2026"],
-            ),
         )
 
+    points = [{"asOfDate": end, "reportedValue": {"raw": value}} for end, value in (
+        ("2026-09-30", 24), ("2026-06-30", 30), ("2026-03-31", -1), ("2026-12-31", 999))]
+    monkeypatch.setattr(valuation, "YfData", lambda: SimpleNamespace(
+        get_raw_json=lambda *a, **k: {"timeseries": {"result": [{"quarterlyPeRatio": points}]}}))
     monkeypatch.setattr(valuation.yf, "Ticker", ticker)
     monkeypatch.setattr(valuation.yf, "Industry", lambda *a, **k: SimpleNamespace(
         top_companies=pd.DataFrame(index=["NVDA", "A", "B", "B", "C", "D", "E"]),
@@ -92,3 +93,26 @@ def test_yahoo_fallback_keeps_peer_and_company_history_separate(monkeypatch, tmp
     assert "company_trailing_pe" not in result["company_history"]
     assert "NO_DATA_AVAILABLE" in past["industry"]
     assert "unavailable" in past["company_history"]
+
+
+def test_pe_query_limits_network_window_and_isolates_cache(monkeypatch, tmp_path):
+    from datetime import datetime
+
+    calls = []
+    def fetch(url, params):
+        assert url.endswith("/timeseries/MU")
+        assert params["type"] == "quarterlyPeRatio"
+        calls.append(tuple(datetime.fromtimestamp(params[key], UTC).date().isoformat()
+                           for key in ("period1", "period2")))
+        points = [{"asOfDate": end, "reportedValue": {"raw": value}} for end, value in (
+            ("2026-09-30", 24), ("2026-06-30", 30), ("2026-03-31", 6), ("2026-12-31", 999))]
+        return {"timeseries": {"result": [{"quarterlyPeRatio": points + [None, {}]}]}}
+
+    monkeypatch.setattr(valuation, "YfData", lambda: SimpleNamespace(get_raw_json=fetch))
+    with run_config({"data_cache_dir": str(tmp_path), "pe_history_quarters": 2}):
+        result = valuation.get_company_pe_history("MU", DAY)
+        assert result["mean_trailing_pe"] == 27
+        assert valuation.get_company_pe_history("MU", DAY) == result
+    with run_config({"data_cache_dir": str(tmp_path), "pe_history_quarters": 20}):
+        assert valuation.get_company_pe_history("MU", DAY)["mean_trailing_pe"] == 20
+    assert calls == [("2026-05-14", "2026-11-14"), ("2021-11-14", "2026-11-14")]

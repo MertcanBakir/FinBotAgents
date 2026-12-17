@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from finbotagents.agent_stats import track_data
 from finbotagents.agents.analyst_support.market.calculations import prepare_market_calculations
+from finbotagents.analyst_metrics import call_provider
 from finbotagents.dataflows.errors import (
     NoMarketDataError,
     VendorError,
@@ -21,10 +22,10 @@ from finbotagents.dataflows.vendors.yahoo.snapshot import load_verified_market_r
 def load_prices(symbol, date, *, history_rows, interval):
     yahoo = None
     try:
-        yahoo = load_verified_market_rows(symbol, date, history_rows=history_rows, interval=interval)
+        yahoo = call_provider("yfinance", False, load_verified_market_rows, symbol, date, history_rows=history_rows, interval=interval)
     except VendorError as yahoo_error:
         try:
-            rows = load_daily_prices(symbol, date, history_rows=history_rows, interval=interval)
+            rows = call_provider("tiingo", True, load_daily_prices, symbol, date, history_rows=history_rows, interval=interval)
         except VendorNotConfiguredError:
             raise yahoo_error from None
         except VendorError as tiingo_error:
@@ -33,7 +34,7 @@ def load_prices(symbol, date, *, history_rows, interval):
     # A shorter history is usable, but check whether Tiingo can improve it.
     if len(yahoo) < history_rows:
         try:
-            alternative = load_daily_prices(symbol, date, history_rows=history_rows, interval=interval)
+            alternative = call_provider("tiingo", True, load_daily_prices, symbol, date, history_rows=history_rows, interval=interval)
             # Never replace a more recent Yahoo observation with an older one.
             candle = latest_daily_candle(yahoo)
             confirmed = yahoo if candle.closed is True else yahoo.iloc[:-1]

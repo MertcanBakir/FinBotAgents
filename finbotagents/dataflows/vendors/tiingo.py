@@ -5,6 +5,7 @@ import re
 import pandas as pd
 import requests
 
+from finbotagents.analyst_metrics import http_attempt
 from finbotagents.dataflows.errors import (
     NoMarketDataError,
     VendorNotConfiguredError,
@@ -32,11 +33,12 @@ def load_daily_prices(symbol, as_of_date, *, history_rows, interval="1d"):
     day = pd.Timestamp(as_of_date).normalize()
     start = day - pd.Timedelta(days=history_rows * 2 + 30)
     try:
-        response = requests.get(
-            f"https://api.tiingo.com/tiingo/daily/{canonical}/prices",
-            params={"startDate": start.strftime("%Y-%m-%d"), "endDate": day.strftime("%Y-%m-%d")},
-            headers={"Authorization": f"Token {key}"}, timeout=10, allow_redirects=False,
-        )
+        with http_attempt():
+            response = requests.get(
+                f"https://api.tiingo.com/tiingo/daily/{canonical}/prices",
+                params={"startDate": start.strftime("%Y-%m-%d"), "endDate": day.strftime("%Y-%m-%d")},
+                headers={"Authorization": f"Token {key}"}, timeout=10, allow_redirects=False,
+            )
         if response.status_code == 404:
             raise NoMarketDataError(symbol, detail="Tiingo symbol not found")
         if response.status_code != 200:

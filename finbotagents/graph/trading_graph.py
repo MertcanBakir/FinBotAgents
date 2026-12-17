@@ -75,6 +75,8 @@ class FinBotAgentsGraph:
             update_global_config: Keep legacy process-wide configuration for CLI callers.
                 Headless service callers disable it and use run-scoped configuration.
         """
+        from time import monotonic
+        initialization_started = monotonic()
         self.debug = debug
         self.config = config or DEFAULT_CONFIG
         parse_analysis_horizon(self.config.get("analysis_horizon"))
@@ -114,6 +116,9 @@ class FinBotAgentsGraph:
         self.graph = self.workflow.compile()
         self._checkpointer_ctx = None
         self._resuming = False
+        self._initialization_seconds = monotonic() - initialization_started
+        self._initialization_started = initialization_started
+        self._initialization_unused = True
 
     def resolve_instrument_context(self, ticker: str, asset_type: str = "stock",
                                    trade_date: str | None = None) -> str:
@@ -138,7 +143,7 @@ class FinBotAgentsGraph:
         """
         return str(trade_date) if is_historical(trade_date) else None
 
-    def _run_signature(self, asset_type: str, portfolio=None) -> str:
+    def _run_signature(self, asset_type: str) -> str:
         """Run inputs that must invalidate a checkpoint if changed.
 
         Keyed into the checkpoint thread ID so a resume under a different analyst
@@ -155,8 +160,6 @@ class FinBotAgentsGraph:
             f"debate={self.config['max_debate_rounds']}",
             "risk_team=removed",
             f"asset={asset_type}",
-            # None, an empty book and a changed book are three different runs.
-            f"portfolio={portfolio.fingerprint() if portfolio is not None else 'none'}",
             # The layout itself: a checkpoint saved when analysts ran one after
             # another has pending nodes this graph no longer has, and one saved
             # before the Memory Log step would resume without the lessons.
@@ -166,7 +169,7 @@ class FinBotAgentsGraph:
             f"settings={digest}",
         ])
 
-    def propagate(self, company_name, trade_date, asset_type: str = "stock", portfolio=None):
+    def propagate(self, company_name, trade_date, asset_type: str = "stock"):
         """Run the trading agents graph for a company on a specific date.
 
         ``asset_type`` selects between the stock pipeline (default) and the
@@ -185,13 +188,13 @@ class FinBotAgentsGraph:
         trade_date = _validate_trade_date(trade_date)
 
         with run_config(self.config), \
-                self.checkpoint_scope(company_name, trade_date, asset_type, portfolio) as thread_id_value:
+                self.checkpoint_scope(company_name, trade_date, asset_type) as thread_id_value:
             return self._run_graph(
                 company_name, trade_date, asset_type=asset_type,
-                checkpoint_thread_id=thread_id_value, portfolio=portfolio,
+                checkpoint_thread_id=thread_id_value,
             )
 
-    def begin_checkpoint(self, company_name, trade_date, asset_type: str = "stock", portfolio=None) -> str | None:
+    def begin_checkpoint(self, company_name, trade_date, asset_type: str = "stock") -> str | None:
         """Recompile the graph with a per-ticker checkpointer and return the
         ``thread_id`` to inject into the stream/invoke ``config`` (or ``None``
         when checkpointing is disabled).
@@ -205,7 +208,7 @@ class FinBotAgentsGraph:
         self._resuming = False
         if not self.config.get("checkpoint_enabled"):
             return None
-        signature = self._run_signature(asset_type, portfolio)
+        signature = self._run_signature(asset_type)
         self._checkpointer_ctx = get_checkpointer(self.config["data_cache_dir"], company_name)
         saver = self._checkpointer_ctx.__enter__()
         self.graph = self.workflow.compile(checkpointer=saver)
@@ -239,19 +242,19 @@ class FinBotAgentsGraph:
         self._resuming = False
 
     @contextmanager
-    def checkpoint_scope(self, company_name, trade_date, asset_type: str = "stock", portfolio=None):
+    def checkpoint_scope(self, company_name, trade_date, asset_type: str = "stock"):
         """Context-manager form of begin/end_checkpoint for the propagate path."""
         try:
-            yield self.begin_checkpoint(company_name, trade_date, asset_type, portfolio)
+            yield self.begin_checkpoint(company_name, trade_date, asset_type)
         finally:
             self.end_checkpoint()
 
-    def clear_checkpoint_on_success(self, company_name, trade_date, asset_type: str = "stock", portfolio=None):
+    def clear_checkpoint_on_success(self, company_name, trade_date, asset_type: str = "stock"):
         """Drop a completed run's checkpoint so a later run starts fresh (#1249)."""
         if self.config.get("checkpoint_enabled"):
             clear_checkpoint(
                 self.config["data_cache_dir"], company_name, str(trade_date),
-                self._run_signature(asset_type, portfolio),
+                self._run_signature(asset_type),
             )
 
     def run_settings(self) -> dict:
@@ -291,27 +294,58 @@ class FinBotAgentsGraph:
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         return Path(self.config["results_dir"]) / "reports" / f"{safe_ticker_component(ticker)}_{stamp}"
 
-    def create_run_state(self, company_name, trade_date, asset_type: str = "stock", portfolio=None):
+    def create_run_state(self, company_name, trade_date, asset_type: str = "stock"):
         """Build a run's initial state; propagate() and the CLI both start here.
 
         Injects the resolved instrument identity for every agent (#814). The
         memory log's lessons are not here: the graph's Memory Log step settles
         and loads them alongside the analysts (see ``_memory_step``).
         """
+        from time import monotonic
+
+        from finbotagents.analyst_metrics import measure_source, standalone_measurements
+        started = monotonic()
         trade_date = _validate_trade_date(trade_date)
-        instrument_context = self.resolve_instrument_context(company_name, asset_type, trade_date)
+        source_report = {"sources": {}}
+        with standalone_measurements(source_report):
+            instrument_context = measure_source("identity", self.resolve_instrument_context, company_name, asset_type, trade_date)
+        identity_measurement = source_report["sources"].get("identity", {})
+        identity_measurement["provider"] = "yahoo"
+        identity_measurement["status"] = "success" if getattr(instrument_context, "identity", {}) else "empty"
+        if not identity_measurement.get("http_durations"):
+            identity_measurement.pop("http_requests", None)
+            if not identity_measurement.get("cache_hit") and not identity_measurement.get("cache_miss"):
+                identity_measurement.pop("cache_hit", None)
+                identity_measurement.pop("cache_miss", None)
+        identity_seconds = monotonic() - started
+        state_started = monotonic()
         initial_state = self.propagator.create_initial_state(
             company_name,
             trade_date,
             asset_type=asset_type,
             instrument_context=str(instrument_context),
             instrument_identity=getattr(instrument_context, 'identity', {}),
-            portfolio_context=portfolio.render(company_name) if portfolio is not None else "",
             analysis_horizon=parse_analysis_horizon(self.config.get("analysis_horizon")),
         )
         if hasattr(self, "selected_analysts"):
             initial_state["selected_analysts"] = list(self.selected_analysts)
+        origin = getattr(self, "_initialization_started", started) if getattr(self, "_initialization_unused", False) else started
+        initialization = getattr(self, "_initialization_seconds", None) if getattr(self, "_initialization_unused", False) else None
+        self._initialization_unused = False
+        self._pre_statistics = {"started": origin, "initialization_seconds": initialization, "identity_seconds": identity_seconds,
+                                "state_seconds": monotonic() - state_started,
+                                "sources": source_report["sources"]}
         return initial_state
+
+    def statistics_metadata(self):
+        from time import monotonic
+        pre = dict(getattr(self, "_pre_statistics", {}))
+        started = pre.pop("started", None)
+        origin = started
+        pre["pre_analysis_seconds"] = (self.agent_stats.started - origin) if origin is not None else None
+        pre["graph_seconds"] = monotonic() - self.agent_stats.started
+        pre["total_seconds"] = (monotonic() - origin) if origin is not None else None
+        return pre
 
     def _memory_step(self, state):
         """The graph's Memory Log step, alongside the analysts (#1428): settle every
@@ -378,9 +412,9 @@ class FinBotAgentsGraph:
         )
 
     def _run_graph(self, company_name, trade_date, asset_type: str = "stock",
-                   checkpoint_thread_id: str | None = None, portfolio=None):
+                   checkpoint_thread_id: str | None = None):
         """Execute the graph and write the resulting state to disk and memory log."""
-        init_agent_state = self.create_run_state(company_name, trade_date, asset_type, portfolio)
+        init_agent_state = self.create_run_state(company_name, trade_date, asset_type)
         self.agent_stats.reset()
         args = self.propagator.get_graph_args(callbacks=[self.agent_stats])
 
@@ -406,10 +440,11 @@ class FinBotAgentsGraph:
             final_state = self.graph.invoke(graph_input, **args)
 
         final_state["agent_stats"] = self.agent_stats.snapshot()
+        final_state["statistics_metadata"] = self.statistics_metadata()
         self.record_decision(company_name, trade_date, final_state)
 
         # Clear checkpoint on successful completion to avoid stale state.
-        self.clear_checkpoint_on_success(company_name, trade_date, asset_type, portfolio)
+        self.clear_checkpoint_on_success(company_name, trade_date, asset_type)
 
         return final_state, run_rating(final_state)
 

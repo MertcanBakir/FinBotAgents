@@ -18,7 +18,6 @@ class Propagator:
         asset_type: str = "stock",
         past_context: str = "",
         instrument_context: str = "",
-        portfolio_context: str = "",
         *,
         analysis_horizon: str,
         instrument_identity: dict | None = None,
@@ -41,7 +40,6 @@ class Propagator:
             "analysis_horizon": parse_analysis_horizon(analysis_horizon),
             "past_context": past_context,
             "memory_note": "",
-            "portfolio_context": portfolio_context,
             "investment_debate_state": InvestDebateState(
                 {
                     "bull_update": "",

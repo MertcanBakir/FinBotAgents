@@ -122,8 +122,6 @@ def normalize_result(
         },
         ensure_ascii=False,
     )
-    from finbotagents.agent_stats import append_agent_stats
-
     values = [
         ("executive_summary", _summary(decision), {}),
         ("technical", _text(state.get("market_report")), {}),
@@ -138,9 +136,7 @@ def normalize_result(
             {"research_manager": text} if (text := _text(state.get("investment_plan"))) else {},
         ),
         ("risk", None, {}),
-        ("final_assessment", redact_text(append_agent_stats(
-            decision, state.get("agent_stats"), request.language
-        )), {}),
+        ("final_assessment", redact_text(decision), {}),
         ("provenance", redact_text(provenance), {}),
         ("disclaimer", DISCLAIMER[request.language], {}),
     ]

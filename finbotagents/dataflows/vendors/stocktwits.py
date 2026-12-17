@@ -26,6 +26,7 @@ from time import monotonic
 from urllib.request import Request, urlopen
 
 from finbotagents.agent_stats import track_data
+from finbotagents.analyst_metrics import http_attempt, increment
 from finbotagents.dataflows.date_window import coverage_gap, in_window, to_utc
 from finbotagents.dataflows.symbols import crypto_base
 
@@ -118,11 +119,12 @@ def fetch_stocktwits_messages(
     for _ in range(max_pages):
         remaining = deadline - monotonic()
         if remaining <= 0:
+            increment("timeouts")
             fetch_note = "Fetch time budget reached; partial coverage."
             break
         req = Request(next_url, headers={"User-Agent": _UA, "Accept": "application/json"})
         try:
-            with urlopen(req, timeout=remaining) as resp:
+            with http_attempt(), urlopen(req, timeout=remaining) as resp:
                 data = json.loads(resp.read())
         except (OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
             logger.warning("StockTwits fetch failed for %s: %s", ticker, exc)
