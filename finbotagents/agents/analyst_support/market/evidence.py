@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 
 from finbotagents.agent_stats import track_data
-from finbotagents.analyst_metrics import call_provider
 from finbotagents.agents.analyst_support.market.calculations import prepare_market_calculations
+from finbotagents.analyst_metrics import call_provider
 from finbotagents.dataflows.errors import (
     NoMarketDataError,
     VendorError,

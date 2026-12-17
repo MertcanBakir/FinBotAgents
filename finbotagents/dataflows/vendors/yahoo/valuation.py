@@ -1,9 +1,9 @@
 """Yahoo's company P/E history and a sample of same-industry peers."""
 
+import json
 from calendar import monthrange
 from contextlib import suppress
-from datetime import date, datetime, timedelta, timezone
-import json
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from statistics import mean, median
 from urllib.parse import quote
@@ -13,9 +13,9 @@ from yfinance.const import _BASE_URL_
 from yfinance.data import YfData
 
 from finbotagents.dataflows.config import get_config
+from finbotagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
 from finbotagents.dataflows.files import replace_file
 from finbotagents.dataflows.fundamentals_runtime import runtime
-from finbotagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
 from finbotagents.dataflows.vendors.yahoo.common import yf_retry
 from finbotagents.dataflows.vendors.yahoo.outlook import _number, _observation
 
@@ -136,7 +136,7 @@ def _quarterly_pe(symbol, start, end):
 def _read_pe_history(path, symbol, day, start, quarters):
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-        age = (datetime.now(timezone.utc) - datetime.fromisoformat(payload["saved_at"])).total_seconds()
+        age = (datetime.now(UTC) - datetime.fromisoformat(payload["saved_at"])).total_seconds()
         values = payload["observations"]
         if (payload["symbol"] == symbol and payload["observed_on"] == day
                 and 0 <= age <= 86400 and isinstance(values, dict) and 2 <= len(values) <= quarters
@@ -179,7 +179,7 @@ def get_company_pe_history(ticker, as_of_date=None):
         with suppress(OSError, ValueError, TypeError):
             path.parent.mkdir(parents=True, exist_ok=True)
             payload = json.dumps({"symbol": symbol, "observed_on": day,
-                                  "saved_at": datetime.now(timezone.utc).isoformat(),
+                                  "saved_at": datetime.now(UTC).isoformat(),
                                   "observations": observations}, allow_nan=False)
             replace_file(path, lambda tmp: Path(tmp).write_text(payload, encoding="utf-8"))
         return _pe_summary(observations)

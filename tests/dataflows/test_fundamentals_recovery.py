@@ -1,13 +1,13 @@
-from datetime import datetime, timedelta, timezone
 import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import requests
 
+from finbotagents.agents.analyst_support.fundamentals.evidence import _result_status
+from finbotagents.dataflows.errors import VendorUnavailableError
 from finbotagents.dataflows.fundamentals_runtime import runtime
 from finbotagents.dataflows.vendors.yahoo import fundamentals as yahoo
-from finbotagents.dataflows.errors import VendorUnavailableError
-from finbotagents.agents.analyst_support.fundamentals.evidence import _result_status
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ def test_complete_profile_cache_fallback_and_attribution(monkeypatch, profile_en
 def test_invalid_cached_profile_rejected(monkeypatch, profile_env, offset, day):
     path = yahoo._profile_path("MU")
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"symbol": "MU", "observed_on": day, "saved_at": (datetime.now(timezone.utc) + timedelta(seconds=offset)).isoformat(), "info": {"currency": "USD", "marketCap": 1, "trailingPE": 1, "forwardPE": 1}}))
+    path.write_text(json.dumps({"symbol": "MU", "observed_on": day, "saved_at": (datetime.now(UTC) + timedelta(seconds=offset)).isoformat(), "info": {"currency": "USD", "marketCap": 1, "trailingPE": 1, "forwardPE": 1}}))
     monkeypatch.setattr(yahoo, "yf_retry", lambda _: (_ for _ in ()).throw(VendorUnavailableError("timeout")))
     with pytest.raises(VendorUnavailableError):
         yahoo.get_fundamentals("MU", "2026-12-16")
@@ -76,7 +76,8 @@ def test_exhausted_retries_report_error(monkeypatch, profile_env):
 
 def test_sec_and_fmp_count_real_requests_once(monkeypatch, profile_env):
     from types import SimpleNamespace
-    from finbotagents.dataflows.vendors import sec_edgar, fmp
+
+    from finbotagents.dataflows.vendors import fmp, sec_edgar
     response = SimpleNamespace(status_code=200, headers={}, json=lambda: [], raise_for_status=lambda: None)
     calls = []
     monkeypatch.setattr(sec_edgar, "sec_rate_limit", lambda: None)
@@ -98,6 +99,7 @@ def test_sec_cache_hit_does_not_count_http(monkeypatch, profile_env, tmp_path):
 
 def test_expired_deadline_blocks_yahoo_http(monkeypatch, profile_env):
     import time
+
     from finbotagents.dataflows.vendors.yahoo import common
     calls = []
     profile_env["deadline"] = time.monotonic() - 1
@@ -145,6 +147,7 @@ def test_identity_lookup_seeds_first_run_fallback(monkeypatch, profile_env):
 
 def test_standard_session_still_uses_cache_at_collection_deadline(monkeypatch, profile_env):
     from threading import Event
+
     from finbotagents.agents.analyst_support.fundamentals import evidence
 
     day = "2026-12-16"
@@ -178,6 +181,7 @@ def test_standard_session_still_uses_cache_at_collection_deadline(monkeypatch, p
 
 def test_parallel_identity_reuse_and_daily_history(monkeypatch, profile_env, tmp_path):
     from types import SimpleNamespace
+
     from finbotagents.agents.analyst_support.fundamentals import evidence
     from finbotagents.dataflows.config import run_config
     from finbotagents.dataflows.vendors.yahoo import outlook, valuation
@@ -216,3 +220,11 @@ def test_parallel_identity_reuse_and_daily_history(monkeypatch, profile_env, tmp
     assert first["performance"]["sources"]["company_history"]["cache_miss"] == 1
     assert second["performance"]["sources"]["company_history"]["cache_hit"] == 1
     assert first["sources"] == second["sources"]
+
+
+def test_empty_profile_reports_canonical_symbol(monkeypatch):
+    from finbotagents.dataflows.vendors.yahoo import fundamentals
+    calls = []
+    monkeypatch.setattr(fundamentals, "raise_for_empty", lambda *args: calls.append(args))
+    fundamentals._format_profile("MU", {"trailingPegRatio": None}, "2026-12-17", False, None)
+    assert calls == [("MU", "MU", "fundamental fields")]

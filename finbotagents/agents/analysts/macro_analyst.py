@@ -1,7 +1,6 @@
 """Macroeconomic analysis, one model invocation per report."""
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from finbotagents.analyst_metrics import measured_analyst, timed_call
 from finbotagents.agents.analyst_support.collection import (
     format_evidence,
 )
@@ -14,6 +13,7 @@ from finbotagents.agents.analyst_support.macro.findings import (
 )
 from finbotagents.agents.context import get_instrument_context_from_state, get_language_instruction
 from finbotagents.agents.structured import NO_EXTERNAL_TOOLS
+from finbotagents.analyst_metrics import measured_analyst, timed_call
 
 
 def create_macro_analyst(llm):

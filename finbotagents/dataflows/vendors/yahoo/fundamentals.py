@@ -1,26 +1,25 @@
-from contextvars import ContextVar
-from datetime import datetime, timezone
 import json
 import math
-from time import monotonic
+from contextvars import ContextVar
+from datetime import UTC, datetime
 from pathlib import Path
+from time import monotonic
 from typing import Annotated
 
 import yfinance as yf
 
+from finbotagents.dataflows.config import get_config
 from finbotagents.dataflows.date_window import (
     get_current_date,
     withhold_live_profile,
     withhold_undated_statements,
     withhold_undisclosed_trades,
 )
-from finbotagents.dataflows.errors import VendorUnavailableError, NoMarketDataError
-from finbotagents.dataflows.config import get_config
+from finbotagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
 from finbotagents.dataflows.files import replace_file
 from finbotagents.dataflows.fundamentals_runtime import runtime
-from finbotagents.dataflows.symbols import safe_ticker_component
 from finbotagents.dataflows.net import vendor_reachable
-from finbotagents.dataflows.symbols import normalize_symbol
+from finbotagents.dataflows.symbols import normalize_symbol, safe_ticker_component
 from finbotagents.dataflows.vendors.sec_edgar import statement_capture
 from finbotagents.dataflows.vendors.yahoo.common import (
     YAHOO_HOST,
@@ -74,7 +73,7 @@ def _write_profile(symbol, info, day):
         return
     try:
         payload = json.dumps({"symbol": symbol, "observed_on": day,
-                              "saved_at": datetime.now(timezone.utc).isoformat(), "info": info}, allow_nan=False)
+                              "saved_at": datetime.now(UTC).isoformat(), "info": info}, allow_nan=False)
         path = _profile_path(symbol, day)
         path.parent.mkdir(parents=True, exist_ok=True)
         replace_file(path, lambda temp: Path(temp).write_text(payload, encoding="utf-8"))
@@ -85,7 +84,7 @@ def _read_profile(symbol, day):
     try:
         payload = json.loads(_profile_path(symbol, day).read_text(encoding="utf-8"))
         saved = datetime.fromisoformat(payload["saved_at"])
-        age = (datetime.now(timezone.utc) - saved).total_seconds()
+        age = (datetime.now(UTC) - saved).total_seconds()
         if (payload["symbol"] == symbol and payload["observed_on"] == day
                 and 0 <= age <= 86400 and _complete_profile(payload["info"])):
             return payload["info"]
@@ -237,7 +236,7 @@ def _format_profile(canonical, info, day, cached, capture):
     # "no usable fields" as no data rather than emitting a bare header the
     # agent might fabricate around.
     if not lines:
-        raise_for_empty(ticker, canonical, "fundamental fields")
+        raise_for_empty(canonical, canonical, "fundamental fields")
 
     provenance = f"Source: Yahoo Finance; observed on: {day}" + ("; cached observation" if cached else "")
     return f"# Company Fundamentals for {canonical}\n{provenance}\n\n" + "\n".join(lines)

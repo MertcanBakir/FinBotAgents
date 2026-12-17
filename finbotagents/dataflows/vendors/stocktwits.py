@@ -25,8 +25,8 @@ from datetime import datetime
 from time import monotonic
 from urllib.request import Request, urlopen
 
-from finbotagents.analyst_metrics import http_attempt, increment
 from finbotagents.agent_stats import track_data
+from finbotagents.analyst_metrics import http_attempt, increment
 from finbotagents.dataflows.date_window import coverage_gap, in_window, to_utc
 from finbotagents.dataflows.symbols import crypto_base
 

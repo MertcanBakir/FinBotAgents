@@ -189,3 +189,15 @@ def test_terminal_full_report_ends_with_agent_statistics(monkeypatch):
     text = output.getvalue()
     assert text.index("FINAL_DECISION") < text.index("Agent Çalışma İstatistikleri")
     assert "Market Analyst" in text
+
+
+def test_unowned_callbacks_do_not_change_agent_totals():
+    handler = AgentStatsHandler()
+    handler.on_llm_start({}, [], run_id="outside", parent_run_id=None)
+    handler.on_llm_error(RuntimeError(), run_id="outside")
+    handler.on_tool_end("ok", run_id="unknown")
+    handler.data_access("unknown", "fetch")
+    handler.data_outcome("unknown", "fetch", "unavailable")
+    handler.analyst_performance("unknown", {"sources": {}})
+    handler.fundamentals_performance("unknown", {"source_errors": 1})
+    assert not handler.snapshot()

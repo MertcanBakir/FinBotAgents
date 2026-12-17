@@ -1,3 +1,4 @@
+import contextlib
 from contextvars import ContextVar
 from threading import Barrier
 from types import SimpleNamespace
@@ -46,10 +47,8 @@ def test_company_facts_cache_is_scoped_to_context(monkeypatch):
     token = sec_edgar.company_facts_cache.set({})
     try:
         for kind in ("income_statement", "balance_sheet", "cashflow"):
-            try:
+            with contextlib.suppress(sec_edgar.NoMarketDataError):
                 sec_edgar._statement(kind, "MU", "quarterly", "2026-01-01", kind)
-            except sec_edgar.NoMarketDataError:
-                pass
     finally:
         sec_edgar.company_facts_cache.reset(token)
     assert len(calls) == 1
@@ -128,6 +127,7 @@ def test_targets_survive_unavailable_profile_without_assuming_currency(monkeypat
 def test_yahoo_tasks_serialize_in_agent_snapshot(monkeypatch):
     """Use real ticker/session construction without making external requests."""
     import json
+
     from finbotagents.agent_stats import AgentStatsHandler, render_agent_stats
     from finbotagents.dataflows.vendors.yahoo import common
 

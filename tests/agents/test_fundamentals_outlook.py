@@ -53,10 +53,11 @@ def test_sec_guidance_reads_dated_exhibits_and_matches_verified_estimate_period(
 
 
 def test_price_targets_retry_uses_fresh_ticker_and_shared_profile(monkeypatch):
+    import requests
+
+    from finbotagents.dataflows.fundamentals_runtime import runtime
     from finbotagents.dataflows.vendors.yahoo import outlook
     from finbotagents.dataflows.vendors.yahoo.fundamentals import profile_capture
-    from finbotagents.dataflows.fundamentals_runtime import runtime
-    import requests
 
     instances = []
     class Ticker:

@@ -10,7 +10,10 @@ from finbotagents.dataflows.errors import VendorUnavailableError
 from finbotagents.dataflows.symbols import normalize_symbol, safe_ticker_component
 from finbotagents.dataflows.vendors.yahoo.common import yf_retry
 from finbotagents.dataflows.vendors.yahoo.fundamentals import (
-    _MAIN_UNIT, profile_capture, recent_identity_profile, record_profile_reuse,
+    _MAIN_UNIT,
+    profile_capture,
+    recent_identity_profile,
+    record_profile_reuse,
 )
 
 

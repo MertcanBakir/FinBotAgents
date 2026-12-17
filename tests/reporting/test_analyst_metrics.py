@@ -5,10 +5,14 @@ from unittest.mock import Mock
 
 import pytest
 
-from finbotagents.analyst_metrics import (
-    current_source, http_attempt, increment, measure_source, measured_analyst,
-)
 from finbotagents.agents.analyst_support.market import evidence
+from finbotagents.analyst_metrics import (
+    current_source,
+    http_attempt,
+    increment,
+    measure_source,
+    measured_analyst,
+)
 from finbotagents.dataflows.errors import VendorUnavailableError
 from finbotagents.dataflows.vendors.yahoo import common
 
@@ -73,8 +77,73 @@ def fetch(cold):
 """, yahoo)
     run = measured_analyst(measure_source)
     for cold in (True, False):
-        run("news", common.yf_retry, lambda: yahoo["fetch"](cold))
+        run("news", common.yf_retry, lambda cold=cold: yahoo["fetch"](cold))
     first, second = [report["sources"]["news"] for report in reports]
     assert first["http_requests"] == 3 and second["http_requests"] == 1
     assert set(first["yahoo_seconds"]) == {"cookie", "crumb", "session", "data"}
     assert set(second["yahoo_seconds"]) == {"session", "data"}
+
+
+@pytest.mark.parametrize(("payload", "expected"), [
+    (None, "empty"), ("", "empty"), ("No data", "empty"),
+    ("SKIPPED: historical", "skipped"), ("Transactions are withheld", "skipped"),
+    ("DATA_UNAVAILABLE: timeout", "unavailable"), ("partial coverage", "partial"),
+    ({"observations": []}, "empty"), ({"observations": [1]}, "success"),
+    ({"reason": "missing_key"}, "unavailable"), ({"unavailable": True}, "unavailable"),
+])
+def test_source_outcome_and_repeated_queries(payload, expected):
+    from finbotagents.analyst_metrics import standalone_measurements
+    report = {"sources": {}}
+    with standalone_measurements(report):
+        for _ in range(2):
+            measure_source("stocktwits", lambda: payload)
+    assert list(report["sources"]) == ["stocktwits", "stocktwits #2"]
+    for item in report["sources"].values():
+        assert item["provider"] == "stocktwits"
+        assert item["status"] == expected
+
+
+def test_macro_keyword_arguments_and_timeout():
+    from finbotagents.analyst_metrics import standalone_measurements
+
+    def load(**kwargs):
+        with http_attempt():
+            raise TimeoutError
+
+    report = {"sources": {}}
+    with standalone_measurements(report), pytest.raises(TimeoutError):
+        measure_source("vendor_router", load, method="get_macro_observations", indicator="cpi")
+    item = report["sources"]["get_macro_observations.cpi"]
+    assert item["status"] == "timeout"
+    assert item["http_requests"] == item["timeouts"] == 1
+    assert "status" not in item["http_details"][0]
+
+
+def test_response_metadata_rejects_invalid_fields():
+    from datetime import timedelta
+
+    from finbotagents.analyst_metrics import response_details
+    for elapsed in (-1, timedelta(seconds=-1)):
+        assert response_details(SimpleNamespace(elapsed=elapsed), 2) == {"duration_seconds": 2}
+    response = SimpleNamespace(elapsed=.5, headers={"Content-Length": "unknown"})
+    assert response_details(response, 1) == {"duration_seconds": 1, "ttfb_seconds": .5}
+
+
+def test_yahoo_preserves_external_profiler(monkeypatch):
+    from finbotagents.dataflows.vendors.yahoo.timing import observe_yahoo
+    existing = object()
+    monkeypatch.setattr(sys, "getprofile", lambda: existing)
+    item = {}
+    with observe_yahoo(item):
+        assert sys.getprofile() is existing
+    assert item["unmeasured_http"]
+    assert len(item["yahoo_calls"]) == 1
+
+
+def test_yahoo_profile_denied_keeps_request_result(monkeypatch):
+    from finbotagents.dataflows.vendors.yahoo.timing import observe_yahoo
+    monkeypatch.setattr(sys, "setprofile", Mock(side_effect=PermissionError))
+    item = {}
+    with observe_yahoo(item):
+        assert current_source() is None
+    assert item["unmeasured_http"]

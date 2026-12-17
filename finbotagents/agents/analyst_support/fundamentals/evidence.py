@@ -1,18 +1,21 @@
 """Prepare period-limited financial statement evidence."""
 import logging
 import re
+from calendar import monthrange
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextvars import copy_context
-from calendar import monthrange
 from datetime import date
 from time import monotonic
 
 from finbotagents.agents import tools
 from finbotagents.dataflows.date_window import get_current_date
-from finbotagents.dataflows.vendors.sec_edgar import statement_capture, company_facts_cache
-from finbotagents.dataflows.vendors.yahoo.fundamentals import cached_profile_on_timeout, profile_capture
-from finbotagents.dataflows.vendors.yahoo.valuation import compare_pe_benchmarks
 from finbotagents.dataflows.fundamentals_runtime import runtime
+from finbotagents.dataflows.vendors.sec_edgar import company_facts_cache, statement_capture
+from finbotagents.dataflows.vendors.yahoo.fundamentals import (
+    cached_profile_on_timeout,
+    profile_capture,
+)
+from finbotagents.dataflows.vendors.yahoo.valuation import compare_pe_benchmarks
 
 logger = logging.getLogger(__name__)
 

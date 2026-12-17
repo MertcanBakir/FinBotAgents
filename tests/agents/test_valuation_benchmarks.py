@@ -1,3 +1,4 @@
+from datetime import UTC
 from types import SimpleNamespace
 
 import pandas as pd
@@ -95,13 +96,13 @@ def test_yahoo_fallback_keeps_peer_and_company_history_separate(monkeypatch, tmp
 
 
 def test_pe_query_limits_network_window_and_isolates_cache(monkeypatch, tmp_path):
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     calls = []
     def fetch(url, params):
         assert url.endswith("/timeseries/MU")
         assert params["type"] == "quarterlyPeRatio"
-        calls.append(tuple(datetime.fromtimestamp(params[key], timezone.utc).date().isoformat()
+        calls.append(tuple(datetime.fromtimestamp(params[key], UTC).date().isoformat()
                            for key in ("period1", "period2")))
         points = [{"asOfDate": end, "reportedValue": {"raw": value}} for end, value in (
             ("2026-09-30", 24), ("2026-06-30", 30), ("2026-03-31", 6), ("2026-12-31", 999))]

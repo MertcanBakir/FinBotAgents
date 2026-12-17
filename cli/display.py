@@ -14,11 +14,11 @@ from rich.table import Table
 from rich.text import Text
 
 from cli.display_buffer import MessageBuffer
-from finbotagents.statistics_report import render_markdown
 from finbotagents.graph.analyst_execution import (
     ANALYST_NODE_SPECS,
     AnalystExecutionPlan,
 )
+from finbotagents.statistics_report import render_markdown
 
 console = Console()
 

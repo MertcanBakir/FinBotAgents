@@ -5,16 +5,24 @@ import logging
 import math
 import time
 
+import requests
 import yfinance as yf
+from curl_cffi.requests.exceptions import (
+    ConnectionError as CurlConnectionError,
+    Timeout as CurlTimeout,
+)
 from yfinance.exceptions import YFPricesMissingError, YFRateLimitError
 
 from finbotagents.analyst_metrics import current_source, increment
 from finbotagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
+from finbotagents.dataflows.fundamentals_runtime import (
+    RETRY_STATUS,
+    remaining_timeout,
+    retry_after,
+    runtime,
+)
 from finbotagents.dataflows.net import vendor_reachable
 from finbotagents.dataflows.vendors.yahoo.timing import observe_yahoo
-from finbotagents.dataflows.fundamentals_runtime import runtime, RETRY_STATUS, retry_after, remaining_timeout
-import requests
-from curl_cffi.requests.exceptions import Timeout as CurlTimeout, ConnectionError as CurlConnectionError
 
 logger = logging.getLogger(__name__)
 

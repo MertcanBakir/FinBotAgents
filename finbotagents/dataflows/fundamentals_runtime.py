@@ -1,8 +1,8 @@
 """Request policy and measurements scoped to a fundamentals collection task."""
-from contextvars import ContextVar
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 import time
+from contextvars import ContextVar
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from threading import Lock
 
 import requests
@@ -30,7 +30,7 @@ def retry_after(response):
         return max(0, float(value))
     except ValueError:
         try:
-            return max(0, (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds())
+            return max(0, (parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds())
         except (TypeError, ValueError, OverflowError):
             return 0
 

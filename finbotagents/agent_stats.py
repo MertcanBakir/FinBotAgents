@@ -13,8 +13,9 @@ from time import monotonic
 from typing import Literal
 
 from langchain_core.callbacks import BaseCallbackHandler
-from finbotagents.analyst_metrics import measure_source
 from pydantic import BaseModel, ConfigDict, Field
+
+from finbotagents.analyst_metrics import measure_source
 
 AGENTS = frozenset(
     {

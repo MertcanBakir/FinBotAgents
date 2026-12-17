@@ -3,7 +3,6 @@ from datetime import date, timedelta
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from finbotagents.analyst_metrics import measured_analyst, timed_call
 from finbotagents.agents.analyst_support.collection import (
     fetch_evidence,
     format_evidence,
@@ -22,6 +21,7 @@ from finbotagents.agents.analyst_support.news.rendering import (
 from finbotagents.agents.context import get_instrument_context_from_state, get_language_instruction
 from finbotagents.agents.structured import NO_EXTERNAL_TOOLS
 from finbotagents.agents.tools import get_global_news, get_insider_transactions, get_news
+from finbotagents.analyst_metrics import measured_analyst, timed_call
 from finbotagents.dataflows.config import get_config
 from finbotagents.dataflows.vendors.stocktwits import fetch_stocktwits_messages
 from finbotagents.horizons import HORIZON_CONFIG

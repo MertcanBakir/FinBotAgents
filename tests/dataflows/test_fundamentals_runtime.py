@@ -74,3 +74,77 @@ def test_deadline_caps_request_timeout(monkeypatch):
         assert policy.remaining_timeout() == 3
     finally:
         policy.runtime.reset(token)
+
+
+@pytest.mark.parametrize("budget,expected", [(0, 0), (14, 3)])
+@pytest.mark.parametrize("failure", [503, requests.ConnectionError, requests.Timeout])
+def test_request_exhaustion_preserves_last_result(monkeypatch, budget, expected, failure):
+    sleeps = []
+    monkeypatch.setattr(policy.time, "sleep", sleeps.append)
+    response = SimpleNamespace(status_code=503, headers={})
+    def request():
+        if failure == 503:
+            return response
+        raise failure()
+    stats = {"timeouts": 0, "retries": 0, "retry_budget": budget}
+    token = policy.runtime.set(stats)
+    try:
+        if failure == 503:
+            assert policy.request_with_retry(request) is response
+        else:
+            with pytest.raises(failure):
+                policy.request_with_retry(request)
+    finally:
+        policy.runtime.reset(token)
+    assert sleeps == [2, 4, 8][:expected]
+    assert stats["retries"] == expected
+    assert stats["timeouts"] == (expected + 1 if failure is requests.Timeout else 0)
+
+
+@pytest.mark.parametrize("header", ["bad date", "Thu, 01 Jan 1970 00:00:00 GMT", "-3"])
+def test_retry_after_invalid_or_expired(header):
+    assert policy.retry_after(SimpleNamespace(headers={"Retry-After": header})) == 0
+
+
+def test_quarterly_history_filters_bad_points_and_errors(monkeypatch):
+    from datetime import date
+
+    from finbotagents.dataflows.errors import VendorUnavailableError
+    from finbotagents.dataflows.vendors.yahoo import valuation
+    start, end = date(2025, 1, 1), date(2025, 12, 31)
+    points = [None, {}, {"asOfDate": "invalid"},
+              {"asOfDate": "2024-12-31", "reportedValue": {"raw": 8}},
+              {"asOfDate": "2025-03-31", "reportedValue": {"raw": -1}},
+              {"asOfDate": "2025-06-30", "reportedValue": {"raw": 20}}]
+    series = {"result": [{"quarterlyPeRatio": points}]}
+    monkeypatch.setattr(valuation, "yf_retry", lambda fn: {"timeseries": series})
+    assert valuation._quarterly_pe("MU", start, end) == {"2025-06-30": 20}
+    series["error"] = "unavailable"
+    with pytest.raises(VendorUnavailableError):
+        valuation._quarterly_pe("MU", start, end)
+
+
+def test_timeout_cache_rejects_historical_and_missing_profiles(tmp_path, monkeypatch):
+    from finbotagents.dataflows.vendors.yahoo import fundamentals
+    monkeypatch.setattr(fundamentals, "get_config", lambda: {"data_cache_dir": tmp_path})
+    monkeypatch.setattr(fundamentals, "get_current_date", lambda: "2026-12-17")
+    assert fundamentals.cached_profile_on_timeout("MU", "2026-12-16", {}) is None
+    assert fundamentals.cached_profile_on_timeout("MU", "2026-12-17", {}) is None
+
+
+def test_sec_throttles_only_until_next_slot(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(policy, "_sec_next_request", 0)
+    monkeypatch.setattr(policy, "time", SimpleNamespace(monotonic=lambda: 10, sleep=sleeps.append))
+    policy.sec_rate_limit()
+    policy.sec_rate_limit()
+    assert sleeps == [pytest.approx(.11)]
+
+
+@pytest.mark.parametrize("quarters", [True, 1, 2.5])
+def test_pe_history_requires_two_or_more_whole_quarters(quarters):
+    from datetime import date
+
+    from finbotagents.dataflows.vendors.yahoo.valuation import _pe_window_start
+    with pytest.raises(ValueError, match="pe_history_quarters"):
+        _pe_window_start(date(2026, 12, 17), quarters)

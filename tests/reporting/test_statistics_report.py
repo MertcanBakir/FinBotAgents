@@ -126,7 +126,7 @@ def test_yahoo_lock_wait_is_observed_without_changing_lock():
     from finbotagents.dataflows.vendors.yahoo.timing import observe_yahoo
 
     namespace = {'__name__': 'yfinance.data'}
-    exec('def _get_cookie_and_crumb(self):\n    with self._cookie_lock:\n        return 1\n', namespace)
+    exec('def _get_cookie_and_crumb(self):\n    self._cookie_lock.acquire()\n    try:\n        return 1\n    finally:\n        self._cookie_lock.release()\n', namespace)
     owner = SimpleNamespace(_cookie_lock=threading.Lock())
     item = {}
     with observe_yahoo(item):
@@ -206,3 +206,57 @@ def test_unsuccessful_alternative_does_not_mark_recovered():
         {'provider': 'yfinance', 'fallback': False, 'status': 'completed'},
         {'provider': 'tiingo', 'fallback': True, 'status': 'error'}])
     assert 'alternatif sağlayıcı' not in model(rows, meta, 'tr')[3][1][0][0][-1]
+
+
+def test_implicit_lock_reports_only_observable_wait():
+    """Some CPython versions omit C profiler events for implicit __enter__."""
+    import sys
+    import threading
+    from types import SimpleNamespace
+
+    from finbotagents.dataflows.vendors.yahoo.timing import observe_yahoo
+
+    namespace = {'__name__': 'yfinance.data'}
+    exec('def _get_cookie_and_crumb(self):\n    with self._cookie_lock:\n        return 1\n', namespace)
+    owner = SimpleNamespace(_cookie_lock=threading.Lock())
+    observed = []
+    def probe(frame, event, arg):
+        if event == 'c_return' and getattr(arg, '__self__', None) is owner._cookie_lock:
+            observed.append(arg.__name__)
+    previous = sys.getprofile()
+    try:
+        sys.setprofile(probe)
+        namespace['_get_cookie_and_crumb'](owner)
+    finally:
+        sys.setprofile(previous)
+    item = {"provider": "yfinance"}
+    with observe_yahoo(item):
+        namespace['_get_cookie_and_crumb'](owner)
+    assert not owner._cookie_lock.locked()
+    assert item["yahoo_seconds"]["session"] >= 0
+    if "__enter__" in observed or "acquire" in observed:
+        assert item["yahoo_seconds"]["session_lock_wait"] >= 0
+    else:
+        assert "session_lock_wait" not in item["yahoo_seconds"]
+        assert "Session Lock Wait: N/A" in render_html([], {"sources": {"identity": item}}, "en")
+
+
+def test_unmeasured_requests_and_incomplete_runs():
+    rows, meta = example()
+    run = rows[0]["runs"][0]
+    run.pop("end_seconds")
+    run["llm_details"] = [{"duration_seconds": 1.0}, {"duration_seconds": 2.0}]
+    run["analyst_performance"]["sources"]["unknown"] = {"status": "unavailable"}
+    html = render_html(rows, meta, "tr")
+    assert "2 + ?" in html and "0 + ?" in html
+    assert "LLM 2: 2.00s" in html
+    assert "veri: kısmi" in html
+    assert "Market Analyst 3.00" not in html
+
+
+def test_report_quality_for_missing_and_skipped_sources():
+    for status, tone in (("empty", "partial"), ("skipped", "skipped"), ("timeout", "failed")):
+        rows, meta = example()
+        run = rows[0]["runs"][0]
+        run["analyst_performance"]["sources"]["fetch"]["status"] = status
+        assert f'stats-status {tone}' in render_html(rows, meta, "en")

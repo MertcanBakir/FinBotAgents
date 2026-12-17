@@ -4,6 +4,7 @@ from time import monotonic
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from finbotagents.agent_stats import record_fundamentals_performance
 from finbotagents.agents.analyst_support.fundamentals.evidence import (
     collect_fundamentals_evidence,
     limit_statement_history,
@@ -17,7 +18,6 @@ from finbotagents.agents.tools import (
     get_income_statement,
 )
 from finbotagents.horizons import HORIZON_CONFIG, parse_analysis_horizon
-from finbotagents.agent_stats import record_fundamentals_performance
 
 logger = logging.getLogger(__name__)
 def create_fundamentals_analyst(llm):
