@@ -511,6 +511,7 @@ class FinBotAgentsGraph:
                     "current_response"
                 ],
             },
+            "trader_proposal": final_state.get("trader_proposal"),
             "trader_investment_plan": final_state["trader_investment_plan"],
             "investment_plan": final_state["investment_plan"],
             "final_trade_decision": final_state["final_trade_decision"],

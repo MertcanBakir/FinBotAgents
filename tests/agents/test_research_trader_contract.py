@@ -14,13 +14,17 @@ def research():
     return ResearchPlan(recommendation="Buy", decisive_evidence="Evidence and mechanism", strongest_counterargument="Counter", missing_or_unreliable_evidence="Missing", invalidation_condition="Revenue falls")
 
 
-def test_combines_research_and_wait_without_changing_rating():
+@pytest.mark.parametrize("language", ["tr", "Turkish", "Türkçe", "English", "German"])
+def test_combines_research_and_wait_without_changing_rating(language):
     trader = TraderProposal(execution_status="wait", action="Hold", timing_reasoning="Await earnings")
-    result = render_final_decision(research(), trader, "Orta (3 ay)", "tr")
+    result = render_final_decision(research(), trader, "medium_3m", language)
     assert "**Rating**: Buy" in result
     assert "**Recommendation**:" not in result
     assert "**Recommendation**: Buy" in render_research_plan(research())
-    assert "Şimdilik bekle" in result and "**Action**: Hold" in result
+    assert "**Time Horizon**: Medium (3 months)" in result
+    assert "**Entry Price**: No new trade" in result
+    assert "**Stop Loss**: Not applicable" in result
+    assert "**Execution Status**: wait" in result and "**Action**: Hold" in result
     assert "Evidence and mechanism" in result and "Revenue falls" in result
     assert "Position Sizing" not in result
 

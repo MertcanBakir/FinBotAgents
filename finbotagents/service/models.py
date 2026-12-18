@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from finbotagents.agents.schemas import TradePlan
 from finbotagents.horizons import AnalysisHorizon
 
 Analyst = Literal["market", "macro", "news", "fundamentals"]
@@ -140,3 +141,4 @@ class AnalysisResult(Contract):
     duration_seconds: float = Field(ge=0, allow_inf_nan=False)
     warning_codes: tuple[str, ...] = ()
     memory_saved: bool = False
+    trader_proposal: TradePlan | None = None

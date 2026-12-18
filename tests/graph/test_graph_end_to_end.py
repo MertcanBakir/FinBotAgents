@@ -78,7 +78,7 @@ def test_headless_service_real_graph_injects_user_memory_without_cli_side_effect
     assert result.final_rating == "Buy" and result.trade_action == "Buy"
     decision = next(s.content_markdown for s in result.sections if s.code == "final_assessment")
     assert result.analysis_horizon == "long_12m"
-    assert "**Time Horizon**: Uzun (12 ay)" in decision
+    assert "**Time Horizon**: Long (12 months)" in decision
     assert "Agent Çalışma İstatistikleri" not in decision
     assert "Market Analyst" not in decision
     assert any("HEADLESS_MEMORY_LESSON" in prompt for prompt in captured)

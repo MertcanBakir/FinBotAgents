@@ -18,43 +18,35 @@ so that:
 
 from __future__ import annotations
 
+import math
+import re
+from datetime import date
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-# LLMs sometimes write a placeholder string ("None", "N/A", ...) into an optional
-# numeric field instead of omitting it. Coerce those to None so the structured
-# call validates instead of erroring (#1058). Pydantic still parses real numeric
-# strings ("189.5") to float.
-_NULLISH_FLOAT = {"", "none", "n/a", "na", "null", "nil", "-", "tbd", "unknown"}
+from finbotagents.horizons import AnalysisHorizon, horizon_label
 
 
 def _coerce_optional_float(value):
-    """Normalise an LLM-written optional numeric field before validation.
-
-    Three shapes show up in practice: a placeholder string ("None", "N/A") in
-    place of an omitted value (#1058); a percentage where a price was asked for
-    ("15%", #1288); and a human-formatted price ("$1,234.50"). A percentage
-    cannot be salvaged into an absolute level -- reading "15%" as 15 would put a
-    stop at $15 on a $600 stock -- so it is dropped like a placeholder, leaving
-    one bad field to null out instead of failing the whole proposal. A formatted
-    price is reduced to its number.
-
-    Anything that is not a single number is dropped the same way. A range
-    ("150-160") or a hedge ("around 150") would otherwise reach pydantic, fail
-    validation, and discard the whole decision, losing every field the model got
-    right along with the price.
-    """
-    if not isinstance(value, str):
-        return value
-    text = value.strip()
-    if text.lower() in _NULLISH_FLOAT or text.endswith("%"):
+    """Accept absolute prices in either locale. Reject ambiguous grouped strings."""
+    if isinstance(value, str):
+        text = re.sub(r"^[$€£¥]\s*", "", value.strip())
+        if re.fullmatch(r"[0-9]{1,3}(,[0-9]{3})+\.[0-9]+", text):
+            text = text.replace(",", "")
+        elif re.fullmatch(r"[0-9]{1,3}(\.[0-9]{3})+,[0-9]+", text):
+            text = text.replace(".", "").replace(",", ".")
+        elif re.fullmatch(r"[1-9][0-9]{0,2},[0-9]{3}", text):
+            return None
+        elif re.fullmatch(r"[0-9]+([.,][0-9]+)?", text):
+            text = text.replace(",", ".")
+        else:
+            return None
+        value = float(text)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    cleaned = text.replace(",", "").lstrip("$€£¥").strip()
-    try:
-        return float(cleaned)
-    except ValueError:
-        return None
+    return value if 0 < value < math.inf else None
 
 
 # ---------------------------------------------------------------------------
@@ -88,22 +80,28 @@ class ResearchRating(StrEnum):
 
 class ResearchPlan(BaseModel):
     recommendation: ResearchRating
-    decisive_evidence: str = Field(description="Decisive evidence and its mechanism over the selected horizon")
+    decisive_evidence: str = Field(
+        description="Decisive evidence and its mechanism over the selected horizon"
+    )
     strongest_counterargument: str = Field(description="Strongest supported opposing claim")
     missing_or_unreliable_evidence: str
-    invalidation_condition: str = Field(description="Observable development that invalidates the thesis")
+    invalidation_condition: str = Field(
+        description="Observable development that invalidates the thesis"
+    )
 
 
 def render_research_plan(plan: ResearchPlan, *, include_recommendation: bool = True) -> str:
     sections = []
     if include_recommendation:
         sections.append(f"**Recommendation**: {plan.recommendation.value}")
-    sections.extend([
-        f"**Decisive Evidence**: {plan.decisive_evidence}",
-        f"**Strongest Counterargument**: {plan.strongest_counterargument}",
-        f"**Missing or Unreliable Evidence**: {plan.missing_or_unreliable_evidence}",
-        f"**Invalidation Condition**: {plan.invalidation_condition}",
-    ])
+    sections.extend(
+        [
+            f"**Decisive Evidence**: {plan.decisive_evidence}",
+            f"**Strongest Counterargument**: {plan.strongest_counterargument}",
+            f"**Missing or Unreliable Evidence**: {plan.missing_or_unreliable_evidence}",
+            f"**Invalidation Condition**: {plan.invalidation_condition}",
+        ]
+    )
     return "\n\n".join(sections)
 
 
@@ -118,29 +116,116 @@ class TraderProposal(BaseModel):
     action: TraderAction
     trigger_condition: str | None = None
     timing_reasoning: str
+    trigger_price: float | None = None
+    trigger_rule: Literal["close_above", "close_below", "other"] | None = None
+    sell_intent: Literal["exit", "short"] | None = None
     entry_price: float | None = None
     stop_loss: float | None = None
 
-    @field_validator("entry_price", "stop_loss", mode="before")
+    @field_validator("trigger_price", "entry_price", "stop_loss", mode="before")
     @classmethod
     def normalize_price(cls, value):
         return _coerce_optional_float(value)
 
     @model_validator(mode="after")
     def require_trigger(self):
-        if self.execution_status == ExecutionStatus.CONDITIONAL and not (self.trigger_condition or "").strip():
+        if (
+            self.execution_status == ExecutionStatus.CONDITIONAL
+            and not (self.trigger_condition or "").strip()
+        ):
             raise ValueError("Conditional proposals require a trigger")
-        if self.execution_status == ExecutionStatus.WAIT and self.action != TraderAction.HOLD:
+        if (self.execution_status == ExecutionStatus.WAIT) != (self.action == TraderAction.HOLD):
             raise ValueError("Waiting requires Hold")
         return self
 
 
+class TradePlan(TraderProposal):
+    reference_price: float | None = Field(gt=0, allow_inf_nan=False)
+    reference_date: date | None
+    price_status: Literal["ready", "no_trade", "price_unavailable", "insufficient_data"]
+    entry_source: Literal["trader", "reference_close", "trigger"] | None
+    stop_source: Literal["trader", "zone", "atr"] | None
+
+    @model_validator(mode="after")
+    def validate_plan(self):
+        if self.price_status == "price_unavailable":
+            if self.reference_price is not None:
+                raise ValueError("Unavailable prices cannot have a reference")
+        elif self.reference_price is None or self.reference_date is None:
+            raise ValueError("A dated reference close is required")
+        if self.action == TraderAction.HOLD:
+            if self.entry_price is not None or self.stop_loss is not None:
+                raise ValueError("Hold cannot include execution levels")
+            if self.price_status not in {"no_trade", "price_unavailable"}:
+                raise ValueError("Hold cannot be marked executable")
+        elif self.price_status == "no_trade":
+            raise ValueError("Only Hold can use no_trade")
+        if self.price_status == "ready":
+            if not self.entry_price or not self.entry_source:
+                raise ValueError("Missing planned entry or exit")
+            if self.action == TraderAction.SELL and not self.sell_intent:
+                raise ValueError("Sell requires an exit or short intent")
+            if self.sell_intent != "exit":
+                if not self.stop_loss or not self.stop_source:
+                    raise ValueError("Missing protective stop")
+                if self.action == TraderAction.BUY and self.stop_loss >= self.entry_price:
+                    raise ValueError("Buy stop must be below entry")
+                if self.sell_intent == "short" and self.stop_loss <= self.entry_price:
+                    raise ValueError("Short stop must be above entry")
+        return self
+
+
 def render_trader_proposal(proposal: TraderProposal, language: str = "en") -> str:
+    tr = language.strip().casefold() in {"tr", "turkish", "türkçe"}
     status = proposal.execution_status.value
-    if language.lower() in {"tr", "turkish", "türkçe"}:
-        status = {"act_now": "Şimdi değerlendir", "conditional": "Koşul gerçekleşirse değerlendir", "wait": "Şimdilik bekle"}[status]
-    return "\n\n".join([f"**Execution Status**: {status}", f"**Action**: {proposal.action.value}", f"**Trigger Condition**: {proposal.trigger_condition or 'not provided'}", f"**Timing Reasoning**: {proposal.timing_reasoning}", f"**Entry Price**: {proposal.entry_price if proposal.entry_price is not None else 'not provided'}", f"**Stop Loss**: {proposal.stop_loss if proposal.stop_loss is not None else 'not provided'}"])
+    missing = "Insufficient data"
+    unavailable = "Fiyat alınamadı" if tr else "Price unavailable"
+    na = "Not applicable"
+    hold = proposal.action == TraderAction.HOLD
+    exit_only = proposal.action == TraderAction.SELL and proposal.sell_intent == "exit"
+
+    def display(value):
+        return f"{value:.2f}" if value >= 1 else str(value)
+
+    lines = [f"**Execution Status**: {status}", f"**Action**: {proposal.action.value}"]
+    if isinstance(proposal, TradePlan):
+        lines.append(
+            f"**Reference Price**: {display(proposal.reference_price) if proposal.reference_price else unavailable}"
+        )
+        if proposal.price_status in {"price_unavailable", "insufficient_data"}:
+            lines.append("**Plan**: " + ("Eksik veri" if tr else "Incomplete data"))
+    if proposal.execution_status == ExecutionStatus.CONDITIONAL:
+        lines.append(f"**Trigger Condition**: {proposal.trigger_condition}")
+    lines.append(f"**Timing Reasoning**: {proposal.timing_reasoning}")
+    entry = (
+        "No new trade"
+        if hold
+        else display(proposal.entry_price)
+        if proposal.entry_price
+        else missing
+    )
+    stop = (
+        na if hold or exit_only else display(proposal.stop_loss) if proposal.stop_loss else missing
+    )
+    if isinstance(proposal, TradePlan):
+        if proposal.entry_source == "reference_close":
+            entry = f"{entry} (ref.)"
+        if proposal.stop_source == "zone":
+            stop = f"{stop} (zone)"
+        elif proposal.stop_source == "atr":
+            stop = f"{stop} (1 ATR)"
+    label = (
+        "Exit Price"
+        if exit_only
+        else "Planned Entry Price"
+        if proposal.execution_status == ExecutionStatus.CONDITIONAL
+        else "Entry Price"
+    )
+    lines.extend([f"**{label}**: {entry}", f"**Stop Loss**: {stop}"])
+    return "\n\n".join(lines)
 
 
-def render_final_decision(research: ResearchPlan, trader: TraderProposal, horizon_label: str, language: str = "en") -> str:
-    return f"**Rating**: {research.recommendation.value}\n\n**Time Horizon**: {horizon_label}\n\n{render_research_plan(research, include_recommendation=False)}\n\n{render_trader_proposal(trader, language)}"
+def render_final_decision(
+    research: ResearchPlan, trader: TraderProposal, horizon: AnalysisHorizon, language: str = "en"
+) -> str:
+    return f"**Rating**: {research.recommendation.value}\n\n**Time Horizon**: {horizon_label(horizon, 'en')}\n\n{render_research_plan(research, include_recommendation=False)}\n\n{render_trader_proposal(trader, language)}"
