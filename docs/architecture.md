@@ -41,3 +41,19 @@ When enabled, graph checkpoints persist execution state for compatible resumes. 
 The API authenticates and validates requests before reservation. The backend repository manages admission, owner-scoped records and job state using explicit transactions. Workers claim jobs with leases, send heartbeats, execute analysis and finish the job with report references. Lease ownership and expiry protect against a stale worker completing another worker's claim. Maintenance handles eligible expired jobs and decision evaluation. See [hosted backend](hosted-backend.md) and [personal backend](personal-backend.md) for configuration and operational limits.
 
 Analyst-to-manager field contracts live in each analyst support package's `presentation.py`. They classify allowed and excluded fields, dynamic metric names and unavailable paths; shared formatting is in `analyst_support/research_formatting.py`. Unknown fields remain filtered at runtime. See [analyst architecture](analyst-architecture.md) for the process for adding metrics and contract coverage tests.
+
+### Trader price levels
+
+The CLI writes `3_trading/trader_proposal.json` and the service exposes the same
+plan as `trader_proposal`. The reference is the last completed close available to
+the market analyst. Its date stays in JSON because it can precede the analysis
+date. The report displays the reference price once per plan.
+
+An immediate proposal without an entry uses the reference close. A conditional
+proposal can use an explicit close threshold as its planned entry. Neither
+represents a fill. For Buy and short positions a missing or wrong-side stop uses
+the opposite edge of a matching breakout zone, then a one-ATR offset if available.
+An exit closes a long position and requires no new stop. Each level records its
+source. The plan status distinguishes ready, no_trade (Hold), price_unavailable
+and insufficient_data. A ready conditional plan still requires trigger checks,
+including any qualitative conditions. Memory settlement remains separate.

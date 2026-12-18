@@ -527,3 +527,13 @@ def test_cli_rejects_dangling_output_symlink_before_models(
         == 1
     )
     assert "OUTPUT_ALREADY_EXISTS" in capsys.readouterr().err
+
+
+def test_structured_trade_plan(state, request_data, settings):
+    from finbotagents.agents.schemas import TraderProposal
+    from finbotagents.agents.trader.pricing import resolve_plan
+
+    proposal = TraderProposal(action="Buy", execution_status="act_now", timing_reasoning="test")
+    plan = resolve_plan(proposal, {"close": 100, "atr": 4, "date": "2026-10-16"})
+    state["trader_proposal"] = plan.model_dump(mode="json")
+    assert normalize(state, request_data, settings).trader_proposal == plan

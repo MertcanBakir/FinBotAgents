@@ -149,6 +149,13 @@ def write_report_tree(final_state: dict, ticker: str, save_path, settings: dict 
                 (manager_dir / filename).unlink(missing_ok=True)
             raise
     language = "tr" if (settings or {}).get("output_language") == "Turkish" else "en"
+    trader_path = save_path / "3_trading" / "trader_proposal.json"
+    trader_path.unlink(missing_ok=True)
+    if proposal := final_state.get("trader_proposal"):
+        from finbotagents.agents.schemas import TradePlan
+        payload = TradePlan.model_validate(proposal).model_dump_json(indent=2)
+        trader_path.parent.mkdir(exist_ok=True)
+        trader_path.write_text(payload, encoding="utf-8")
     parts = _report_parts(final_state, language)
     stats_path = save_path / "5_statistics" / "agent_stats.json"
     if final_state.get("agent_stats"):

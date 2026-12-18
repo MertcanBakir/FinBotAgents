@@ -9,6 +9,7 @@ from uuid import UUID
 
 from finbotagents import __version__
 from finbotagents.agents.rating import RATINGS_5_TIER, parse_rating
+from finbotagents.agents.schemas import TradePlan
 
 from .config import effective_config
 from .errors import AnalysisServiceError, redact_text
@@ -100,6 +101,14 @@ def normalize_result(
         r"(?im)^\s*(?:[-*]\s+)?Action\s*:\s*(Buy|Hold|Sell)\b", (trade or "").replace("**", "")
     )
     action = action_match.group(1).title() if action_match else None
+    plan = None
+    if raw_plan := state.get("trader_proposal"):
+        plan = TradePlan.model_validate(raw_plan)
+        plan = plan.model_copy(update={
+            "timing_reasoning": redact_text(plan.timing_reasoning),
+            "trigger_condition": _text(plan.trigger_condition),
+        })
+        action = plan.action.value
     if action is None:
         warnings.append("TRADE_ACTION_UNPARSEABLE")
     debate = state.get("investment_debate_state") or {}
@@ -175,6 +184,7 @@ def normalize_result(
         analysis_horizon=request.analysis_horizon,
         final_rating=rating,
         trade_action=action,
+        trader_proposal=plan,
         quality=quality,
         sections=sections,
         effective_config=config,
