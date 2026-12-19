@@ -228,6 +228,16 @@ def require_backend_schema(conn, revision):
         raise ValueError("Backend schema revision mismatch")
 
 
+def require_central_memory(conn):
+    # The manual FK transition cannot be applied by the additive runner.
+    conn.execute("""SELECT m.job_id, m.finbotagents_version, m.status,
+                    t.price_status, s.total_tokens
+                    FROM analysis_backend.memory m
+                    JOIN analysis_backend.trader_evaluations t USING(user_id,analysis_id)
+                    JOIN analysis_backend.analysis_stats s USING(user_id,analysis_id)
+                    LIMIT 0""")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", type=Path, default=Path(__file__).resolve().parent)
@@ -250,6 +260,7 @@ def main():
             revision = json.loads((args.directory / "manifest.json").read_text()).get("backend_schema")
             if revision is not None:
                 require_backend_schema(conn, revision)
+                require_central_memory(conn)
             print(json.dumps(run(conn, migrations, apply=args.apply)))
     except Exception:
         # SQL diagnostics, DSNs and settings can contain private information.

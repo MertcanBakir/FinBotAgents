@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from uuid import UUID, uuid4
 
+from finbotagents.memory.central import build_report, market_day
+
 from .config import build_graph_config
 from .errors import AnalysisServiceError, classify_error, redact_text
 from .memory import BoundMemory, MemoryDecision, MemoryRepository
@@ -42,6 +44,10 @@ class AnalysisEngine:
         started_at = datetime.now(UTC)
         started_clock = monotonic()
         cutoff = min(started_at, datetime.combine(request.analysis_date, time.max, UTC))
+        central = getattr(self.memory, "central", False) is True
+        if central:
+            self.memory.report = None
+            cutoff = started_at
         bound = BoundMemory(
             self.memory, user_id, request.ticker, cutoff, self.settings.memory_context_chars
         )
@@ -71,7 +77,13 @@ class AnalysisEngine:
                             "warning_codes": result.warning_codes + ("MEMORY_READ_UNAVAILABLE",)
                         }
                     )
-            if result.quality == "complete":
+            if central:
+                if request.analysis_date == market_day(started_at):
+                    self.memory.report = build_report(
+                        state, config, analysis_id, started_at, result=result
+                    )
+                    result = result.model_copy(update={"memory_saved": True})
+            elif result.quality == "complete":
                 decision = MemoryDecision(
                     analysis_id=analysis_id,
                     user_id=user_id,

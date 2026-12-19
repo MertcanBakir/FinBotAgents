@@ -1,4 +1,4 @@
-# FinBotAgents — v1.1.0
+# FinBotAgents — v1.2.0
 
 ![FinBotAgents](assets/finbotagents.png)
 
@@ -26,8 +26,9 @@ Market analysis calculates technical indicators and price zones from verified
 price rows. Other analysts use financial statements, news and macroeconomic
 sources. Defaults include Yahoo Finance, SEC EDGAR and FRED; source availability,
 coverage and freshness vary. Quick and deep LLM tiers can be configured
-separately. Decision memory, checkpoint recovery and
-backtesting are available for local workflows.
+separately. Live CLI runs can share [central memory](docs/central-memory.md)
+with the hosted worker. Use `--no-memory` to skip it. Historical runs and
+backtests stay isolated.
 
 ## Get started locally
 
@@ -158,7 +159,7 @@ See the [documentation index](docs/README.md) for guides and operational referen
 | `finbotagents/dataflows/` | Data providers, routing, dates, symbols and caching |
 | `finbotagents/technical_analysis/` | Indicators and price-zone calculations |
 | `finbotagents/llm_clients/` | Model providers and credentials |
-| `finbotagents/memory/` | Local decision log, settlement and reflection |
+| `finbotagents/memory/` | Shared live reports, CLI outbox and isolated backtest memory |
 | `finbotagents/service/` | Headless engine, contracts and hosted backend |
 | `finbotagents/service/backend/repositories/` | Provider, catalog and decision-memory persistence |
 | `finbotagents/backtest.py`, `finbotagents/portfolio.py` | Backtesting and portfolio context |

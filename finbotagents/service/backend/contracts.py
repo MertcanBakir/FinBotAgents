@@ -92,6 +92,7 @@ class BackendSettings(Contract):
     # This release intentionally keeps a single globally active analysis.
     # Queuing/per-user concurrency is a separate rollout.
     personal_user_id: UUID | None = None
+    cli_memory_key_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", repr=False)
     personal_chatgpt_enabled: bool = False
     personal_chatgpt_auth_file: Path | None = None
 
@@ -130,6 +131,8 @@ class BackendSettings(Contract):
             ):
                 raise ValueError("INVALID_ENCRYPTION_KEY")
         supported = set(get_args(APIProvider))
+        if self.cli_memory_key_hash and not self.personal_user_id:
+            raise ValueError("CLI_MEMORY_OWNER_REQUIRED")
         if self.personal_chatgpt_enabled:
             if (
                 self.personal_user_id is None

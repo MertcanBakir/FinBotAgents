@@ -96,7 +96,7 @@ def _answer_every_prompt(monkeypatch):
     import cli.main as m
 
     monkeypatch.setattr(cli_selections, "get_ticker", lambda: "NVDA")
-    monkeypatch.setattr(cli_selections, "get_analysis_date", lambda: "2026-09-01")
+    monkeypatch.setattr(cli_selections, "get_analysis_date", lambda default_date: "2026-09-01")
     monkeypatch.setattr(cli_selections, "get_analysis_horizon", lambda: "short_1m")
     monkeypatch.setattr(cli_selections, "ask_output_language", lambda default=None: "English")
     monkeypatch.setattr(cli_selections, "select_analysts", lambda asset_type, default=None: [AnalystType.MARKET])

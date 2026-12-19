@@ -33,20 +33,24 @@ def public_job(row):
 def create_app(*, repository, authenticator, vault, probe, storage, dispatcher: Dispatcher, resource_monitor=None):
     app = FastAPI(title="Lucrari Analysis API", version="1", docs_url=None, redoc_url=None)
     bearer = HTTPBearer(auto_error=False)
+    from .memory_api import register
+
+    register(app, repository, bearer)
     monitor = resource_monitor if resource_monitor is not None else ResourceMonitor()
 
     @app.middleware("http")
     async def safe_headers(request: Request, call_next):
         # Reject large bodies before FastAPI parses a secret-bearing JSON value.
+        limit = 262144 if request.url.path == "/v1/memory/analyses" else 16384
         length = request.headers.get("content-length")
-        if length and (not length.isdigit() or int(length) > 16384):
+        if length and (not length.isdigit() or int(length) > limit):
             return JSONResponse(
                 {"error": {"code": "REQUEST_TOO_LARGE", "retryable": False}}, status_code=413
             )
         body = bytearray()
         async for chunk in request.stream():
             body.extend(chunk)
-            if len(body) > 16384:
+            if len(body) > limit:
                 return JSONResponse(
                     {"error": {"code": "REQUEST_TOO_LARGE", "retryable": False}},
                     status_code=413,
@@ -76,6 +80,7 @@ def create_app(*, repository, authenticator, vault, probe, storage, dispatcher: 
     async def domain_error(_request, exc):
         codes = {
             "AUTHENTICATION_REQUIRED": 401,
+            "INVALID_REQUEST": 422,
             "ACCESS_DENIED": 403,
             "CONNECTION_NOT_FOUND": 404,
             "ANALYSIS_NOT_FOUND": 404,
@@ -103,7 +108,7 @@ def create_app(*, repository, authenticator, vault, probe, storage, dispatcher: 
         )
 
     def identity(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
-        if credentials is None:
+        if credentials is None or credentials.credentials.startswith("fbm_"):
             raise AnalysisServiceError("AUTHENTICATION_REQUIRED")
         user = authenticator.authenticate(credentials.credentials)
         repository.throttle(user)

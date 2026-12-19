@@ -23,7 +23,7 @@ def redact_text(text: str) -> str:
     text = re.sub(
         r"(?i)\b(?:postgres(?:ql)?|https?)://[^\s/@]+:[^\s/@]+@[^\s]+", "[REDACTED_URL]", text
     )
-    text = re.sub(r"\b(?:sk-|ghp_|sb_secret_)[A-Za-z0-9_-]{8,}", "[REDACTED]", text)
+    text = re.sub(r"\b(?:sk-|ghp_|sb_secret_|fbm_)[A-Za-z0-9_-]{8,}", "[REDACTED]", text)
     text = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._-]+", "Bearer [REDACTED]", text)
     return text
 

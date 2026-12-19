@@ -96,7 +96,7 @@ class EvaluationJob:
                     """WITH candidate AS (
                     SELECT m.analysis_id FROM analysis_backend.memory m
                     JOIN analysis_backend.jobs j ON j.id=m.analysis_id AND j.user_id=m.user_id
-                    WHERE m.outcome IS NULL AND j.status='success' AND m.next_evaluation_at<=clock_timestamp()
+                    WHERE m.outcome IS NULL AND NOT (to_jsonb(m) ? 'status') AND j.status='success' AND m.next_evaluation_at<=clock_timestamp()
                     AND (%s::uuid IS NULL OR m.user_id=%s::uuid)
                     AND (m.evaluation_until IS NULL OR m.evaluation_until<=clock_timestamp())
                     ORDER BY m.next_evaluation_at,m.analysis_id FOR UPDATE OF m SKIP LOCKED LIMIT 1)

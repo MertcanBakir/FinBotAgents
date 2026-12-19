@@ -33,9 +33,56 @@ app = typer.Typer(
 )
 
 
+memory_app = typer.Typer(help="Manage single-device central memory.")
+app.add_typer(memory_app, name="memory")
+
+
+@memory_app.command("generate-key")
+def generate_memory_key():
+    """Generate a private device key. Only configure its digest on the server."""
+    from finbotagents.memory.device import fingerprint, generate_key
+
+    key = generate_key()
+    typer.echo(f"FINBOTAGENTS_MEMORY_API_KEY={key}")
+    typer.echo(f"cli_memory_key_hash={fingerprint(key)}")
+
+
+def _memory_status(sync=False):
+    from finbotagents.memory.device import DeviceMemory
+
+    device = DeviceMemory()
+    if not device.enabled:
+        typer.echo("Set FINBOTAGENTS_MEMORY_API_URL (HTTPS) and FINBOTAGENTS_MEMORY_API_KEY.")
+        raise typer.Exit(1)
+    try:
+        owner, _ = device.fetch()
+    except Exception:
+        typer.echo("Memory connection or owner verification failed.")
+        raise typer.Exit(1) from None
+    if sync:
+        typer.echo(f"Synced {device.sync(owner)} report(s).")
+    count = len(device.pending())
+    typer.echo(f"Connected. Pending local reports: {count}")
+    if sync and count:
+        raise typer.Exit(1)
+
+
+@memory_app.command("status")
+def memory_status():
+    """Verify connectivity and show the number of pending local reports."""
+    _memory_status()
+
+
+@memory_app.command("sync")
+def memory_sync():
+    """Resend pending reports for the verified account."""
+    _memory_status(sync=True)
+
+
 @app.callback(invoke_without_command=True)
 def analyze(
     ctx: typer.Context,
+    no_memory: bool = typer.Option(False, '--no-memory', help='Skip all central memory operations.'),
     checkpoint: bool | None = typer.Option(
         None,
         "--checkpoint/--no-checkpoint",
@@ -77,6 +124,8 @@ def analyze(
         console.print(f"[yellow]Cleared {n} checkpoint(s).[/yellow]")
     try:
         flags = {"ticker": ticker, "date": date, "horizon": horizon, "analysts": analysts, "save": save, "show": show, "html": html}
+        if no_memory:
+            flags["no_memory"] = True
         run_analysis(checkpoint=checkpoint, flags=flags)
     except _NO_CONSOLE_ERRORS:
         # A terminal with no console buffer cannot host the interactive prompts.

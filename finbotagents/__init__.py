@@ -1,6 +1,6 @@
 """FinBotAgents: multi-agent LLM financial trading framework."""
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 from dotenv import find_dotenv, load_dotenv
 

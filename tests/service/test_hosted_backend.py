@@ -373,22 +373,15 @@ def test_worker_success_error_boundaries_and_no_graph_retry(failure, monkeypatch
         def wait(self, timeout=None):
             return self.returncode
 
-    result = worker_result(job_id).model_copy(update={"memory_saved": True})
-    d = MemoryDecision(
-        analysis_id=job_id,
-        user_id=user,
-        ticker="NVDA",
-        analysis_date=result.analysis_date,
-        rating=result.final_rating,
-        decision="Evidence",
-        created_at=result.started_at,
-        evaluation_trading_days=5,
-        benchmark="SPY",
-    )
+    from tests.support.live_report import example
+    d = example("medium_3m").model_copy(update={"analysis_id": job_id})
+    repo.claim.return_value["request"].update(analysis_date=d.analysis_date.isoformat(), analysis_horizon=d.analysis_horizon)
+    result = worker_result(job_id).model_copy(update={"memory_saved": True, "analysis_date":d.analysis_date,
+        "started_at":d.created_at, "final_rating":d.research_rating, "trader_proposal":d.trader_proposal})
 
     def popen(args, **kwargs):
         launches.append(args)
-        envelope = {"result": result.model_dump(mode="json"), "decision": d.model_dump(mode="json")}
+        envelope = {"result": result.model_dump(mode="json"), "live_report": d.model_dump(mode="json")}
         if failure == "child":
             envelope = {"error_code": "PROVIDER_QUOTA_ERROR"}
         Path(args[-1]).write_text(json.dumps(envelope))
@@ -406,7 +399,8 @@ def test_worker_success_error_boundaries_and_no_graph_retry(failure, monkeypatch
     else:
         assert worker.run(job_id).analysis_id == job_id
         assert repo.finish.call_args.kwargs["status"] == "success"
-        assert repo.finish.call_args.kwargs["decision"].user_id == user
+        assert repo.finish.call_args.kwargs["report"] == d
+        assert repo.finish.call_args.args[0] == user
     assert len(launches) == 1
     assert not any("private-key" in str(arg) for arg in launches[0])
 
@@ -492,23 +486,16 @@ def test_uncertain_finalization_does_not_delete_committed_report(monkeypatch):
     repo.report_is_referenced.return_value = True
     repo.finish.side_effect = RuntimeError("lost commit acknowledgement")
     storage.put.return_value = ("committed-report", "digest")
-    result = worker_result(job).model_copy(update={"memory_saved": True})
-    d = MemoryDecision(
-        analysis_id=job,
-        user_id=user,
-        ticker="NVDA",
-        analysis_date=result.analysis_date,
-        rating=result.final_rating,
-        decision="Evidence",
-        created_at=result.started_at,
-        evaluation_trading_days=5,
-        benchmark="SPY",
-    )
+    from tests.support.live_report import example
+    d = example("medium_3m").model_copy(update={"analysis_id": job})
+    repo.claim.return_value["request"].update(analysis_date=d.analysis_date.isoformat(), analysis_horizon=d.analysis_horizon)
+    result = worker_result(job).model_copy(update={"memory_saved": True, "analysis_date":d.analysis_date,
+        "started_at":d.created_at, "final_rating":d.research_rating, "trader_proposal":d.trader_proposal})
 
     def popen(args, **kwargs):
         Path(args[-1]).write_text(
             json.dumps(
-                {"result": result.model_dump(mode="json"), "decision": d.model_dump(mode="json")}
+                {"result": result.model_dump(mode="json"), "live_report": d.model_dump(mode="json")}
             )
         )
         return type("Process", (), {"returncode": 0, "poll": lambda self: 0})()
@@ -582,20 +569,7 @@ def test_child_uses_only_owner_key_and_clears_inherited_provider_credentials(tmp
             assert "OPENAI_BASE_URL" not in os.environ
             assert os.environ["LANGSMITH_TRACING"] == "false"
             result = worker_result(analysis_id)
-            self.memory.save_decision(
-                MemoryDecision(
-                    analysis_id=analysis_id,
-                    user_id=user_id,
-                    ticker=request.ticker,
-                    analysis_date=request.analysis_date,
-                    rating="Overweight",
-                    decision="Evidence",
-                    created_at=result.started_at,
-                    evaluation_trading_days=5,
-                    benchmark="SPY",
-                )
-            )
-            return result.model_copy(update={"memory_saved": True})
+            return result
 
     monkeypatch.setattr(module, "AnalysisEngine", Engine)
     output = tmp_path / "child.json"

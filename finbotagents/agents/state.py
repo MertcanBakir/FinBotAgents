@@ -68,5 +68,9 @@ class AgentState(MessagesState):
 
     final_trade_decision: Annotated[str, "Final combined research and trader decision"]
     final_rating: Annotated[str, "Research Manager rating"]
-    past_context: Annotated[str, "Memory log context for the Research Manager (same-ticker decisions + cross-ticker lessons), written by the Memory Log step"]
+    memory_records_used: int
+    live_analysis_id: str
+    live_started_at: str
+    live_owner: str
+    past_context: Annotated[str, "Evaluated historical lessons for the Research Manager"]
     memory_note: Annotated[str, "What the Memory Log step could not settle or read this run, for the report; empty when all went well"]

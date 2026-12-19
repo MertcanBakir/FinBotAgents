@@ -17,6 +17,18 @@ class HeadlessTradingGraph(FinBotAgentsGraph):
 
     def _memory_step(self, state):
         try:
+            bound = self.memory_log
+            if getattr(bound.repository, "central", False) is True:
+                if state["company_of_interest"] != bound.ticker:
+                    raise ValueError("MEMORY_SCOPE_MISMATCH")
+                context = bound.repository.read_live(
+                    state, user_id=bound.user_id, as_of=bound.as_of, max_chars=bound.max_chars
+                )
+                return {
+                    "past_context": context.text,
+                    "memory_records_used": context.count,
+                    "memory_note": "",
+                }
             return {
                 "past_context": self.memory_log.get_past_context(state["company_of_interest"]),
                 "memory_note": "",
