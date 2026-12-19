@@ -410,9 +410,11 @@ def test_user_deletion_cascades_without_deleting_another_users_connections(db):
 def test_real_db_child_resolves_mixed_provider_keys_without_leaking_to_config_or_output(
     db, tmp_path, monkeypatch
 ):
+    import json
+
     from finbotagents.llm_clients.tier_credentials import credential_for
     from finbotagents.service.backend import worker
-    from finbotagents.service.memory import MemoryDecision
+    from tests.support.live_report import example
     from tests.support.service_results import worker_result
 
     row, _ = reserve(db)
@@ -427,18 +429,8 @@ def test_real_db_child_resolves_mixed_provider_keys_without_leaking_to_config_or
             assert credential_for("deep", "anthropic") == "PRIVATE_B"
             assert "PRIVATE" not in self.settings.model_dump_json()
             result = worker_result(analysis_id)
-            self.memory.save_decision(
-                MemoryDecision(
-                    analysis_id=analysis_id,
-                    user_id=user_id,
-                    ticker=request.ticker,
-                    analysis_date=request.analysis_date,
-                    rating="Overweight",
-                    decision="Test",
-                    created_at=result.started_at,
-                    evaluation_trading_days=5,
-                    benchmark="SPY",
-                )
+            self.memory.report = example(request.analysis_horizon).model_copy(
+                update={"analysis_id": analysis_id}
             )
             return result
 
@@ -446,6 +438,7 @@ def test_real_db_child_resolves_mixed_provider_keys_without_leaking_to_config_or
     output = tmp_path / "result.json"
     worker.run_child(db.repo, row["id"], claimed["lease_token"], output)
     raw = output.read_text()
+    assert json.loads(raw)["live_report"]["analysis_id"] == str(row["id"])
     assert "PRIVATE_A" not in raw and "PRIVATE_B" not in raw
     assert credential_for("quick", "openai") is None
 
@@ -463,7 +456,7 @@ def test_revocation_between_reservation_and_child_never_constructs_model(db, tmp
         worker.run_child(db.repo, row["id"], claimed["lease_token"], tmp_path / "failure.json")
 
 
-def test_packaged_migration_check_requires_v2_before_any_ledger_write(
+def test_packaged_migration_check_requires_v2_and_central_memory_before_any_ledger_write(
     baseline_database, monkeypatch, capsys
 ):
     from deploy.personal import migrate
@@ -481,5 +474,12 @@ def test_packaged_migration_check_requires_v2_before_any_ledger_write(
         conn.execute("SELECT to_regclass('tradingagents_deploy.migrations')").fetchone()[0] is None
     )
     conn.execute(SQL_FILE.read_text(), prepare=False)
+    with pytest.raises(SystemExit) as e:
+        migrate.main()
+    assert e.value.code == 1
+    assert "DATABASE_MIGRATION_FAILED" in capsys.readouterr().out
+    assert conn.execute("SELECT to_regclass('tradingagents_deploy.migrations')").fetchone()[0] is None
+    transition_file = SOURCE.parent / "transitions/20261219000000_central_memory.sql"
+    conn.execute(transition_file.read_text(), prepare=False)
     migrate.main()
     assert "checked" in capsys.readouterr().out
