@@ -39,8 +39,8 @@ class SupabaseMemoryRepository:
             for op, limit in (("=", 5), ("<>", 3)):
                 rows.extend(
                     conn.execute(
-                        f"""SELECT decision,outcome FROM analysis_backend.memory
-                    WHERE user_id=%s AND ticker {op} %s AND resolved_at<=%s AND created_at<=%s
+                        f"""SELECT decision,outcome FROM analysis_backend.memory m
+                    WHERE NOT (to_jsonb(m) ? 'status') AND user_id=%s AND ticker {op} %s AND resolved_at<=%s AND created_at<=%s
                     AND analysis_date<=%s ORDER BY resolved_at DESC,analysis_id DESC LIMIT %s""",
                         (user_id, ticker, as_of, as_of, as_of.date(), limit),
                     ).fetchall()
@@ -67,7 +67,7 @@ class SupabaseMemoryRepository:
                 "SELECT * FROM analysis_backend.memory WHERE user_id=%s AND analysis_id=%s FOR UPDATE",
                 (user_id, analysis_id),
             ).fetchone()
-            if not row:
+            if not row or "status" in row:
                 return False
             d = MemoryDecision.model_validate(row["decision"])
             if (

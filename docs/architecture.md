@@ -16,7 +16,7 @@ The graph coordinates analysts, researchers, the research manager and the trader
 
 CLI selection and validation live in `cli/model_selection.py`, `cli/provider_selection.py` and `cli/validation.py`. Analyst support is grouped into fundamentals, market, macro and news packages; see [analyst architecture](analyst-architecture.md). SEC release tables are parsed in `dataflows/vendors/sec_tables.py`.
 
-Dataflow routing selects configured providers and applies the existing fallback rules. Provider code remains separate from CLI presentation. LLM clients construct provider-specific models and resolve credentials. Reports are rendered for local and service consumers. Local memory stores decisions for later settlement and reflection; graph checkpoints support recovery of eligible interrupted runs.
+Dataflow routing selects configured providers and applies the existing fallback rules. Provider code remains separate from CLI presentation. LLM clients construct provider-specific models and resolve credentials. Reports are rendered for local and service consumers. Live CLI and hosted reports share [central memory](central-memory.md). Graph checkpoints support recovery of eligible interrupted runs.
 
 For analyst responsibilities see [analyst architecture](analyst-architecture.md); for service contracts see [local analysis service](local-analysis-service.md).
 
@@ -34,7 +34,7 @@ The research manager produces a research plan; the trader produces a proposal. T
 
 The dataflow router uses category defaults and any tool-specific vendor configuration. A configured chain is tried in order; it does not silently add vendors outside that chain. Date filtering and source-specific availability rules remain in the dataflow layer. LLM clients resolve provider-specific settings and credentials separately for the quick and deep tiers.
 
-When enabled, graph checkpoints persist execution state for compatible resumes. The graph's run signature and checkpoint lifecycle determine whether a stored run is suitable for recovery. Local decision memory can settle earlier decisions and supply historical lessons; settlement and reflection operate on prior outcomes and analysis dates rather than introducing future observations into past runs.
+When enabled, graph checkpoints persist execution state for compatible resumes. The graph's run signature and checkpoint lifecycle determine whether a stored run is suitable for recovery. Live runs load only evaluated lessons available at the start of the run. Backtests settle their own isolated local log.
 
 ## Hosted jobs
 

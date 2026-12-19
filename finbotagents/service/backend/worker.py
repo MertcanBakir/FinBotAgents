@@ -14,26 +14,38 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
+from finbotagents.memory.central import Context, LiveReport, market_day
+
 from ..engine import AnalysisEngine
 from ..errors import AnalysisServiceError
-from ..memory import MemoryDecision
 from ..models import AnalysisRequest, AnalysisResult, ServiceSettings
-from .repository import SupabaseMemoryRepository
 from .security import SecretVault
 
 
 class DeferredMemory:
     """Read real lessons; defer the new decision to the result transaction."""
 
+    central = True
+
     def __init__(self, repository):
-        self.repository, self.decision = repository, None
+        self.repository = repository
+        self.report = None
 
-    def get_context(self, **kwargs):
-        return self.repository.get_context(**kwargs)
+    def read_live(self, state, *, user_id, as_of, max_chars):
+        from .repositories.live import read_context
 
-    def save_decision(self, decision):
-        self.decision = decision
-        return True
+        if state["trade_date"] != market_day(as_of).isoformat():
+            return Context()
+        return read_context(
+            self.repository,
+            user_id=user_id,
+            ticker=state["company_of_interest"],
+            horizon=state["analysis_horizon"],
+            asset_type="stock",
+            sector=(state.get("instrument_identity") or {}).get("sector"),
+            as_of=as_of,
+            max_chars=max_chars,
+        )
 
 
 def _execute_child(repository, job_id: UUID, token: UUID, output: Path):
@@ -72,13 +84,18 @@ def _execute_child(repository, job_id: UUID, token: UUID, output: Path):
         for connection in rows:
             tier, provider = connection["tier"], connection["provider"]
             choice = job["model_settings"][tier]
-            if (connection["user_id"] != job["user_id"] or provider == "chatgpt"
-                    or choice["provider"] != provider
-                    or choice["model"] not in repository.settings.allowed_models.get(provider, ())):
+            if (
+                connection["user_id"] != job["user_id"]
+                or provider == "chatgpt"
+                or choice["provider"] != provider
+                or choice["model"] not in repository.settings.allowed_models.get(provider, ())
+            ):
                 raise AnalysisServiceError("MODEL_NOT_ALLOWED")
             credentials[(tier, provider)] = vault.decrypt(
-                connection["secret_ciphertext"], user_id=job["user_id"],
-                connection_id=connection["id"], provider=provider,
+                connection["secret_ciphertext"],
+                user_id=job["user_id"],
+                connection_id=connection["id"],
+                provider=provider,
             )
     # This process belongs to one analysis. No shared env mutation in API threads.
     for name in list(os.environ):
@@ -108,7 +125,7 @@ def _execute_child(repository, job_id: UUID, token: UUID, output: Path):
             raise AnalysisServiceError("CHATGPT_TEMPORARILY_UNAVAILABLE") from None
         except auth.ChatGPTAuthError:
             raise AnalysisServiceError("CHATGPT_LOGIN_REQUIRED") from None
-    memory = DeferredMemory(SupabaseMemoryRepository(repository))
+    memory = DeferredMemory(repository)
     engine = AnalysisEngine(
         settings=ServiceSettings.model_validate(job["model_settings"]), memory=memory
     )
@@ -133,7 +150,7 @@ def _execute_child(repository, job_id: UUID, token: UUID, output: Path):
 
         from finbotagents.llm_clients.tier_credentials import tier_credentials
 
-        with (nullcontext() if personal else tier_credentials(credentials)):
+        with nullcontext() if personal else tier_credentials(credentials):
             result = engine.run(
                 AnalysisRequest.model_validate(job["request"]),
                 user_id=job["user_id"],
@@ -143,7 +160,7 @@ def _execute_child(repository, job_id: UUID, token: UUID, output: Path):
         finished.set()
     data = {
         "result": result.model_dump(mode="json"),
-        "decision": memory.decision.model_dump(mode="json") if memory.decision else None,
+        "live_report": memory.report.model_dump(mode="json") if memory.report else None,
     }
     with output.open("x", encoding="utf-8") as handle:
         os.chmod(output, 0o600)
@@ -273,19 +290,29 @@ class Worker:
                         code = "ANALYSIS_EXECUTION_FAILED"
                     raise AnalysisServiceError(code)
                 result = AnalysisResult.model_validate(envelope["result"])
-                decision = (
-                    MemoryDecision.model_validate(envelope["decision"])
-                    if envelope["decision"]
+                report = (
+                    LiveReport.model_validate(envelope["live_report"])
+                    if envelope["live_report"]
                     else None
                 )
-                if (result.quality == "complete") != (decision is not None):
+                live = result.analysis_date == market_day(result.started_at)
+                if (
+                    live != (report is not None)
+                    or result.memory_saved != live
+                    or result.analysis_id != job_id
+                    or result.ticker != job["request"]["ticker"]
+                    or result.analysis_date.isoformat() != job["request"]["analysis_date"]
+                    or result.analysis_horizon != job["request"]["analysis_horizon"]
+                ):
                     raise AnalysisServiceError("RESULT_CONTRACT_MISMATCH")
-                if result.analysis_id != job_id or result.ticker != job["request"]["ticker"]:
-                    raise AnalysisServiceError("RESULT_CONTRACT_MISMATCH")
-                if decision and (
-                    decision.user_id != user
-                    or decision.analysis_id != job_id
-                    or result.quality != "complete"
+                if report and (
+                    report.analysis_id != job_id
+                    or report.ticker != result.ticker
+                    or report.analysis_date != result.analysis_date
+                    or report.analysis_horizon != result.analysis_horizon
+                    or report.research_rating != result.final_rating
+                    or report.asset_type != "stock"
+                    or report.created_at != result.started_at
                 ):
                     raise AnalysisServiceError("MEMORY_SCOPE_MISMATCH")
                 if not self.repository.heartbeat(user, job_id, token, "persisting"):
@@ -297,7 +324,7 @@ class Worker:
                     token,
                     report_path=path,
                     digest=digest,
-                    decision=decision,
+                    report=report,
                     status="success" if result.quality == "complete" else "partial",
                 )
                 return result

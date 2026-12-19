@@ -37,6 +37,7 @@ from finbotagents.horizons import HORIZON_LABELS, parse_analysis_horizon
 from finbotagents.llm_clients.api_key_env import PROVIDER_API_KEY_ENV
 from finbotagents.llm_clients.factory import REASONING_EFFORT_PROVIDERS
 from finbotagents.llm_clients.openai_client import check_endpoint
+from finbotagents.memory.central import market_day
 
 
 def get_user_selections(flags=None):
@@ -185,7 +186,7 @@ def _prompt_selections(prefs, flags):
         analysis_date = _from_flag(parse_analysis_date, flags["date"])
         console.print(f"[green]✓ Analysis date from --date:[/green] {analysis_date}")
     else:
-        default_date = datetime.datetime.now().strftime("%Y-%m-%d")
+        default_date = market_day(datetime.datetime.now(datetime.UTC), asset_type.value).isoformat()
         console.print(
             create_question_box(
                 "Step 2: Analysis Date",
@@ -193,7 +194,7 @@ def _prompt_selections(prefs, flags):
                 default_date,
             )
         )
-        analysis_date = get_analysis_date()
+        analysis_date = get_analysis_date(default_date)
 
     if flags.get("horizon") is not None:
         analysis_horizon = _from_flag(parse_analysis_horizon, flags["horizon"])
@@ -345,11 +346,11 @@ def _prompt_selections(prefs, flags):
     }
 
 
-def get_analysis_date():
+def get_analysis_date(default_date):
     """Get the analysis date from user input."""
     while True:
         date_str = typer.prompt(
-            "", default=datetime.datetime.now().strftime("%Y-%m-%d")
+            "", default=default_date
         )
         try:
             return parse_analysis_date(date_str)

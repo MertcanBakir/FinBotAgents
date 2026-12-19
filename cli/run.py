@@ -103,6 +103,21 @@ def run_analysis(checkpoint: bool | None = None, flags=None):
 
     config = _build_run_config(selections, checkpoint)
 
+    from datetime import UTC, datetime
+
+    from finbotagents.memory.central import market_day
+    from finbotagents.memory.device import DeviceMemory
+
+    started = datetime.now(UTC)
+    device = None
+    config["cli_memory_scope"] = "isolated"
+    config["memory_log_path"] = None
+    if not flags.get("no_memory") and str(selections["analysis_date"]) == market_day(
+        started, selections["asset_type"]
+    ).isoformat():
+        device = DeviceMemory(started=started)
+        config["cli_memory_scope"] = device.scope
+
     stats_handler = StatsCallbackHandler()
 
     # Normalize analyst selection to predefined order (selection is a 'set', order is fixed)
@@ -118,6 +133,7 @@ def run_analysis(checkpoint: bool | None = None, flags=None):
         callbacks=[stats_handler],
     )
 
+    graph.device_memory = device
     message_buffer.init_for_analysis(selected_analyst_keys)
 
     # Track start time for elapsed display
@@ -205,8 +221,8 @@ def run_analysis(checkpoint: bool | None = None, flags=None):
         update_display(layout, spinner_text, stats_handler=stats_handler, start_time=start_time)
 
         # The same initial state propagate() builds, with the resolved
-        # instrument identity; the graph's Memory Log step settles past
-        # decisions and loads their lessons alongside the analysts.
+        # instrument identity; the graph's Memory Log step loads
+        # evaluated lessons alongside the analysts.
         init_agent_state = graph.create_run_state(
             selections["ticker"], selections["analysis_date"], selections["asset_type"]
         )
@@ -307,6 +323,9 @@ def run_analysis(checkpoint: bool | None = None, flags=None):
             final_state["agent_stats"] = graph.agent_stats.snapshot()
             final_state["statistics_metadata"] = getattr(graph, "statistics_metadata", lambda: {})()
 
+            if device and getattr(graph, "_resuming", False):
+                final_state["statistics_metadata"]["resumed"] = True
+
             # Clean run: log the decision, then drop this run's checkpoint so a
             # later run starts fresh. A mid-stream failure skips both, keeping
             # the checkpoint for resume.
@@ -346,6 +365,8 @@ def run_analysis(checkpoint: bool | None = None, flags=None):
         )
     console.print(f"[dim]{analyst_wall_time_tracker.format_summary()}[/dim]")
 
+    if device and device.note:
+        console.print(device.note)
     _offer_reports(final_state, graph, selections["ticker"],
                    save=flags.get("save"), show=flags.get("show"), html=flags.get("html"))
 

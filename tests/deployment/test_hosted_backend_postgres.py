@@ -521,7 +521,7 @@ def test_api_engine_worker_storage_roundtrip_and_user_b_denial(db, personal, tmp
             self.memory = kwargs["memory"]
 
         def propagate(self, ticker, day):
-            self.memory.get_past_context(ticker)
+            assert not self.memory.repository.read_live({"trade_date":day},user_id=db.a,as_of=self.memory.as_of,max_chars=8000).text
             result = state.__wrapped__()
             result["trade_date"] = day
             return result, "Overweight"
@@ -529,7 +529,7 @@ def test_api_engine_worker_storage_roundtrip_and_user_b_denial(db, personal, tmp
     def popen(args, **kwargs):
         job_id = __import__("uuid").UUID(args[-3])
         row = db.repo.job(db.a, job_id)
-        memory = DeferredMemory(SupabaseMemoryRepository(db.repo))
+        memory = DeferredMemory(db.repo)
         result = AnalysisEngine(
             settings=ServiceSettings.model_validate(row["model_settings"]),
             memory=memory,
@@ -539,7 +539,7 @@ def test_api_engine_worker_storage_roundtrip_and_user_b_denial(db, personal, tmp
             json.dumps(
                 {
                     "result": result.model_dump(mode="json"),
-                    "decision": memory.decision.model_dump(mode="json"),
+                    "live_report": None,
                 }
             )
         )
@@ -577,7 +577,7 @@ def test_api_engine_worker_storage_roundtrip_and_user_b_denial(db, personal, tmp
             )
             report = api.get(f"/v1/analyses/{job_id}/report", headers={"Authorization": "Bearer A"})
             assert report.status_code == 200 and len(report.json()["sections"]) == 12
-            assert report.json()["memory_saved"] is True
+            assert report.json()["memory_saved"] is False
             assert api.get(
                 f"/v1/analyses/{job_id}/report", headers={"Authorization": "Bearer B"}
             ).status_code == (401 if personal else 404)
@@ -586,7 +586,7 @@ def test_api_engine_worker_storage_roundtrip_and_user_b_denial(db, personal, tmp
                     "SELECT count(*) AS n FROM analysis_backend.memory WHERE analysis_id=%s",
                     (job_id,),
                 )[0]["n"]
-                == 1
+                == 0
             )
 
 
@@ -644,3 +644,49 @@ def test_orphan_metadata_query_excludes_referenced_fresh_and_other_buckets(db):
     finally:
         db.sql("DROP POLICY IF EXISTS test_public_metadata ON storage.objects")
         db.sql("DELETE FROM storage.objects WHERE id=ANY(%s)", (ids,))
+
+
+def test_central_memory_transition_and_scoped_context(db):
+    """Roll back the DDL to leave the shared v2 fixture unchanged."""
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from finbotagents.service.backend.repositories.live import read_context, save_report
+    from tests.support.live_report import example
+
+    legacy = db.memory()
+    migration = SOURCE.parent / "transitions/20261219000000_central_memory.sql"
+    with psycopg.connect(db.dsn, row_factory=dict_row) as conn:
+        try:
+            sql, commit, tail = migration.read_text().rpartition("COMMIT;")
+            assert commit and not tail.strip()
+            conn.execute(sql, prepare=False)
+            migrate.require_central_memory(conn)
+            conn.execute("SET LOCAL ROLE lucrari_analysis_backend")
+            assert conn.execute(
+                "SELECT status,job_id FROM analysis_backend.memory WHERE analysis_id=%s",
+                (legacy.analysis_id,),
+            ).fetchone() == {"status":"LEGACY","job_id":legacy.analysis_id}
+            report = example()
+            assert save_report(conn, db.a, report)
+            assert not save_report(conn, db.a, report)
+            with pytest.raises(AnalysisServiceError, match="IDEMPOTENCY_CONFLICT"):
+                save_report(conn, db.a, report.model_copy(update={"final_decision":"different"}))
+            assert conn.execute(
+                """SELECT status,job_id,total_tokens,action FROM analysis_backend.memory
+                JOIN analysis_backend.analysis_stats USING(user_id,analysis_id)
+                JOIN analysis_backend.trader_evaluations USING(user_id,analysis_id)
+                WHERE analysis_id=%s""", (report.analysis_id,),
+            ).fetchone() == {"status":"PENDING","job_id":None,"total_tokens":12,"action":"Hold"}
+            repo = SimpleNamespace(transaction=lambda: nullcontext(conn))
+
+            def lookup(user):
+                return read_context(repo, user_id=user, ticker="NVDA", horizon="short_1m",
+                                    asset_type="stock", sector=None, as_of=datetime.now(UTC))
+
+            assert not lookup(db.a).count
+            conn.execute("""UPDATE analysis_backend.memory SET status='EVALUATED',
+                outcome='{}',resolved_at=created_at WHERE analysis_id=%s""", (report.analysis_id,))
+            assert lookup(db.a).count == 1 and lookup(db.b).count == 0
+        finally:
+            conn.rollback()

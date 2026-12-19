@@ -165,7 +165,7 @@ def run_backtest(
     else:
         run_id = _new_run(runs)
     run_dir = runs / run_id
-    run_config = {**config, "results_dir": str(run_dir),
+    run_config = {**config, "backtest_run": run_id, "results_dir": str(run_dir),
                   "memory_log_path": str(run_dir / "trading_memory.md")}
 
     graph = FinBotAgentsGraph(selected_analysts, config=run_config)

@@ -19,8 +19,7 @@ not assert the state of any particular live environment.
    stale worker from publishing a result.
 4. A finished report is stored privately with integrity metadata and linked to
    the user's job. The API exposes owner-scoped status and report retrieval.
-5. Maintenance reaps expired jobs and evaluates eligible memory decisions using
-   available market evidence. Orphan-report cleanup is an explicit operation.
+5. Maintenance reaps expired jobs. The external evaluator owns maturity scoring. Orphan-report cleanup is an explicit operation.
 
 The current settings allow one globally active analysis. Capacity exhaustion is
 reported rather than silently creating an unbounded queue. The hosted admission
@@ -79,10 +78,8 @@ mandatory evidence affect result quality and warnings.
 Reports are private and linked to the owner. The backend's private database
 schema stores connections, jobs, bindings, model catalog and decision memory;
 the trusted backend role and database policies enforce its access boundary.
-Successful eligible decisions can be evaluated after completed US market
-sessions using adjusted instrument and benchmark closes. Missing sessions or
-prices defer evaluation. These short-window observations are context, not proof
-of a long-term thesis or a causal explanation.
+See [central memory](central-memory.md) for the required manual transition,
+single-device access, live eligibility, statistics and external evaluation contract.
 
 ## Configuration and operations
 

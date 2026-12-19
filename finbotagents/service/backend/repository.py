@@ -318,6 +318,7 @@ class Repository:
         report_path=None,
         digest=None,
         decision=None,
+        report=None,
         status="failed",
         code=None,
     ):
@@ -333,6 +334,16 @@ class Repository:
             ).fetchone()
             if not row:
                 raise AnalysisServiceError("WORKER_LEASE_LOST")
+            if report is not None:
+                from .repositories.live import save_report
+
+                if (
+                    report.analysis_id != job_id
+                    or status not in {"partial", "success"}
+                    or decision is not None
+                ):
+                    raise AnalysisServiceError("MEMORY_SCOPE_MISMATCH")
+                save_report(conn, user_id, report, mobile=True)
             if decision is not None:
                 if (
                     decision.user_id != user_id

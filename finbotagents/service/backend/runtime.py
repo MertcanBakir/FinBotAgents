@@ -107,18 +107,11 @@ def serve(repository, *, maintenance=False):
         with guard as held, httpx.Client(timeout=15, trust_env=False) as client:
             if not held:
                 raise AnalysisServiceError("PERSONAL_WORKER_BUSY")
-            evaluation_due = 0.0
             model_catalog_due = 0.0
             while not stop.is_set():
                 try:
                     repository.reap()
-                    if maintenance:
-                        if time.monotonic() >= evaluation_due:
-                            from .evaluation import EvaluationJob
-
-                            print(json.dumps(EvaluationJob(repository).run()), flush=True)
-                            evaluation_due = time.monotonic() + 3600
-                    else:
+                    if not maintenance:
                         if repository.settings.personal_chatgpt_enabled and time.monotonic() >= model_catalog_due:
                             try:
                                 from .personal import configure_auth

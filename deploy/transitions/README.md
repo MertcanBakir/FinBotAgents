@@ -1,3 +1,7 @@
+For live report memory on an existing v2 database, follow the
+[central memory rollout](../../docs/central-memory.md). The provider reset
+below is unrelated and deletes existing reports.
+
 # Manual transition: multi-user provider connections (schema v2)
 
 This is a breaking, destructive transition for databases that need backend schema

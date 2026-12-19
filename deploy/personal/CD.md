@@ -1,3 +1,6 @@
+> This release requires the [manual central memory transition](../../docs/central-memory.md)
+> after schema v2 and before the deployment migration check.
+
 > For a database that needs schema revision 2, see the
 > [manual transition](../transitions/README.md).
 

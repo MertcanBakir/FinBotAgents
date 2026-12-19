@@ -95,6 +95,7 @@ class FinBotAgentsGraph:
         self.deep_thinking_llm = create_tier_client(self.config, "deep", **extra).get_llm()
         self.quick_thinking_llm = create_tier_client(self.config, "quick", **extra).get_llm()
 
+        self.device_memory = None
         self.memory_log = TradingMemoryLog(self.config)
 
         self.graph_setup = GraphSetup(
@@ -335,6 +336,8 @@ class FinBotAgentsGraph:
         self._pre_statistics = {"started": origin, "initialization_seconds": initialization, "identity_seconds": identity_seconds,
                                 "state_seconds": monotonic() - state_started,
                                 "sources": source_report["sources"]}
+        if getattr(self, "device_memory", None):
+            initial_state.update(self.device_memory.initial())
         return initial_state
 
     def statistics_metadata(self):
@@ -357,6 +360,10 @@ class FinBotAgentsGraph:
         does not end the run: the analysts' work is kept, the lessons already in
         the log are used, and the report says what could not be settled.
         """
+        if "cli_memory_scope" in self.config:
+            if self.device_memory:
+                return self.device_memory.context(state)
+            return {"past_context": "", "memory_note": ""}
         note = ""
         try:
             # Another run settling the same log does the work; this one goes on.
@@ -405,6 +412,10 @@ class FinBotAgentsGraph:
         if not decision:
             logger.warning("No final decision for %s on %s; nothing added to the memory log",
                            company_name, trade_date)
+            return
+        if "cli_memory_scope" in self.config:
+            if self.device_memory:
+                self.device_memory.publish(final_state, self.config)
             return
         self.memory_log.store_decision(
             ticker=company_name, trade_date=trade_date, final_trade_decision=decision,
