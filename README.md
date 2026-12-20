@@ -1,4 +1,4 @@
-# FinBotAgents — v1.2.0
+# FinBotAgents — v1.2.1
 
 ![FinBotAgents](assets/finbotagents.png)
 
@@ -18,7 +18,8 @@ CLI, a headless service and an authenticated API with an asynchronous worker.
 
 An analysis specifies a date and a horizon: `short_1m`, `medium_3m` or
 `long_12m`. Research depth is configurable from one to five rounds. The final
-rating is `Buy`, `Overweight`, `Hold`, `Underweight` or `Sell`; it is `REVIEW`
+rating is `Buy`, `Hold` or `Sell`. Older records may also contain `Overweight`
+or `Underweight`. The rating is `REVIEW`
 when a reliable rating cannot be determined. The trader's action is a separate
 field: `Buy`, `Hold`, `Sell` or `None` when no action is available.
 

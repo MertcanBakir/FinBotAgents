@@ -33,7 +33,11 @@ from tests.support.offline_graph import (
 
 
 @pytest.mark.unit
-def test_headless_service_real_graph_injects_user_memory_without_cli_side_effects(tmp_path, monkeypatch, offline):
+@pytest.mark.parametrize("analysts,quality", [
+    (("market",), "complete"),
+    (("market", "macro", "news", "fundamentals"), "partial"),
+])
+def test_headless_service_real_graph_injects_user_memory_without_cli_side_effects(tmp_path, monkeypatch, offline, analysts, quality):
     from datetime import UTC, date, datetime
     from pathlib import Path
     from uuid import uuid4
@@ -73,8 +77,11 @@ def test_headless_service_real_graph_injects_user_memory_without_cli_side_effect
     settings = ServiceSettings(quick=LLMChoice(provider="chatgpt", model="gpt-5.6-sol"),
                                deep=LLMChoice(provider="chatgpt", model="gpt-5.6-sol"))
     result = AnalysisEngine(settings=settings, memory=memory).run(
-        AnalysisRequest(ticker="NVDA", analysis_date=TRADE_DATE, analysis_horizon="long_12m"), user_id=user)
-    assert result.quality == "complete" and result.memory_saved
+        AnalysisRequest(ticker="NVDA", analysis_date=TRADE_DATE, analysis_horizon="long_12m", analysts=analysts), user_id=user)
+    assert result.quality == quality, result.warning_codes
+    assert result.memory_saved == (quality == "complete")
+    if quality == "partial":
+        assert any(code.startswith("UNAVAILABLE_EVIDENCE_") for code in result.warning_codes)
     assert result.final_rating == "Buy" and result.trade_action == "Buy"
     decision = next(s.content_markdown for s in result.sections if s.code == "final_assessment")
     assert result.analysis_horizon == "long_12m"

@@ -4,6 +4,7 @@ import datetime
 
 from cli.models import AnalystType, AssetType
 from finbotagents.dataflows.symbols import safe_ticker_component
+from finbotagents.market_clock import today
 
 TICKER_INPUT_EXAMPLES = "SPY, 0700.HK, BTC-USD"
 CRYPTO_SUFFIXES = ("-USD", "-USDT", "-USDC", "-BTC", "-ETH")
@@ -36,7 +37,7 @@ def parse_analysis_date(value: str) -> str:
         day = datetime.datetime.strptime(value.strip(), "%Y-%m-%d").date()
     except ValueError:
         raise ValueError(f"not a date: {value!r}; use YYYY-MM-DD") from None
-    if day > datetime.date.today():
+    if day > today():
         raise ValueError(f"{value} is in the future")
     return day.isoformat()
 

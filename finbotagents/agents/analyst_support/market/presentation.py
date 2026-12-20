@@ -9,6 +9,7 @@ from finbotagents.agents.analyst_support.research_formatting import (
     _OMIT,
     _label,
     _render_mapping,
+    matches_contract,
 )
 
 INCLUDED_FIELDS = _COMMON | frozenset({"last_completed_candle_date", "adjustment", "close", "sma", "ema", "price_to_ma_pct", "fast_vs_slow_pct", "macd", "signal", "histogram", "histogram_abs_change_3_bars", "change_5_bars_points", "atr_pct", "roc_pct", "middle", "upper", "lower", "zones", "side", "lookback_bars_used", "formation_date", "contact_count"})
@@ -29,11 +30,7 @@ UNAVAILABLE_DYNAMIC_FIELDS = (_MARKET_UNAVAILABLE,)
 
 
 def contract_key(key: object, *, parent: str = "") -> bool:
-    if not isinstance(key, str):
-        return False
-    if key in INCLUDED_FIELDS:
-        return True
-    return any(pattern.fullmatch(key) for pattern in DYNAMIC_FIELDS)
+    return matches_contract(key, INCLUDED_FIELDS, DYNAMIC_FIELDS)
 
 
 def allowed_unavailable(key: object) -> bool:

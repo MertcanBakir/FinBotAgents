@@ -537,3 +537,15 @@ def test_structured_trade_plan(state, request_data, settings):
     plan = resolve_plan(proposal, {"close": 100, "atr": 4, "date": "2026-10-16"})
     state["trader_proposal"] = plan.model_dump(mode="json")
     assert normalize(state, request_data, settings).trader_proposal == plan
+
+
+def test_unavailable_evidence_with_nonempty_report_is_partial(state, request_data, settings):
+    state["market_report"] = "Teknik analiz verisi yok"
+    for analyst in AnalysisRequest(**request_data).analysts:
+        state[analyst + "_key_findings"] = {"status": "available"}
+    state["market_key_findings"]["status"] = "unavailable"
+    result = normalize(state, request_data, settings)
+    assert result.quality == "partial"
+    assert "UNAVAILABLE_EVIDENCE_MARKET" in result.warning_codes
+    state["market_key_findings"]["status"] = "partial"
+    assert normalize(state, request_data, settings).quality == "complete"

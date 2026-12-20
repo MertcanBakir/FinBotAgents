@@ -154,3 +154,24 @@ def test_market_analyst_end_to_end_yahoo_failure_uses_tiingo(monkeypatch, horizo
     assert result["market_data_provenance"]["latest_candle_closed"] is True
     assert f"Calculations used {count} completed daily bars" in llm.invoke.call_args_list[0].args[0][-1].content
     assert "Technical report" in result["market_report"]
+
+
+def test_market_source_survives_graph_boundary():
+    from langgraph.graph import END, START, StateGraph
+
+    from finbotagents.agents.state import AgentState
+    from finbotagents.graph.analyst_execution import ANALYST_NODE_SPECS
+    from finbotagents.graph.setup import _analyst_graph
+    from finbotagents.reporting import report_vendors
+
+    fields = {"market_data_vendor": "tiingo", "market_data_adjustment": "split_dividend_adjusted",
+                  "market_data_provenance": {"source": "tiingo", "latest_candle_closed": True}}
+    workflow = StateGraph(AgentState)
+    workflow.add_node("market", _analyst_graph(ANALYST_NODE_SPECS["market"], lambda state: {
+        **fields, "market_report": "ok", "market_key_findings": {"status": "available"}
+    }))
+    workflow.add_edge(START, "market")
+    workflow.add_edge("market", END)
+    result = workflow.compile().invoke({"company_of_interest": "NVDA"})
+    assert all(result[k] == v for k, v in fields.items())
+    assert report_vendors(result, {"data_vendors": {"core_stock_apis": "yfinance"}}) == {"market": "tiingo"}

@@ -3,7 +3,6 @@
 from datetime import UTC, date, datetime
 from typing import Literal
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, Field, model_validator
 
@@ -11,16 +10,13 @@ from finbotagents import __version__
 from finbotagents.agents.rating import run_rating
 from finbotagents.agents.schemas import ResearchPlan, TradePlan
 from finbotagents.horizons import HORIZON_CONFIG, AnalysisHorizon
+from finbotagents.market_clock import market_day as market_day
+from finbotagents.report_quality import evidence_statuses, report_quality
 from finbotagents.service.errors import redact_text
 from finbotagents.service.models import Analyst, Contract, Rating, validate_ticker
 
-NY = ZoneInfo("America/New_York")
 Asset = Literal["stock", "crypto"]
 Status = Literal["PENDING", "EVALUATING", "EVALUATED", "RETRY", "FAILED", "EXCLUDED", "LEGACY"]
-
-
-def market_day(at: datetime, asset: Asset = "stock") -> date:
-    return at.astimezone(UTC if asset == "crypto" else NY).date()
 
 
 class Context(Contract):
@@ -156,15 +152,11 @@ def build_report(state, config, analysis_id, created_at, *, result=None):
     selected = tuple(
         state.get("selected_analysts") or (result.effective_config.analysts if result else ())
     )
-    statuses = {
-        a: (state.get(a + "_key_findings") or {}).get("status", "unavailable") for a in selected
-    }
-    quality = result.quality if result else "complete"
-    if quality == "complete" and (
-        any(not state.get(a + "_report") for a in selected)
-        or any(v == "unavailable" for v in statuses.values())
-    ):
-        quality = "partial"
+    statuses = evidence_statuses(state, selected)
+    quality = report_quality(
+        state, selected, review=(result.quality == "needs_review" if result else run_rating(state) == "REVIEW"),
+        warnings=(result and result.quality == "partial") or "unavailable" in statuses.values(),
+    )
     market = state.get("market_key_findings") or {}
     provider = config["llm_provider"]
     info = Statistics(

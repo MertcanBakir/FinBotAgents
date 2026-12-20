@@ -13,6 +13,7 @@ from finbotagents.backtest import iter_grid, run_backtest, summarize
 from finbotagents.default_config import DEFAULT_CONFIG
 from finbotagents.horizons import parse_analysis_horizon
 from finbotagents.llm_clients.openai_client import SIGNED_IN_PROVIDERS
+from finbotagents.market_clock import market_clock, today
 
 # prompt_toolkit's win32 output module is importable only on Windows (it asserts
 # the platform at import time), so gate on the platform rather than catching the
@@ -61,6 +62,8 @@ def _memory_status(sync=False):
         raise typer.Exit(1) from None
     if sync:
         typer.echo(f"Synced {device.sync(owner)} report(s).")
+        if device.invalid_pending:
+            typer.echo(f"Unreadable or invalid queued reports: {device.invalid_pending}")
     count = len(device.pending())
     typer.echo(f"Connected. Pending local reports: {count}")
     if sync and count:
@@ -180,34 +183,38 @@ def _collect_key_findings(ticker, date, horizon, analysts):
     except ValueError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=2) from None
-    results = {}
-    preview_state = {"company_of_interest": symbol, "trade_date": date, "asset_type": detect_asset_type(symbol).value}
-    for name in selected:
-        base = {"company_of_interest": symbol, "trade_date": date}
-        if name == "market":
-            results[name] = {period: run_market_findings({**base, "analysis_horizon": period}) for period in horizons}
-        elif name == "macro":
-            evidence = collect_macro_evidence(base, horizons)
-            results[name] = {period: build_macro_findings(
-                {**base, "analysis_horizon": period}, calculate_macro(evidence, date, period)
-            ) for period in horizons}
-        elif name == "news":
-            identity = resolve_instrument_identity(symbol)
-            asset_type = preview_state["asset_type"]
-            preview_state["instrument_identity"] = identity
-            base.update(asset_type=asset_type, instrument_identity=identity,
-                        instrument_context=build_instrument_context(symbol, asset_type, identity, date))
-            evidence = collect_news_evidence(base, fetch_evidence, get_news, get_global_news,
-                                             get_insider_transactions, fetch_stocktwits_messages,
-                                             include_social=any(HORIZON_CONFIG[p]['news_social'] for p in horizons),
-                                             horizons=horizons)
-            results[name] = {period: build_news_findings({**base, 'analysis_horizon': period}, evidence)
-                             for period in horizons}
-        else:
-            evidence = collect_fundamentals_evidence(base)
-            results[name] = {period: build_fundamentals_findings({**base, "analysis_horizon": period}, evidence)
-                             for period in horizons}
-    return symbol, horizons, selected, results, preview_state
+    with market_clock(detect_asset_type(symbol).value):
+        if date > today().isoformat():
+            typer.echo("Analysis date is in the future", err=True)
+            raise typer.Exit(code=2)
+        results = {}
+        preview_state = {"company_of_interest": symbol, "trade_date": date, "asset_type": detect_asset_type(symbol).value}
+        for name in selected:
+            base = {"company_of_interest": symbol, "trade_date": date}
+            if name == "market":
+                results[name] = {period: run_market_findings({**base, "analysis_horizon": period}) for period in horizons}
+            elif name == "macro":
+                evidence = collect_macro_evidence(base, horizons)
+                results[name] = {period: build_macro_findings(
+                    {**base, "analysis_horizon": period}, calculate_macro(evidence, date, period)
+                ) for period in horizons}
+            elif name == "news":
+                identity = resolve_instrument_identity(symbol)
+                asset_type = preview_state["asset_type"]
+                preview_state["instrument_identity"] = identity
+                base.update(asset_type=asset_type, instrument_identity=identity,
+                            instrument_context=build_instrument_context(symbol, asset_type, identity, date))
+                evidence = collect_news_evidence(base, fetch_evidence, get_news, get_global_news,
+                                                 get_insider_transactions, fetch_stocktwits_messages,
+                                                 include_social=any(HORIZON_CONFIG[p]['news_social'] for p in horizons),
+                                                 horizons=horizons)
+                results[name] = {period: build_news_findings({**base, 'analysis_horizon': period}, evidence)
+                                 for period in horizons}
+            else:
+                evidence = collect_fundamentals_evidence(base)
+                results[name] = {period: build_fundamentals_findings({**base, "analysis_horizon": period}, evidence)
+                                 for period in horizons}
+        return symbol, horizons, selected, results, preview_state
 
 
 @app.command("key-findings")
@@ -263,8 +270,9 @@ def backtest(
 
     try:
         analysis_horizon = parse_analysis_horizon(horizon)
-        dates = iter_grid(start, end, every)
         kind = AssetType(asset_type.strip().lower())
+        with market_clock(kind.value):
+            dates = iter_grid(start, end, every)
         # The analysts are named and checked as for an analysis; without a
         # choice, every analyst the asset type allows runs.
         chosen = (parse_analysts(analysts, kind) if analysts

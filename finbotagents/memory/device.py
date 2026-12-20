@@ -1,5 +1,6 @@
 """Single-device memory client. Credentials never enter graph state or the outbox."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -58,6 +59,7 @@ class DeviceMemory:
         self.pin = self.root / (self.scope + ".owner")
         self.started = started or datetime.now(UTC)
         self.note = ""
+        self.invalid_pending = 0
 
     def initial(self):
         return {"live_started_at": self.started.isoformat(), "live_analysis_id": str(uuid4())}
@@ -124,13 +126,19 @@ class DeviceMemory:
     def pending(self):
         return sorted(self.root.glob("*.json"))
 
-    def _send(self, path, owner):
+    def _eligible_report(self, path, owner):
         item = json.loads(path.read_text())
         if item["endpoint"] != self.url or (
             item["owner"] != owner if item["owner"] else item["scope"] != self.scope
         ):
-            return False
-        report = LiveReport.model_validate(item["report"])
+            return None
+        return LiveReport.model_validate(item["report"])
+
+    def _send(self, path, owner, report=None):
+        if report is None:
+            report = self._eligible_report(path, owner)
+            if report is None:
+                return False
         key = str(report.analysis_id)
         ack = self._request(
             "POST",
@@ -144,14 +152,33 @@ class DeviceMemory:
         return True
 
     def sync(self, owner, limit=None):
-        sent = 0
-        for path in self.pending()[:limit]:
+        self.invalid_pending = 0
+        sent = attempts = 0
+        queue = []
+        for path in self.pending():
             try:
-                sent += int(self._send(path, owner))
+                queue.append((path.stat().st_mtime_ns, path))
+            except OSError:
+                continue
+        for _, path in sorted(queue):
+            if limit is not None and attempts >= limit:
+                break
+            try:
+                report = self._eligible_report(path, owner)
+            except (OSError, ValueError, TypeError, KeyError):
+                self.invalid_pending += 1
+                continue
+            if report is None:
+                continue
+            attempts += 1
+            try:
+                sent += int(self._send(path, owner, report))
             except requests.RequestException:
                 break
             except (OSError, ValueError, TypeError, KeyError):
-                continue
+                # Move rejected submissions behind untried ones without changing the payload.
+                with contextlib.suppress(OSError):
+                    os.utime(path, follow_symlinks=False)
         return sent
 
     def publish(self, state, config):

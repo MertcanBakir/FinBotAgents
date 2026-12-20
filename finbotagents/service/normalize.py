@@ -10,6 +10,7 @@ from uuid import UUID
 from finbotagents import __version__
 from finbotagents.agents.rating import RATINGS_5_TIER, parse_rating
 from finbotagents.agents.schemas import TradePlan
+from finbotagents.report_quality import evidence_statuses, report_quality
 
 from .config import effective_config
 from .errors import AnalysisServiceError, redact_text
@@ -170,12 +171,11 @@ def normalize_result(
             warnings.append(f"MISSING_SECTION_{section.code.upper()}")
     if not state.get("investment_plan"):
         warnings.append("MISSING_RESEARCH_PLAN")
-    quality = (
-        "needs_review"
-        if rating == "REVIEW" or action is None
-        else "partial"
-        if warnings
-        else "complete"
+    for name, status in evidence_statuses(state, request.analysts).items():
+        if name + "_key_findings" in state and status not in {"available", "partial"}:
+            warnings.append(f"UNAVAILABLE_EVIDENCE_{name.upper()}")
+    quality = report_quality(
+        state, request.analysts, review=rating == "REVIEW" or action is None, warnings=warnings
     )
     return AnalysisResult(
         analysis_id=analysis_id,

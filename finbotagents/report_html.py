@@ -15,7 +15,7 @@ from pathlib import Path
 from markdown_it import MarkdownIt
 
 from finbotagents.agents.rating import run_rating
-from finbotagents.reporting import analyst_names
+from finbotagents.reporting import analyst_names, report_models, report_vendors
 
 # Ratings by direction, so the page can show which way the call leans.
 _TONE = {"Buy": "up", "Overweight": "up", "Hold": "level", "Underweight": "down", "Sell": "down"}
@@ -279,17 +279,13 @@ def _run_details(final_state: dict, settings: dict | None) -> list[tuple[str, st
     details = [("Generated", escape(datetime.now().strftime("%Y-%m-%d %H:%M")))]
     if settings:
         s = settings.get
-        for tier in ("deep", "quick"):
-            provider = s(f"{tier}_think_provider") or s("llm_provider", "?")
-            details.append((f"{tier.capitalize()} model", _fields([provider, s(f"{tier}_think_llm", "?")])))
+        for tier, model in report_models(settings).items():
+            details.append((f"{tier.capitalize()} model", _fields(list(model))))
         details.append(("Analysts", _fields(analyst_names(s("analysts")))))
         details.append(("Debate rounds", " ".join((
             _group("research", _fields([s("max_debate_rounds", "?")])),
         ))))
-        vendors = {**(s("data_vendors") or {}), **(s("tool_vendors") or {})}
-        if final_state.get("market_data_vendor"):
-            vendors.pop("core_stock_apis", None)
-            vendors["market"] = final_state["market_data_vendor"]
+        vendors = report_vendors(final_state, settings)
         if vendors:
             details.append(("Data vendors", " ".join(
                 _group(_CATEGORY.get(k, k), _chain(v)) for k, v in vendors.items()

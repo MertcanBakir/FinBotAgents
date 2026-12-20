@@ -28,7 +28,7 @@ The CLI constructs a `FinBotAgentsGraph` directly. The service validates a reque
 
 Bull and bear researchers write initial theses in parallel, then each round runs response and update pairs with merge nodes between stages. The configured debate depth controls the number of rounds. The research manager receives rendered analyst findings, debate and memory context. The renderer filters allowed evidence fields, checks metadata, and handles absent or mismatched evidence before constructing the context. These boundaries matter because the text is sent to the model.
 
-The research manager produces a research plan; the trader produces a proposal. The final decision renderer combines those structured outputs deterministically. The five-tier research rating and the trader's buy/hold/sell action are separate, and missing or unreliable decisions can be marked for review.
+The research manager produces a research plan; the trader produces a proposal. The final decision renderer combines those structured outputs deterministically. The research rating (Buy, Hold or Sell, with Overweight and Underweight supported for historical records) and the trader's buy/hold/sell action are separate, and missing or unreliable decisions can be marked for review.
 
 ## Providers and recovery
 
@@ -57,3 +57,10 @@ An exit closes a long position and requires no new stop. Each level records its
 source. The plan status distinguishes ready, no_trade (Hold), price_unavailable
 and insufficient_data. A ready conditional plan still requires trigger checks,
 including any qualitative conditions. Memory settlement remains separate.
+
+
+Stock runs use the New York calendar day at analysis start. Crypto uses UTC.
+The run keeps that date through data collection and memory classification.
+An unavailable selected analyst makes a report partial even when the report
+contains a human-readable explanation. An unreadable decision takes precedence
+and requires review.
