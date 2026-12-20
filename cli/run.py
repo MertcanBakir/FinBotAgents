@@ -30,6 +30,7 @@ from finbotagents.default_config import DEFAULT_CONFIG, brand_env
 from finbotagents.graph.analyst_execution import (
     build_analyst_execution_plan,
 )
+from finbotagents.graph.propagation import stream_into
 from finbotagents.graph.trading_graph import FinBotAgentsGraph
 
 
@@ -101,20 +102,24 @@ def run_analysis(checkpoint: bool | None = None, flags=None):
 
     selections = get_user_selections(flags)
 
-    config = _build_run_config(selections, checkpoint)
-
     from datetime import UTC, datetime
 
-    from finbotagents.memory.central import market_day
-    from finbotagents.memory.device import DeviceMemory
+    from finbotagents.market_clock import market_clock
 
     started = datetime.now(UTC)
+    with market_clock(selections["asset_type"], started):
+        return _run_selected(selections, checkpoint, flags, started)
+
+
+def _run_selected(selections, checkpoint, flags, started):
+    from finbotagents.market_clock import today
+    from finbotagents.memory.device import DeviceMemory
+
+    config = _build_run_config(selections, checkpoint)
     device = None
     config["cli_memory_scope"] = "isolated"
     config["memory_log_path"] = None
-    if not flags.get("no_memory") and str(selections["analysis_date"]) == market_day(
-        started, selections["asset_type"]
-    ).isoformat():
+    if not flags.get("no_memory") and str(selections["analysis_date"]) == today().isoformat():
         device = DeviceMemory(started=started)
         config["cli_memory_scope"] = device.scope
 
@@ -243,9 +248,9 @@ def run_analysis(checkpoint: bool | None = None, flags=None):
         # Stream the analysis. On resume, feed None so LangGraph continues the
         # interrupted run instead of re-appending the initial state (#1249); the
         # try/finally tears the checkpointer down even if the stream raises.
-        trace = []
+        final_state = {}
         try:
-            for messages, chunk in graph.stream_run(graph.checkpoint_input(init_agent_state), **args):
+            for messages, chunk in stream_into(graph, graph.checkpoint_input(init_agent_state), final_state, **args):
                 for message in messages:
                     msg_id = getattr(message, "id", None)
                     if msg_id is not None:
@@ -312,13 +317,6 @@ def run_analysis(checkpoint: bool | None = None, flags=None):
 
                 update_display(layout, stats_handler=stats_handler, start_time=start_time)
 
-                trace.append(chunk)
-
-            # Streamed chunks are per-node deltas, not full state. Merge them
-            # so every report field populated across the run is present.
-            final_state = {}
-            for chunk in trace:
-                final_state.update(chunk)
             final_state["analysis_horizon"] = config["analysis_horizon"]
             final_state["agent_stats"] = graph.agent_stats.snapshot()
             final_state["statistics_metadata"] = getattr(graph, "statistics_metadata", lambda: {})()

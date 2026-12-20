@@ -165,3 +165,9 @@ def render_findings(name, data, status, presentation):
         lines.extend(presentation.additional_lines(findings, original))
     lines.extend(_availability_lines(data.get("unavailable"), presentation.allowed_unavailable))
     return "\n".join(lines)
+
+
+def matches_contract(key, included, dynamic):
+    return isinstance(key, str) and (
+        key in included or any(pattern.fullmatch(key) for pattern in dynamic)
+    )

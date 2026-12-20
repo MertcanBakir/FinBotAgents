@@ -8,7 +8,8 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from uuid import UUID, uuid4
 
-from finbotagents.memory.central import build_report, market_day
+from finbotagents.market_clock import market_clock, market_day
+from finbotagents.memory.central import build_report
 
 from .config import build_graph_config
 from .errors import AnalysisServiceError, classify_error, redact_text
@@ -52,7 +53,7 @@ class AnalysisEngine:
             self.memory, user_id, request.ticker, cutoff, self.settings.memory_context_chars
         )
         try:
-            with TemporaryDirectory(prefix=f"ta-analysis-{analysis_id}-") as directory:
+            with market_clock("stock", started_at), TemporaryDirectory(prefix=f"ta-analysis-{analysis_id}-") as directory:
                 from pathlib import Path
 
                 config = build_graph_config(request, self.settings, Path(directory))

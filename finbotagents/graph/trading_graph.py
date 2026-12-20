@@ -21,12 +21,13 @@ from finbotagents.dataflows.symbols import safe_ticker_component
 from finbotagents.default_config import DEFAULT_CONFIG
 from finbotagents.horizons import parse_analysis_horizon
 from finbotagents.llm_clients import create_tier_client, tier_provider
+from finbotagents.market_clock import market_clock
 from finbotagents.memory import TradingMemoryLog, settlement
 from finbotagents.memory.reflection import Reflector
 from finbotagents.reporting import write_report_tree
 
 from .checkpointer import checkpoint_step, clear_checkpoint, get_checkpointer, thread_id
-from .propagation import Propagator
+from .propagation import Propagator, stream_into
 from .setup import GraphSetup
 
 logger = logging.getLogger(__name__)
@@ -166,6 +167,7 @@ class FinBotAgentsGraph:
             # before the Memory Log step would resume without the lessons.
             "analysts=parallel",
             "news=prefetched",
+            "market_clock=v1",
             "memory=parallel",
             f"settings={digest}",
         ])
@@ -180,20 +182,19 @@ class FinBotAgentsGraph:
         a per-ticker SqliteSaver so a crashed run can resume from the last
         successful node on a subsequent invocation with the same ticker+date.
 
-        Returns ``(final_state, signal)`` where ``signal`` is one of the 5-tier
-        ratings (Buy / Overweight / Hold / Underweight / Sell) or ``"REVIEW"``
-        when the decision had no parseable rating (#1170); guard with
-        ``finbotagents.agents.rating.is_review`` before mapping it to the
-        research rating.
+        Returns ``(final_state, signal)`` where current ratings are Buy, Hold or Sell.
+        Historical ratings may include Overweight and Underweight. Guard
+        against unreadable decisions with ``is_review``.
         """
-        trade_date = _validate_trade_date(trade_date)
+        with market_clock(asset_type):
+            trade_date = _validate_trade_date(trade_date)
 
-        with run_config(self.config), \
-                self.checkpoint_scope(company_name, trade_date, asset_type) as thread_id_value:
-            return self._run_graph(
-                company_name, trade_date, asset_type=asset_type,
-                checkpoint_thread_id=thread_id_value,
-            )
+            with run_config(self.config), \
+                    self.checkpoint_scope(company_name, trade_date, asset_type) as thread_id_value:
+                return self._run_graph(
+                    company_name, trade_date, asset_type=asset_type,
+                    checkpoint_thread_id=thread_id_value,
+                )
 
     def begin_checkpoint(self, company_name, trade_date, asset_type: str = "stock") -> str | None:
         """Recompile the graph with a per-ticker checkpointer and return the
@@ -306,9 +307,9 @@ class FinBotAgentsGraph:
 
         from finbotagents.analyst_metrics import measure_source, standalone_measurements
         started = monotonic()
-        trade_date = _validate_trade_date(trade_date)
         source_report = {"sources": {}}
-        with standalone_measurements(source_report):
+        with market_clock(asset_type), standalone_measurements(source_report):
+            trade_date = _validate_trade_date(trade_date)
             instrument_context = measure_source("identity", self.resolve_instrument_context, company_name, asset_type, trade_date)
         identity_measurement = source_report["sources"].get("identity", {})
         identity_measurement["provider"] = "yahoo"
@@ -439,14 +440,12 @@ class FinBotAgentsGraph:
         if self.debug:
             # A state repeats the messages before it, so each prints once (#1027).
             final_state, printed = {}, set()
-            for messages, state in self.stream_run(graph_input, **args):
+            for messages, _ in stream_into(self, graph_input, final_state, **args):
                 for msg in messages:
                     key = getattr(msg, "id", None) or (type(msg).__name__, getattr(msg, "content", None))
                     if key not in printed:
                         printed.add(key)
                         msg.pretty_print()
-                if state is not None:
-                    final_state.update(state)
         else:
             final_state = self.graph.invoke(graph_input, **args)
 

@@ -18,7 +18,10 @@ from .analyst_execution import build_analyst_execution_plan
 
 def _analyst_graph(spec, agent):
     """Keep each analyst's messages private and publish only its report."""
-    output = TypedDict(f"{spec.key.capitalize()}Report", {spec.report_key: str, f"{spec.key}_key_findings": dict})
+    fields = {spec.report_key: str, f"{spec.key}_key_findings": dict}
+    if spec.key == "market":
+        fields.update(market_data_vendor=str, market_data_adjustment=str, market_data_provenance=dict)
+    output = TypedDict(f"{spec.key.capitalize()}Report", fields)
     graph = StateGraph(AgentState, output_schema=output)
     graph.add_node("agent", agent)
     graph.add_edge(START, "agent")

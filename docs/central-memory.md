@@ -50,7 +50,10 @@ and verifies the expected owner and idempotency headers.
 Configured clients first write the sanitized report to a private JSON file
 under `~/.finbotagents/memory/outbox/`. These files contain financial text in
 plain text. Restrict access to the OS account. Files remain until acknowledged.
-A successful live submission retries up to two queued files. A report without
+A successful live submission retries up to two eligible queued files, oldest
+first. Incompatible and malformed files do not consume that limit. Rejected
+submissions move behind untried files. Manual sync counts unreadable or
+invalid files separately and keeps them on disk. A report without
 a verified owner can only be retried with its original endpoint and key.
 A report with a known owner requires the same endpoint and verified owner.
 The original run date is retained across retries. The trusted single-device

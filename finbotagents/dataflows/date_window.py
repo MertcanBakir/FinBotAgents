@@ -13,7 +13,9 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
+
+from finbotagents.market_clock import today
 
 
 def to_utc(dt: datetime) -> datetime:
@@ -34,7 +36,7 @@ def in_window(pub_dt: datetime | None, start_dt: datetime, end_dt: datetime) -> 
 
 def get_current_date() -> str:
     """Today's date, YYYY-MM-DD."""
-    return date.today().strftime("%Y-%m-%d")
+    return today().isoformat()
 
 
 def is_historical(run_date) -> bool:

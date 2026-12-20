@@ -226,3 +226,40 @@ def test_unverified_outbox_cannot_move_between_credentials(tmp_path, monkeypatch
     monkeypatch.setattr(other, "_request", send)
     assert other.sync(str(uuid4())) == 0
     send.assert_not_called()
+
+
+def test_sync_skips_ineligible_and_invalid_files_before_limit(tmp_path, monkeypatch):
+    import json
+
+    device = DeviceMemory(tmp_path)
+    owner = str(uuid4())
+    (tmp_path / "0.json").write_text("{")
+    for i in range(1, 5):
+        item = {"endpoint": device.url, "owner": owner if i > 1 else str(uuid4()),
+                "report": example().model_dump(mode="json")}
+        (tmp_path / f"{i}.json").write_text(json.dumps(item))
+    request = MagicMock(side_effect=lambda *args, **kw: {"analysis_id": kw["json"]["analysis_id"]})
+    monkeypatch.setattr(device, "_request", request)
+    assert device.sync(owner, limit=2) == request.call_count == 2
+    assert device.invalid_pending == 1
+    assert [p.name for p in device.pending()] == ["0.json", "1.json", "4.json"]
+
+
+def test_rejected_submission_rotates_with_bounded_requests(tmp_path, monkeypatch):
+    import json
+    import os
+
+    device = DeviceMemory(tmp_path)
+    owner = str(uuid4())
+    for i in range(3):
+        path = tmp_path / f"{i}.json"
+        path.write_text(json.dumps({"endpoint": device.url, "owner": owner,
+                                    "report": example().model_dump(mode="json")}))
+        os.utime(path, (100 + i, 100 + i))
+    request = MagicMock(side_effect=ValueError("Rejected"))
+    monkeypatch.setattr(device, "_request", request)
+    assert device.sync(owner, limit=2) == 0
+    assert request.call_count == 2
+    request.side_effect = lambda *args, **kw: {"analysis_id": kw["json"]["analysis_id"]}
+    assert device.sync(owner, limit=1) == 1
+    assert [p.name for p in device.pending()] == ["0.json", "1.json"]

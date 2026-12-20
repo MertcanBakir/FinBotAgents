@@ -4,6 +4,14 @@ from finbotagents.agents.state import InvestDebateState
 from finbotagents.horizons import parse_analysis_horizon
 
 
+def stream_into(graph, graph_input, final_state, **args):
+    """Fold analyst deltas and graph snapshots into the same state for both clients."""
+    for messages, chunk in graph.stream_run(graph_input, **args):
+        if chunk is not None:
+            final_state.update(chunk)
+        yield messages, chunk
+
+
 class Propagator:
     """Handles state initialization and propagation through the graph."""
 

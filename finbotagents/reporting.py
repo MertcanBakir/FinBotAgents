@@ -21,6 +21,22 @@ def analyst_names(keys) -> list[str]:
     return list(keys or [])
 
 
+def report_vendors(state, settings):
+    vendors = {**(settings.get("data_vendors") or {}), **(settings.get("tool_vendors") or {})}
+    if state.get("market_data_vendor"):
+        vendors.pop("core_stock_apis", None)
+        vendors["market"] = state["market_data_vendor"]
+    return vendors
+
+
+def report_models(settings):
+    return {
+        tier: (settings.get(f"{tier}_think_provider") or settings.get("llm_provider", "?"),
+               settings.get(f"{tier}_think_llm", "?"))
+        for tier in ("deep", "quick")
+    }
+
+
 def _header(ticker: str, final_state: dict, settings: dict | None) -> str:
     """The report's title, analysis date, models, analysts and vendors."""
     lines = [f"# Trading Analysis Report: {ticker}", ""]
@@ -31,20 +47,18 @@ def _header(ticker: str, final_state: dict, settings: dict | None) -> str:
     lines.append(f"- Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     if settings:
         s = settings.get
-        deep_provider = s("deep_think_provider") or s("llm_provider", "?")
-        quick_provider = s("quick_think_provider") or s("llm_provider", "?")
+        tiers = report_models(settings)
+        deep_provider, deep_model = tiers["deep"]
+        quick_provider, quick_model = tiers["quick"]
         if deep_provider == quick_provider:
-            models = f"{deep_provider}, deep {s('deep_think_llm', '?')}, quick {s('quick_think_llm', '?')}"
+            models = f"{deep_provider}, deep {deep_model}, quick {quick_model}"
         else:   # each tier on its own provider (#1440)
-            models = (f"deep {deep_provider} {s('deep_think_llm', '?')}, "
-                      f"quick {quick_provider} {s('quick_think_llm', '?')}")
+            models = (f"deep {deep_provider} {deep_model}, "
+                      f"quick {quick_provider} {quick_model}")
         lines.append(f"- Models: {models}")
         lines.append(f"- Analysts: {', '.join(analyst_names(s('analysts')))}; "
                      f"research debate rounds {s('max_debate_rounds', '?')}")
-        vendors = {**(s("data_vendors") or {}), **(s("tool_vendors") or {})}
-        if final_state.get("market_data_vendor"):
-            vendors.pop("core_stock_apis", None)
-            vendors["market"] = final_state["market_data_vendor"]
+        vendors = report_vendors(final_state, settings)
         if vendors:
             lines.append("- Data vendors: " + ", ".join(f"{k} {v}" for k, v in vendors.items()))
     if final_state.get("memory_note"):

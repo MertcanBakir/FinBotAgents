@@ -21,6 +21,22 @@ from ..errors import AnalysisServiceError
 from ..models import AnalysisRequest, AnalysisResult, ServiceSettings
 from .security import SecretVault
 
+_CHILD_ERRORS = frozenset({
+    "PROVIDER_QUOTA_ERROR",
+    "PROVIDER_TEMPORARY_ERROR",
+    "PROVIDER_ACCESS_ERROR",
+    "CONNECTION_NOT_FOUND",
+    "CONNECTION_SECRET_UNAVAILABLE",
+    "MODEL_NOT_ALLOWED",
+    "WORKER_LEASE_LOST",
+    "PROVIDER_NOT_AVAILABLE",
+    "CHATGPT_LOGIN_REQUIRED",
+    "CHATGPT_STORAGE_UNSAFE",
+    "CHATGPT_TEMPORARILY_UNAVAILABLE",
+    "ACCESS_DENIED",
+    "PERSONAL_WORKER_BUSY",
+})
+
 
 class DeferredMemory:
     """Read real lessons; defer the new decision to the result transaction."""
@@ -174,24 +190,9 @@ def run_child(repository, job_id: UUID, token: UUID, output: Path):
         with execution_guard(repository.settings):
             return _execute_child(repository, job_id, token, output)
     except Exception as exc:
-        allowed = {
-            "PROVIDER_QUOTA_ERROR",
-            "PROVIDER_TEMPORARY_ERROR",
-            "PROVIDER_ACCESS_ERROR",
-            "CONNECTION_NOT_FOUND",
-            "CONNECTION_SECRET_UNAVAILABLE",
-            "MODEL_NOT_ALLOWED",
-            "WORKER_LEASE_LOST",
-            "PROVIDER_NOT_AVAILABLE",
-            "CHATGPT_LOGIN_REQUIRED",
-            "CHATGPT_STORAGE_UNSAFE",
-            "CHATGPT_TEMPORARILY_UNAVAILABLE",
-            "ACCESS_DENIED",
-            "PERSONAL_WORKER_BUSY",
-        }
         code = (
             exc.code
-            if isinstance(exc, AnalysisServiceError) and exc.code in allowed
+            if isinstance(exc, AnalysisServiceError) and exc.code in _CHILD_ERRORS
             else "ANALYSIS_EXECUTION_FAILED"
         )
         with output.open("x", encoding="utf-8") as handle:
@@ -272,21 +273,7 @@ class Worker:
                 envelope = json.loads(output.read_text())
                 if process.returncode != 0:
                     code = envelope.get("error_code")
-                    if code not in {
-                        "PROVIDER_QUOTA_ERROR",
-                        "PROVIDER_TEMPORARY_ERROR",
-                        "PROVIDER_ACCESS_ERROR",
-                        "CONNECTION_NOT_FOUND",
-                        "CONNECTION_SECRET_UNAVAILABLE",
-                        "MODEL_NOT_ALLOWED",
-                        "WORKER_LEASE_LOST",
-                        "PROVIDER_NOT_AVAILABLE",
-                        "CHATGPT_LOGIN_REQUIRED",
-                        "CHATGPT_STORAGE_UNSAFE",
-                        "CHATGPT_TEMPORARILY_UNAVAILABLE",
-                        "ACCESS_DENIED",
-                        "PERSONAL_WORKER_BUSY",
-                    }:
+                    if code not in _CHILD_ERRORS:
                         code = "ANALYSIS_EXECUTION_FAILED"
                     raise AnalysisServiceError(code)
                 result = AnalysisResult.model_validate(envelope["result"])
