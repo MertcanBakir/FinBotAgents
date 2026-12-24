@@ -102,24 +102,27 @@ def run_analysis(checkpoint: bool | None = None, flags=None):
 
     selections = get_user_selections(flags)
 
-    from datetime import UTC, datetime
+    from datetime import UTC, date, datetime
 
     from finbotagents.market_clock import market_clock
 
     started = datetime.now(UTC)
-    with market_clock(selections["asset_type"], started):
-        return _run_selected(selections, checkpoint, flags, started)
+    requested = date.fromisoformat(str(selections["analysis_date"]))
+    with market_clock(selections["asset_type"], started, requested=requested):
+        return _run_selected(selections, checkpoint, flags, started, requested)
 
 
-def _run_selected(selections, checkpoint, flags, started):
-    from finbotagents.market_clock import today
+def _run_selected(selections, checkpoint, flags, started, requested):
+    from finbotagents.market_clock import analysis_market_day, application_day
     from finbotagents.memory.device import DeviceMemory
 
     config = _build_run_config(selections, checkpoint)
+    trade_date = analysis_market_day(requested, started, selections["asset_type"]).isoformat()
+    config["market_date"] = trade_date
     device = None
     config["cli_memory_scope"] = "isolated"
     config["memory_log_path"] = None
-    if not flags.get("no_memory") and str(selections["analysis_date"]) == today().isoformat():
+    if not flags.get("no_memory") and requested == application_day(started):
         device = DeviceMemory(started=started)
         config["cli_memory_scope"] = device.scope
 
@@ -229,7 +232,7 @@ def _run_selected(selections, checkpoint, flags, started):
         # instrument identity; the graph's Memory Log step loads
         # evaluated lessons alongside the analysts.
         init_agent_state = graph.create_run_state(
-            selections["ticker"], selections["analysis_date"], selections["asset_type"]
+            selections["ticker"], trade_date, selections["asset_type"]
         )
         # Pass callbacks to graph config for tool execution tracking
         # (LLM tracking is handled separately via LLM constructor)
@@ -327,7 +330,8 @@ def _run_selected(selections, checkpoint, flags, started):
             # Clean run: log the decision, then drop this run's checkpoint so a
             # later run starts fresh. A mid-stream failure skips both, keeping
             # the checkpoint for resume.
-            graph.record_decision(selections["ticker"], selections["analysis_date"], final_state)
+            graph.record_decision(selections["ticker"], trade_date, final_state)
+            final_state["analysis_date"] = requested.isoformat()
             graph.clear_checkpoint_on_success(
                 selections["ticker"], selections["analysis_date"], selections["asset_type"]
             )

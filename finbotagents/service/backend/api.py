@@ -72,8 +72,14 @@ def create_app(*, repository, authenticator, vault, probe, storage, dispatcher: 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request, _exc):
         # FastAPI defaults include rejected input (which may be an API key).
+        future = any(
+            error["loc"] == ("body", "request", "analysis_date")
+            and error["type"] == "future_analysis_date"
+            for error in _exc.errors()
+        )
+        code = "FUTURE_ANALYSIS_DATE" if future else "INVALID_REQUEST"
         return JSONResponse(
-            {"error": {"code": "INVALID_REQUEST", "retryable": False}}, status_code=422
+            {"error": {"code": code, "retryable": False}}, status_code=422
         )
 
     @app.exception_handler(AnalysisServiceError)

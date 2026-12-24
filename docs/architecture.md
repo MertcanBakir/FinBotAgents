@@ -59,8 +59,13 @@ and insufficient_data. A ready conditional plan still requires trigger checks,
 including any qualitative conditions. Memory settlement remains separate.
 
 
-Stock runs use the New York calendar day at analysis start. Crypto uses UTC.
-The run keeps that date through data collection and memory classification.
+The API and CLI interpret analysis_date in Europe/Istanbul. A future day
+returns HTTP 422 with FUTURE_ANALYSIS_DATE. At worker or CLI start, a request
+for today uses the New York calendar date for stocks and UTC for crypto.
+The market date is a calendar bound, including weekends and holidays.
+The public result keeps the requested date. Timestamps stay in UTC.
+A job queued across Istanbul midnight retains the explicit historical date
+and skips central memory. Running jobs keep their starting calendars.
 An unavailable selected analyst makes a report partial even when the report
 contains a human-readable explanation. An unreadable decision takes precedence
 and requires review.

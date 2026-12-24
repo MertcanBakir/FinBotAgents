@@ -121,6 +121,11 @@ It contains no `models` or connection IDs. Mixing personal ChatGPT with API-key
 providers within one analysis is not supported.
 
 
+Send `request.analysis_date` as YYYY-MM-DD in Europe/Istanbul. Jobs and
+reports retain this date. Future dates return HTTP 422 with
+`FUTURE_ANALYSIS_DATE`. For a current analysis, stock data follows the
+New York calendar at execution start.
+
 In the analysis form, ask for the horizon immediately after the analysis date.
 Both authentication modes require `request.analysis_horizon`:
 
@@ -166,7 +171,7 @@ Errors use `{"error":{"code":"...","retryable":false}}`:
 | 403 | `ACCESS_DENIED` |
 | 404 | `CONNECTION_NOT_FOUND`, `ANALYSIS_NOT_FOUND` |
 | 409 | `IDEMPOTENCY_CONFLICT`, `CONNECTION_LIMIT`, `REPORT_NOT_READY` |
-| 422 | `INVALID_REQUEST`, `MODEL_NOT_ALLOWED`, `PROVIDER_NOT_AVAILABLE`, `PROVIDER_ACCESS_ERROR`, `PROVIDER_VERIFICATION_UNSUPPORTED` |
+| 422 | `INVALID_REQUEST`, `FUTURE_ANALYSIS_DATE`, `MODEL_NOT_ALLOWED`, `PROVIDER_NOT_AVAILABLE`, `PROVIDER_ACCESS_ERROR`, `PROVIDER_VERIFICATION_UNSUPPORTED` |
 | 429 | `CAPACITY_FULL`, `DAILY_ANALYSIS_LIMIT`, `RATE_LIMITED` |
 | 503 | Auth/provider/storage/backend temporary availability errors |
 

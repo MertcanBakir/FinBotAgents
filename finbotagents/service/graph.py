@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from finbotagents.graph.trading_graph import FinBotAgentsGraph
+from finbotagents.market_clock import historical_request
 
 from .memory import BoundMemory
 
@@ -21,6 +22,8 @@ class HeadlessTradingGraph(FinBotAgentsGraph):
             if getattr(bound.repository, "central", False) is True:
                 if state["company_of_interest"] != bound.ticker:
                     raise ValueError("MEMORY_SCOPE_MISMATCH")
+                if historical_request():
+                    return {"past_context": "", "memory_records_used": 0, "memory_note": ""}
                 context = bound.repository.read_live(
                     state, user_id=bound.user_id, as_of=bound.as_of, max_chars=bound.max_chars
                 )

@@ -13,7 +13,7 @@ from finbotagents.backtest import iter_grid, run_backtest, summarize
 from finbotagents.default_config import DEFAULT_CONFIG
 from finbotagents.horizons import parse_analysis_horizon
 from finbotagents.llm_clients.openai_client import SIGNED_IN_PROVIDERS
-from finbotagents.market_clock import market_clock, today
+from finbotagents.market_clock import application_day, market_clock, today
 
 # prompt_toolkit's win32 output module is importable only on Windows (it asserts
 # the platform at import time), so gate on the platform rather than catching the
@@ -183,10 +183,12 @@ def _collect_key_findings(ticker, date, horizon, analysts):
     except ValueError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=2) from None
-    with market_clock(detect_asset_type(symbol).value):
-        if date > today().isoformat():
+    with market_clock(detect_asset_type(symbol).value, requested=calendar_date.fromisoformat(date)):
+        if date > application_day().isoformat():
             typer.echo("Analysis date is in the future", err=True)
             raise typer.Exit(code=2)
+        if date == application_day().isoformat():
+            date = today().isoformat()
         results = {}
         preview_state = {"company_of_interest": symbol, "trade_date": date, "asset_type": detect_asset_type(symbol).value}
         for name in selected:

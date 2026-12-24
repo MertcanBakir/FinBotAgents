@@ -36,7 +36,7 @@ from finbotagents.horizons import HORIZON_LABELS, parse_analysis_horizon
 from finbotagents.llm_clients.api_key_env import PROVIDER_API_KEY_ENV
 from finbotagents.llm_clients.factory import REASONING_EFFORT_PROVIDERS
 from finbotagents.llm_clients.openai_client import check_endpoint
-from finbotagents.market_clock import market_clock, today
+from finbotagents.market_clock import application_day, market_clock
 
 
 def get_user_selections(flags=None):
@@ -187,7 +187,7 @@ def _prompt_selections(prefs, flags):
         console.print(f"[green]✓ Analysis date from --date:[/green] {analysis_date}")
     else:
         with market_clock(asset_type.value):
-            default_date = today().isoformat()
+            default_date = application_day().isoformat()
         console.print(
             create_question_box(
                 "Step 2: Analysis Date",

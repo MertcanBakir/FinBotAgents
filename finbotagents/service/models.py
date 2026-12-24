@@ -8,10 +8,11 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from finbotagents.agents.schemas import TradePlan
 from finbotagents.horizons import AnalysisHorizon
-from finbotagents.market_clock import market_day
+from finbotagents.market_clock import application_day
 
 Analyst = Literal["market", "macro", "news", "fundamentals"]
 Rating = Literal["Buy", "Overweight", "Hold", "Underweight", "Sell", "REVIEW"]
@@ -55,8 +56,8 @@ class AnalysisRequest(Contract):
     @field_validator("analysis_date")
     @classmethod
     def no_future_date(cls, value):
-        if value > market_day(datetime.now(UTC)):
-            raise ValueError("FUTURE_ANALYSIS_DATE")
+        if value > application_day(datetime.now(UTC)):
+            raise PydanticCustomError("future_analysis_date", "FUTURE_ANALYSIS_DATE")
         return value
 
     @field_validator("analysts")

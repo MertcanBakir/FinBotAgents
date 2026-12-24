@@ -14,7 +14,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
-from finbotagents.memory.central import Context, LiveReport, market_day
+from finbotagents.market_clock import application_day, market_day
+from finbotagents.memory.central import Context, LiveReport
 
 from ..engine import AnalysisEngine
 from ..errors import AnalysisServiceError
@@ -282,7 +283,7 @@ class Worker:
                     if envelope["live_report"]
                     else None
                 )
-                live = result.analysis_date == market_day(result.started_at)
+                live = result.analysis_date == application_day(result.started_at)
                 if (
                     live != (report is not None)
                     or result.memory_saved != live
@@ -295,7 +296,7 @@ class Worker:
                 if report and (
                     report.analysis_id != job_id
                     or report.ticker != result.ticker
-                    or report.analysis_date != result.analysis_date
+                    or report.analysis_date != market_day(result.started_at)
                     or report.analysis_horizon != result.analysis_horizon
                     or report.research_rating != result.final_rating
                     or report.asset_type != "stock"

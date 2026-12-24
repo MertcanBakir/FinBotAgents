@@ -1,8 +1,10 @@
 # Central decision memory
 
 The hosted worker and the optional CLI client share the private
-`analysis_backend` schema. A live run uses the calendar date at analysis start
-in America/New_York for stocks and UTC for crypto. Historical CLI and mobile
+`analysis_backend` schema. A run is live when its requested date matches the
+Europe/Istanbul day at execution start. The internal memory report and context
+endpoint keep analysis_date in America/New_York for stocks and UTC for crypto
+so settlement and existing records share the same market calendar. Historical CLI and mobile
 analyses skip both memory operations. Mobile jobs and private reports still work.
 Backtests keep their own local log. Existing Markdown logs stay on disk and
 are never imported. The standalone SQLite adapter remains local.
