@@ -12,6 +12,7 @@ from finbotagents.agents.rating import RATINGS_5_TIER, parse_rating
 from finbotagents.agents.schemas import TradePlan
 from finbotagents.market_clock import analysis_market_day
 from finbotagents.report_quality import evidence_statuses, report_quality
+from finbotagents.statistics_report import overview
 
 from .config import effective_config
 from .errors import AnalysisServiceError, redact_text
@@ -180,7 +181,9 @@ def normalize_result(
     quality = report_quality(
         state, request.analysts, review=rating == "REVIEW" or action is None, warnings=warnings
     )
+    rows = state.get("agent_stats")
     return AnalysisResult(
+        statistics=overview(rows, state.get("statistics_metadata") or {}) if rows else None,
         analysis_id=analysis_id,
         ticker=request.ticker,
         analysis_date=request.analysis_date,

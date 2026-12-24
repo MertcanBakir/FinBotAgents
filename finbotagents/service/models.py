@@ -126,6 +126,33 @@ class ReportSection(Contract):
     parts: dict[str, str] = Field(default_factory=dict)
 
 
+class StatisticsSummary(Contract):
+    total_seconds: float | None
+    pre_analysis_seconds: float | None
+    parallel_seconds: float | None
+    llm_calls: int
+    input_tokens: int
+    output_tokens: int
+    http_requests: int | None
+    retries: int | None
+    timeouts: int | None
+    fallbacks: int | None
+    partial_fields: tuple[Literal["input_tokens", "output_tokens", "http_requests", "fallbacks"], ...]
+
+
+class TimelineEntry(Contract):
+    id: str
+    label: str
+    start_seconds: float
+    end_seconds: float
+    duration_seconds: float
+
+
+class AnalysisStatistics(Contract):
+    summary: StatisticsSummary
+    timeline: tuple[TimelineEntry, ...]
+
+
 class AnalysisResult(Contract):
     schema_version: Literal["1"] = "1"
     analysis_id: UUID
@@ -142,5 +169,6 @@ class AnalysisResult(Contract):
     finished_at: datetime
     duration_seconds: float = Field(ge=0, allow_inf_nan=False)
     warning_codes: tuple[str, ...] = ()
+    statistics: AnalysisStatistics | None = None
     memory_saved: bool = False
     trader_proposal: TradePlan | None = None
