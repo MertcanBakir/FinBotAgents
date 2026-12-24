@@ -21,14 +21,7 @@ def fmt(value, suffix=''):
     return f'{value:,}{suffix}' if isinstance(value, int) else str(value)
 
 
-def model(rows, meta, language):
-    tr = language == 'tr'
-    labels = (["Genel Performans Özeti", "Pre-analysis", "Agent Performansları", "Veri Sağlayıcı Performansları"] if tr else
-              ["Performance Overview", "Pre-analysis", "Agent Performance", "Data Provider Performance"])
-    total_calls = sum(r.get('llm_calls', 0) for r in rows)
-    missing = any(r.get('usage_missing', 0) for r in rows)
-    def token(key):
-        return fmt(sum(r.get(key, 0) for r in rows)) + (' + ?' if missing else '')
+def _sources(rows, meta):
     sources = []
     for row in rows:
         for run in row.get('runs', [row]):
@@ -36,6 +29,90 @@ def model(rows, meta, language):
             for name, item in perf.get('sources', {}).items():
                 sources.append((name, item))
     sources += list((meta.get('sources') or {}).items())
+    return sources
+
+
+def counter(items, key):
+    return sum(i[key] for i in items) if items and all(key in i for i in items) else None
+
+
+_PARALLEL = {'Market Analyst', 'Macro Analyst', 'News Analyst', 'Fundamentals Analyst', 'Memory Log'}
+
+
+def _intervals(rows):
+    for index, row in enumerate(rows):
+        for number, run in enumerate(row.get('runs', [])):
+            start, end = run.get('start_seconds'), run.get('end_seconds')
+            if start is not None and end is not None and 0 <= start <= end:
+                yield f'run_{index}_{number}', row['agent'], start, end
+
+
+def _timeline(rows, meta):
+    """Use analysis-relative seconds. Graph runs already share one clock."""
+    offset = meta.get('pre_analysis_seconds') or 0
+    timeline = []
+    if offset > 0:
+        timeline.append({'id': 'pre_analysis', 'label': 'Pre-analysis', 'start_seconds': 0,
+                         'end_seconds': offset, 'duration_seconds': offset})
+    for key, label, start, end in _intervals(rows):
+        timeline.append({'id': key, 'label': label, 'start_seconds': offset + start,
+                         'end_seconds': offset + end, 'duration_seconds': end - start})
+    return timeline
+
+
+def _summary(rows, meta, sources):
+    intervals = [(start, end) for _, name, start, end in _intervals(rows) if name in _PARALLEL]
+    parallel = None
+    if intervals:
+        parallel = max(end for _, end in intervals) - min(start for start, _ in intervals)
+
+    partial = []
+    if any(row.get('usage_missing') for row in rows):
+        partial.extend(['input_tokens', 'output_tokens'])
+
+    def observed(field, counts):
+        known = [count for count in counts if count is not None]
+        if not known:
+            return None
+        if len(known) < len(counts):
+            partial.append(field)
+        return sum(known)
+
+    items = [item for _, item in sources]
+    fallbacks = []
+    for name, item in sources:
+        if 'provider_attempts' in item:
+            fallbacks.append(sum(bool(a.get('fallback')) for a in item['provider_attempts']))
+        elif 'fallback' in item or name == 'identity':
+            fallbacks.append(int(bool(item.get('fallback'))))
+        else:
+            fallbacks.append(None)
+
+    return {
+        'total_seconds': meta.get('total_seconds'),
+        'pre_analysis_seconds': meta.get('pre_analysis_seconds'),
+        'parallel_seconds': parallel,
+        'llm_calls': sum(row.get('llm_calls', 0) for row in rows),
+        'input_tokens': sum(row.get('tokens_in', 0) for row in rows),
+        'output_tokens': sum(row.get('tokens_out', 0) for row in rows),
+        'http_requests': observed('http_requests', [item.get('http_requests') for item in items]),
+        'retries': counter(items, 'retries'),
+        'timeouts': counter(items, 'timeouts'),
+        'fallbacks': observed('fallbacks', fallbacks),
+        'partial_fields': partial,
+    }
+
+
+def overview(rows, meta):
+    """Only expose section 5.1, without per-source or call diagnostics."""
+    return {'summary': _summary(rows, meta, _sources(rows, meta)), 'timeline': _timeline(rows, meta)}
+
+
+def model(rows, meta, language):
+    tr = language == 'tr'
+    labels = (["Genel Performans Özeti", "Pre-analysis", "Agent Performansları", "Veri Sağlayıcı Performansları"] if tr else
+              ["Performance Overview", "Pre-analysis", "Agent Performance", "Data Provider Performance"])
+    sources = _sources(rows, meta)
     providers = defaultdict(list)
     for source_name, item in sources:
         attempts = item.get('provider_attempts') or []
@@ -50,8 +127,6 @@ def model(rows, meta, language):
             mapped = {v.get('provider') for v in item.get('providers', {}).values() if v.get('provider')}
             for candidate in mapped:
                 providers[provider_name(candidate)].append(item if len(mapped) == 1 else {**item, 'ambiguous_provider': True})
-    def counter(items, key):
-        return sum(i[key] for i in items) if items and all(key in i for i in items) else None
     def cache(items):
         a, b = counter(items, 'cache_hit'), counter(items, 'cache_miss')
         return f'{fmt(a)}/{fmt(b)}'
@@ -160,21 +235,25 @@ def model(rows, meta, language):
     for name, key in operations:
         item = identity if key == 'identity_seconds' else {}
         pre_rows.append(([name, fmt(meta.get(key), 's'), fmt(item.get('http_requests')), f'{fmt(item.get("cache_hit"))}/{fmt(item.get("cache_miss"))}' if item else 'N/A', item.get('status', 'completed' if meta.get(key) is not None else 'N/A')], ''))
-    known = [i for _, i in sources]
-    observed_http = [i['http_requests'] for i in known if 'http_requests' in i]
-    http_total = (fmt(sum(observed_http)) + (' + ?' if len(observed_http) != len(known) else '')) if observed_http else 'N/A'
-    fallback_values = [sum(bool(a.get('fallback')) for a in i['provider_attempts']) if 'provider_attempts' in i else
-                       int(bool(i['fallback'])) if 'fallback' in i else 0 if name == 'identity' else None
-                       for name, i in sources]
-    fallback_known = [v for v in fallback_values if v is not None]
-    fallback_total = (fmt(sum(fallback_known)) + (' + ?' if len(fallback_known) != len(fallback_values) else '')) if fallback_known else 'N/A'
-    parallel_runs = [run for row in rows if row.get('agent') in ('Market Analyst', 'Macro Analyst', 'News Analyst', 'Fundamentals Analyst', 'Memory Log') for run in row.get('runs', []) if run.get('start_seconds') is not None and run.get('end_seconds') is not None]
-    parallel = max(r['end_seconds'] for r in parallel_runs) - min(r['start_seconds'] for r in parallel_runs) if parallel_runs else None
-    summary = [('Toplam süre' if tr else 'Total', fmt(meta.get('total_seconds'), 's')), ('Pre-analysis', fmt(meta.get('pre_analysis_seconds'), 's')), ('Paralel analiz' if tr else 'Parallel analysis', fmt(parallel, 's')), ('LLM', fmt(total_calls)), ('Input token' if tr else 'Input tokens', token('tokens_in')), ('Output token' if tr else 'Output tokens', token('tokens_out')),
-               ('HTTP', http_total), ('Retry', fmt(counter(known, 'retries'))), ('Timeout', fmt(counter(known, 'timeouts'))), ('Fallback', fallback_total)]
+    values = _summary(rows, meta, sources)
+
+    def display(key):
+        return fmt(values[key]) + (' + ?' if key in values['partial_fields'] else '')
+
+    summary = [
+        ('Toplam süre' if tr else 'Total', fmt(values['total_seconds'], 's')),
+        ('Pre-analysis', fmt(values['pre_analysis_seconds'], 's')),
+        ('Paralel analiz' if tr else 'Parallel analysis', fmt(values['parallel_seconds'], 's')),
+        ('LLM', display('llm_calls')),
+        ('Input token' if tr else 'Input tokens', display('input_tokens')),
+        ('Output token' if tr else 'Output tokens', display('output_tokens')),
+        ('HTTP', display('http_requests')), ('Retry', display('retries')),
+        ('Timeout', display('timeouts')), ('Fallback', display('fallbacks')),
+    ]
     heads = ([['İşlem', 'Süre', 'HTTP', 'Cache Hit/Miss', 'Durum'], ['Agent', 'Veri (sn)', 'LLM (sn)', 'Toplam (sn)', 'Çağrı', 'Input', 'Output', 'Durum'], ['Provider', 'HTTP', 'Ort. (sn)', 'Maks. (sn)', 'Retry', 'Timeout', 'Fallback', 'Cache']] if tr else
              [['Operation', 'Duration', 'HTTP', 'Cache Hit/Miss', 'Status'], ['Agent', 'Data (s)', 'LLM (s)', 'Total (s)', 'Calls', 'Input', 'Output', 'Status'], ['Provider', 'HTTP', 'Avg. (s)', 'Max. (s)', 'Retry', 'Timeout', 'Fallback', 'Cache']])
-    return labels, summary, heads, [pre_rows, agent_rows, provider_rows], (total_calls, token('tokens_in'), token('tokens_out'))
+    totals = (values['llm_calls'], display('input_tokens'), display('output_tokens'))
+    return labels, summary, heads, [pre_rows, agent_rows, provider_rows], totals
 
 
 def render_markdown(rows, meta, language):
@@ -199,20 +278,14 @@ def render_html(rows, meta, language):
     out = [f'<h3>5.1. {e(labels[0])}</h3><div class="stats-cards">']
     out += [f'<div><small>{e(k)}</small><strong>{e(v)}</strong></div>' for k, v in summary]
     out.append('</div><div class="gantt" aria-label="Agent timeline">')
-    offset = meta.get('pre_analysis_seconds')
-    offset = offset if isinstance(offset, (int, float)) and offset >= 0 else 0
-    end = max(meta.get('total_seconds') or 0, max((offset + (run.get('end_seconds') or 0) for row in rows for run in row.get('runs', [])), default=0))
-    if end and offset:
-        out.append(f'<div class="gantt-row"><span>Pre-analysis 0.00–{offset:.2f}s · {offset:.2f}s</span><div><i style="width:{100*offset/end:.2f}%"></i></div></div>')
-    for row in rows:
-        for run in row.get('runs', []):
-            start, stop = run.get('start_seconds'), run.get('end_seconds')
-            if start is None or stop is None or not end:
-                continue
-            start, stop = offset + start, offset + stop
-            out.append(f'<div class="gantt-row"><span>{e(row["agent"])} {start:.2f}–{stop:.2f}s · {stop-start:.2f}s</span><div><i style="margin-left:{100*start/end:.2f}%;width:{100*(stop-start)/end:.2f}%"></i></div></div>')
-    if end:
-        out.append(f'<div class="gantt-axis"><span>0.00s</span><span>{end:.2f}s</span></div>')
+    timeline = _timeline(rows, meta)
+    end = max([meta.get('total_seconds') or 0] + [item['end_seconds'] for item in timeline])
+    for item in timeline if end else []:
+        start, stop = item['start_seconds'], item['end_seconds']
+        label = e(item['label'])
+        duration = '' if item['id'] == 'pre_analysis' else f' · {stop-start:.2f}s'
+        out.append(f'<div class="gantt-row"><span>{label} {start:.2f}–{stop:.2f}s{duration}</span>'
+                   f'<div><i style="margin-left:{100*start/end:.2f}%;width:{100*(stop-start)/end:.2f}%"></i></div></div>')
     if not end:
         out.append('N/A')
     out.append('</div>')

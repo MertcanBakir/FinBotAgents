@@ -591,3 +591,61 @@ def test_queued_analysis_at_istanbul_midnight(monkeypatch, state, settings, requ
         assert memory.report.analysis_date == date(2025, 12, 24)
     else:
         assert memory.report is None
+
+
+def test_report_statistics_match_cli_and_survive_storage(state, request_data, settings):
+    from finbotagents.statistics_report import render_html
+
+    sources = {"fetch": {"http_requests": 3, "retries": 1, "timeouts": 0,
+                         "provider_attempts": [{"provider": "private-source", "fallback": True}]}}
+    rows = [
+        {"agent": "Market Analyst", "llm_calls": 2, "tokens_in": 19, "tokens_out": 9,
+         "runs": [{"start_seconds": 0, "end_seconds": 4,
+                   "analyst_performance": {"sources": sources}},
+                  {"start_seconds": 5, "end_seconds": 6}]},
+        {"agent": "Macro Analyst", "llm_calls": 1, "tokens_in": 3, "tokens_out": 1,
+         "runs": [{"start_seconds": 1, "end_seconds": 7}]},
+        {"agent": "Trader", "runs": [{"start_seconds": 7, "end_seconds": 9}]},
+    ]
+    meta = {"pre_analysis_seconds": 2.0, "total_seconds": 11.0}
+    state.update(agent_stats=rows, statistics_metadata=meta)
+    result = normalize(state, request_data, settings)
+    saved = result.model_dump_json()
+    assert type(result).model_validate_json(saved) == result
+    stats = json.loads(saved)["statistics"]
+    assert set(stats) == {"summary", "timeline"}
+    assert "private-source" not in saved
+    assert stats["summary"] == {
+        "total_seconds": 11, "pre_analysis_seconds": 2, "parallel_seconds": 7,
+        "llm_calls": 3, "input_tokens": 22, "output_tokens": 10, "http_requests": 3,
+        "retries": 1, "timeouts": 0, "fallbacks": 1, "partial_fields": [],
+    }
+    entries = stats["timeline"]
+    assert entries[0]["id"] == "pre_analysis"
+    assert len({entry["id"] for entry in entries}) == 5
+    assert [(e["start_seconds"], e["end_seconds"]) for e in entries] == [
+        (0, 2), (2, 6), (7, 8), (3, 9), (9, 11)
+    ]
+    html = render_html(rows, meta, "en")
+    assert "Parallel analysis</small><strong>7" in html
+    for entry in entries:
+        start, end = entry["start_seconds"], entry["end_seconds"]
+        assert entry["duration_seconds"] == end - start
+        assert f'{entry["label"]} {start:.2f}–{end:.2f}s' in html
+
+
+def test_statistics_partial_and_legacy_reports(state, request_data, settings):
+    result = normalize(state | {"agent_stats": []}, request_data, settings)
+    legacy = result.model_dump_json(exclude={"statistics"})
+    assert type(result).model_validate_json(legacy).statistics is None
+    sources = {"one": {"http_requests": 2, "fallback": False}, "two": {}}
+    state["agent_stats"] = [{"agent": "Trader", "usage_missing": 1, "tokens_in": 4,
+                             "runs": [{"start_seconds": 1, "analyst_performance": {"sources": sources}}]}]
+    stats = normalize(state, request_data, settings).statistics
+    assert not stats.timeline
+    assert stats.summary.parallel_seconds is None
+    assert stats.summary.retries is None
+    assert stats.summary.http_requests == 2
+    assert stats.summary.fallbacks == 0
+    assert stats.summary.input_tokens == 4
+    assert set(stats.summary.partial_fields) == {"input_tokens", "output_tokens", "http_requests", "fallbacks"}
