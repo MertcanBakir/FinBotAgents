@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from finbotagents.market_clock import application_day
 from finbotagents.service.backend.api import create_app
 from finbotagents.service.backend.evaluation import evaluation_sessions, make_outcome
 from finbotagents.service.backend.providers import ProviderProbe, endpoint
@@ -375,8 +376,8 @@ def test_worker_success_error_boundaries_and_no_graph_retry(failure, monkeypatch
 
     from tests.support.live_report import example
     d = example("medium_3m").model_copy(update={"analysis_id": job_id})
-    repo.claim.return_value["request"].update(analysis_date=d.analysis_date.isoformat(), analysis_horizon=d.analysis_horizon)
-    result = worker_result(job_id).model_copy(update={"memory_saved": True, "analysis_date":d.analysis_date,
+    repo.claim.return_value["request"].update(analysis_date=application_day(d.created_at).isoformat(), analysis_horizon=d.analysis_horizon)
+    result = worker_result(job_id).model_copy(update={"memory_saved": True, "analysis_date":application_day(d.created_at),
         "started_at":d.created_at, "final_rating":d.research_rating, "trader_proposal":d.trader_proposal})
 
     def popen(args, **kwargs):
@@ -488,8 +489,8 @@ def test_uncertain_finalization_does_not_delete_committed_report(monkeypatch):
     storage.put.return_value = ("committed-report", "digest")
     from tests.support.live_report import example
     d = example("medium_3m").model_copy(update={"analysis_id": job})
-    repo.claim.return_value["request"].update(analysis_date=d.analysis_date.isoformat(), analysis_horizon=d.analysis_horizon)
-    result = worker_result(job).model_copy(update={"memory_saved": True, "analysis_date":d.analysis_date,
+    repo.claim.return_value["request"].update(analysis_date=application_day(d.created_at).isoformat(), analysis_horizon=d.analysis_horizon)
+    result = worker_result(job).model_copy(update={"memory_saved": True, "analysis_date":application_day(d.created_at),
         "started_at":d.created_at, "final_rating":d.research_rating, "trader_proposal":d.trader_proposal})
 
     def popen(args, **kwargs):
@@ -591,3 +592,23 @@ def test_api_requires_supported_analysis_horizon(http_api, horizon):
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "INVALID_REQUEST"
     http_api.repo.reserve.assert_not_called()
+
+
+def test_istanbul_midnight_admission(http_api, monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2025, 12, 24, 21, tzinfo=UTC)
+
+    monkeypatch.setattr("finbotagents.service.models.datetime", Clock)
+    body = start_body()
+    body["request"]["analysis_date"] = "2025-12-25"
+    http_api.row["request"] = body["request"].copy()
+    response = http_api.client.post("/v1/analyses", json=body, headers=headers())
+    assert response.status_code == 202
+    assert response.json()["analysis_date"] == "2025-12-25"
+    body["request"]["analysis_date"] = "2025-12-26"
+    response = http_api.client.post("/v1/analyses", json=body, headers=headers())
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "FUTURE_ANALYSIS_DATE"
+    http_api.repo.reserve.assert_called_once()

@@ -41,7 +41,10 @@ def _header(ticker: str, final_state: dict, settings: dict | None) -> str:
     """The report's title, analysis date, models, analysts and vendors."""
     lines = [f"# Trading Analysis Report: {ticker}", ""]
     if final_state.get("trade_date"):
-        lines.append(f"- Analysis date: {final_state['trade_date']}")
+        day = final_state.get("analysis_date") or final_state["trade_date"]
+        lines.append(f"- Analysis date: {day}")
+        if day != final_state["trade_date"]:
+            lines.append(f"- Market date: {final_state['trade_date']}")
     if final_state.get("final_trade_decision"):
         lines.append(f"- Rating: {run_rating(final_state)}")
     lines.append(f"- Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")

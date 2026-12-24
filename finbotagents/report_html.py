@@ -300,7 +300,11 @@ def render_report(ticker: str, final_state: dict, settings: dict | None, parts) 
     md = _markdown()
     rating = run_rating(final_state) if final_state.get("final_trade_decision") else ""
     tone = _TONE.get(rating, "review")
-    date = final_state.get("trade_date", "")
+    market_date = final_state.get("trade_date", "")
+    date = final_state.get("analysis_date") or market_date
+    subtitle = f"Analysis of {date}" if date else "Analysis"
+    if market_date and market_date != date:
+        subtitle += f" (Europe/Istanbul) · Market date: {market_date}"
 
     title = f'<span class="ticker">{escape(ticker)}</span>'
     if rating:
@@ -346,7 +350,7 @@ def render_report(ticker: str, final_state: dict, settings: dict | None, parts) 
 <header class="masthead">
 <a class="logo" href="{_PROJECT}" rel="noopener"><img src="data:image/png;base64,{_LOGO}" alt="FinBotAgents"></a>
 <h1>{title}</h1>
-<p class="date">{escape(f"Analysis of {date}" if date else "Analysis")}</p>
+<p class="date">{escape(subtitle)}</p>
 <dl class="run">{details}</dl>
 </header>
 <nav class="contents" aria-label="Sections"><ul>{"".join(contents)}</ul></nav>

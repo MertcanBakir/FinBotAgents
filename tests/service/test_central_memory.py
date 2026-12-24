@@ -263,3 +263,18 @@ def test_rejected_submission_rotates_with_bounded_requests(tmp_path, monkeypatch
     request.side_effect = lambda *args, **kw: {"analysis_id": kw["json"]["analysis_id"]}
     assert device.sync(owner, limit=1) == 1
     assert [p.name for p in device.pending()] == ["0.json", "1.json"]
+
+
+def test_deferred_memory_rejects_yesterday_during_calendar_overlap():
+    from finbotagents.market_clock import market_clock
+    from finbotagents.service.backend.worker import DeferredMemory
+
+    at = datetime(2025, 12, 24, 21, tzinfo=UTC)
+    day = market_day(at)
+    repository = MagicMock()
+    with market_clock("stock", at, requested=day):
+        context = DeferredMemory(repository).read_live(
+            {"trade_date": day.isoformat()}, user_id=uuid4(), as_of=at, max_chars=8000
+        )
+    assert context == Context()
+    repository.transaction.assert_not_called()

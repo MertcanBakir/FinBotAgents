@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from finbotagents.market_clock import today
+from finbotagents.market_clock import historical_request, today
 
 
 def to_utc(dt: datetime) -> datetime:
@@ -41,7 +41,7 @@ def get_current_date() -> str:
 
 def is_historical(run_date) -> bool:
     """Whether a run is dated before today, so live-only data would come from after it."""
-    return bool(run_date) and str(run_date) < get_current_date()
+    return bool(run_date) and (historical_request() or str(run_date) < get_current_date())
 
 
 def coverage_gap(

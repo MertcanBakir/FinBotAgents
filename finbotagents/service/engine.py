@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from uuid import UUID, uuid4
 
-from finbotagents.market_clock import market_clock, market_day
+from finbotagents.market_clock import ISTANBUL, analysis_market_day, application_day, market_clock
 from finbotagents.memory.central import build_report
 
 from .config import build_graph_config
@@ -44,21 +44,24 @@ class AnalysisEngine:
         analysis_id = analysis_id or uuid4()
         started_at = datetime.now(UTC)
         started_clock = monotonic()
-        cutoff = min(started_at, datetime.combine(request.analysis_date, time.max, UTC))
+        live = request.analysis_date == application_day(started_at)
+        trade_date = analysis_market_day(request.analysis_date, started_at)
+        cutoff = min(started_at, datetime.combine(request.analysis_date, time.max, ISTANBUL).astimezone(UTC))
         central = getattr(self.memory, "central", False) is True
         if central:
             self.memory.report = None
             cutoff = started_at
+
         bound = BoundMemory(
             self.memory, user_id, request.ticker, cutoff, self.settings.memory_context_chars
         )
         try:
-            with market_clock("stock", started_at), TemporaryDirectory(prefix=f"ta-analysis-{analysis_id}-") as directory:
+            with market_clock("stock", started_at, requested=request.analysis_date), TemporaryDirectory(prefix=f"ta-analysis-{analysis_id}-") as directory:
                 from pathlib import Path
 
                 config = build_graph_config(request, self.settings, Path(directory))
                 graph = self.graph_factory(config=config, analysts=request.analysts, memory=bound)
-                state, _signal = graph.propagate(request.ticker, request.analysis_date.isoformat())
+                state, _signal = graph.propagate(request.ticker, trade_date.isoformat())
                 result = normalize_result(
                     state=state,
                     request=request,
@@ -79,7 +82,7 @@ class AnalysisEngine:
                         }
                     )
             if central:
-                if request.analysis_date == market_day(started_at):
+                if live:
                     self.memory.report = build_report(
                         state, config, analysis_id, started_at, result=result
                     )
@@ -89,7 +92,7 @@ class AnalysisEngine:
                     analysis_id=analysis_id,
                     user_id=user_id,
                     ticker=request.ticker,
-                    analysis_date=request.analysis_date,
+                    analysis_date=trade_date,
                     rating=result.final_rating,
                     decision=redact_text(state["final_trade_decision"].strip()),
                     created_at=result.started_at,

@@ -549,3 +549,45 @@ def test_unavailable_evidence_with_nonempty_report_is_partial(state, request_dat
     assert "UNAVAILABLE_EVIDENCE_MARKET" in result.warning_codes
     state["market_key_findings"]["status"] = "partial"
     assert normalize(state, request_data, settings).quality == "complete"
+
+
+@pytest.mark.parametrize("requested,live", [("2025-12-25", True), ("2025-12-24", False)])
+def test_queued_analysis_at_istanbul_midnight(monkeypatch, state, settings, request_data, requested, live):
+    from unittest.mock import MagicMock
+
+    from finbotagents.dataflows.date_window import is_historical
+    from finbotagents.market_clock import application_day, today
+    from finbotagents.service.graph import HeadlessTradingGraph
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2025, 12, 24, 21, tzinfo=UTC)
+
+    monkeypatch.setattr("finbotagents.service.engine.datetime", Clock)
+    memory = MagicMock(central=True)
+    memory.read_live.return_value.text = ""
+    memory.read_live.return_value.count = 0
+
+    class Graph:
+        def __init__(self, memory, **kwargs):
+            self.memory_log = memory
+
+        def propagate(self, ticker, trade_date):
+            assert trade_date == today().isoformat() == "2025-12-24"
+            assert application_day().isoformat() == "2025-12-25"
+            assert is_historical(trade_date) is not live
+            state.update(trade_date=trade_date, analysis_horizon="medium_3m")
+            HeadlessTradingGraph._memory_step(self, state)
+            return state, None
+
+    request = AnalysisRequest(**(request_data | {"analysis_date": requested}))
+    engine = AnalysisEngine(settings=settings, memory=memory, graph_factory=Graph)
+    result = engine.run(request, user_id=USER_A)
+    assert result.analysis_date.isoformat() == requested
+    assert result.memory_saved is live
+    assert memory.read_live.called is live
+    if live:
+        assert memory.report.analysis_date == date(2025, 12, 24)
+    else:
+        assert memory.report is None

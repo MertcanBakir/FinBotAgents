@@ -10,6 +10,7 @@ from uuid import UUID
 from finbotagents import __version__
 from finbotagents.agents.rating import RATINGS_5_TIER, parse_rating
 from finbotagents.agents.schemas import TradePlan
+from finbotagents.market_clock import analysis_market_day
 from finbotagents.report_quality import evidence_statuses, report_quality
 
 from .config import effective_config
@@ -79,12 +80,13 @@ def normalize_result(
     duration_seconds: float,
     data_sources: dict | None = None,
 ) -> AnalysisResult:
+    trade_date = analysis_market_day(request.analysis_date, started_at)
     decision = _text(state.get("final_trade_decision"))
     if not decision:
         raise AnalysisServiceError("MISSING_FINAL_DECISION")
     if (
         state.get("company_of_interest") != request.ticker
-        or str(state.get("trade_date")) != request.analysis_date.isoformat()
+        or str(state.get("trade_date")) != trade_date.isoformat()
     ):
         raise AnalysisServiceError("RESULT_IDENTITY_MISMATCH")
     explicit = state.get("final_rating")
@@ -118,6 +120,7 @@ def normalize_result(
         {
             "finbotagents_version": __version__,
             "analysis_date": request.analysis_date.isoformat(),
+            "market_date": trade_date.isoformat(),
             "analysis_horizon": request.analysis_horizon,
             "configuration": config.model_dump(mode="json"),
             "configured_data_sources": {
