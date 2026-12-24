@@ -446,6 +446,8 @@ def test_atr_on_complete_prices_preserves_the_previous_calculation():
     rows = _volume_rows([100.0] * 60)
     rows.loc[10:25, "High"] += 3
     rows.loc[40:50, "Low"] -= 2
+    # Keep both calculations on the same sessions across stockstats versions.
+    rows = rows.set_index("Date")
     expected = wrap(rows.copy())["atr_14"].astype(float)
     expected.iloc[:13] = float("nan")
 

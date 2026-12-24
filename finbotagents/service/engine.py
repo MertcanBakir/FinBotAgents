@@ -50,6 +50,7 @@ class AnalysisEngine:
         central = getattr(self.memory, "central", False) is True
         if central:
             self.memory.report = None
+            cutoff = started_at
 
         bound = BoundMemory(
             self.memory, user_id, request.ticker, cutoff, self.settings.memory_context_chars

@@ -14,7 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
-from finbotagents.market_clock import application_day, market_day
+from finbotagents.market_clock import application_day, historical_request, market_day
 from finbotagents.memory.central import Context, LiveReport
 
 from ..engine import AnalysisEngine
@@ -51,7 +51,7 @@ class DeferredMemory:
     def read_live(self, state, *, user_id, as_of, max_chars):
         from .repositories.live import read_context
 
-        if state["trade_date"] != market_day(as_of).isoformat():
+        if historical_request() or state["trade_date"] != market_day(as_of).isoformat():
             return Context()
         return read_context(
             self.repository,
