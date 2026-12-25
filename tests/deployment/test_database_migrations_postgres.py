@@ -17,7 +17,7 @@ from tests.support.postgres_fixtures import (
     disposable_database as disposable_database,
 )
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgres]
 
 
 

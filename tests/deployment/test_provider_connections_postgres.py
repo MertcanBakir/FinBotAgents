@@ -17,7 +17,7 @@ from tests.support import postgres_fixtures as migration_fixtures
 from tests.support.backend_settings import settings
 from tests.support.provider_fixtures import api_body
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgres]
 
 
 @pytest.fixture(scope="module")

@@ -3,6 +3,8 @@ openai provider must fall back to Chat Completions (#1024)."""
 
 from __future__ import annotations
 
+import httpx
+import openai
 import pytest
 
 from finbotagents.llm_clients.openai_client import (
@@ -12,7 +14,7 @@ from finbotagents.llm_clients.openai_client import (
 
 
 @pytest.mark.unit
-class NativeBaseUrlTests:
+class TestNativeBaseUrl:
     def test_unset_is_native(self):
         assert _is_native_openai_base_url(None) is True
         assert _is_native_openai_base_url("") is True
@@ -28,16 +30,22 @@ class NativeBaseUrlTests:
 
 
 @pytest.mark.unit
-class ResponsesApiSelectionTests:
-    def test_native_openai_enables_responses_api(self, monkeypatch):
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-        llm = OpenAIClient("gpt-5.5", provider="openai").get_llm()
-        assert getattr(llm, "use_responses_api", False) is True
+@pytest.mark.parametrize("base_url, endpoint", [
+    ("https://api.openai.com/v1", "responses"),
+    ("http://localhost:1234/v1", "chat/completions"),
+])
+def test_openai_request_route(base_url, endpoint):
+    requests = []
 
-    def test_custom_base_url_disables_responses_api(self, monkeypatch):
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    def record(request):
+        requests.append((request.method, str(request.url)))
+        # Stop at the HTTP boundary without depending on response schemas.
+        return httpx.Response(400, json={"error": {"message": "test endpoint"}})
+
+    with httpx.Client(transport=httpx.MockTransport(record)) as http:
         llm = OpenAIClient(
-            "gpt-5.5", base_url="http://localhost:1234/v1", provider="openai"
+            "gpt-5.5", provider="openai", base_url=base_url, api_key="sk-test", http_client=http
         ).get_llm()
-        # use_responses_api should be absent/False so the client speaks Chat Completions.
-        assert getattr(llm, "use_responses_api", False) is False
+        with pytest.raises(openai.BadRequestError):
+            llm.invoke("Test")
+    assert requests == [("POST", f"{base_url}/{endpoint}")]

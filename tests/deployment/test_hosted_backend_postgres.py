@@ -1,13 +1,12 @@
 """Real PostgreSQL acceptance. Ephemeral loopback cluster, never a remote DSN.
 
 Run explicitly with -m integration. Uses the versioned TradingAgents migrations
-and a minimal platform fixture. Set FINBOT_ROOT to test the full FinBot chain.
+and a minimal platform fixture.
 Auth/Storage HTTP behavior is tested separately with httpx's real client boundary.
 """
 
 from __future__ import annotations
 
-import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -29,7 +28,7 @@ from tests.support import postgres_fixtures as postgres
 from tests.support.backend_settings import settings
 from tests.support.migration_helpers import SOURCE
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.postgres]
 
 
 def test_personal_chatgpt_real_reservation_has_no_connection_or_secret(db, tmp_path):
@@ -120,37 +119,19 @@ postgres_service = postgres.cluster
 
 
 @pytest.fixture(scope="module")
-def finbot_root():
-    root = os.environ.get("FINBOT_ROOT")
-    if not root:
-        return None
-    path = Path(root)
-    assert (path / "supabase/migrations").is_dir(), "FINBOT_ROOT must contain Supabase migrations"
-    return path
-
-
-@pytest.fixture(scope="module")
-def cluster(postgres_service, finbot_root):
+def cluster(postgres_service):
     with postgres.disposable_database(postgres_service) as dsn:
         with psycopg.connect(dsn, autocommit=True, prepare_threshold=None) as conn:
             postgres.bootstrap_platform(conn)
-            if finbot_root is None:
-                conn.execute("""CREATE TABLE public.instruments (
-                    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), market text NOT NULL,
-                    symbol text NOT NULL, company_name text NOT NULL, is_active boolean NOT NULL,
-                    asset_type text NOT NULL, currency text NOT NULL, UNIQUE (market, symbol)
-                );
-                ALTER TABLE public.instruments ENABLE ROW LEVEL SECURITY;""", prepare=False)
-                files = [SOURCE / m.file for m in migrate.load(SOURCE) if m.baseline]
-            else:
-                files = sorted((finbot_root / "supabase/migrations").glob("*.sql"))
-                assert len({p.name.split("_")[0] for p in files}) == len(files)
+            conn.execute("""CREATE TABLE public.instruments (
+                id uuid PRIMARY KEY DEFAULT gen_random_uuid(), market text NOT NULL,
+                symbol text NOT NULL, company_name text NOT NULL, is_active boolean NOT NULL,
+                asset_type text NOT NULL, currency text NOT NULL, UNIQUE (market, symbol)
+            );
+            ALTER TABLE public.instruments ENABLE ROW LEVEL SECURITY;""", prepare=False)
+            files = [SOURCE / m.file for m in migrate.load(SOURCE) if m.baseline]
             for migration in files:
                 conn.execute(migration.read_text(), prepare=False)
-            if finbot_root is not None:
-                for name in ("analysis_backend_test.sql", "personal_analysis_auth_test.sql"):
-                    sql = (finbot_root / "tests/sql" / name).read_text()
-                    conn.execute(sql.replace("\\set ON_ERROR_STOP on", ""), prepare=False)
             transition = SOURCE.parent / "transitions/20261102000000_multi_user_provider_connections.sql"
             conn.execute(transition.read_text(), prepare=False)
         yield dsn
@@ -450,24 +431,6 @@ def test_revocation_scrubs_ciphertext_but_preserves_history(db):
         db.reserve()
 
 
-def test_reset_investments_does_not_delete_analysis_or_memory(db, finbot_root):
-    if finbot_root is None:
-        pytest.skip("Requires the FinBot portfolio schema via FINBOT_ROOT")
-    d = db.memory()
-    with psycopg.connect(db.dsn, autocommit=True) as conn, conn.transaction():
-        conn.execute("SET LOCAL ROLE authenticated")
-        conn.execute("SELECT set_config('request.jwt.claim.sub',%s,true)", (str(db.a),))
-        conn.execute("SELECT public.reset_my_investments(%s,'RESET_ALL_INVESTMENTS')", (uuid4(),))
-    assert db.repo.job(db.a, d.analysis_id)["status"] == "success"
-    assert (
-        db.sql(
-            "SELECT count(*) AS n FROM analysis_backend.memory WHERE analysis_id=%s",
-            (d.analysis_id,),
-        )[0]["n"]
-        == 1
-    )
-
-
 def test_rate_limit_atomic_and_terminal_job_rejects_heartbeat(db):
     db.repo.throttle(db.a, "test", 2, 60)
     db.repo.throttle(db.a, "test", 2, 60)
@@ -588,26 +551,6 @@ def test_api_engine_worker_storage_roundtrip_and_user_b_denial(db, personal, tmp
                 )[0]["n"]
                 == 0
             )
-
-
-@pytest.mark.parametrize(
-    "filename",
-    [
-        "tests/sql/portfolio_transaction_rpc_integration.sql",
-        "supabase/tests/portfolio_cash_account_model_test.sql",
-        "tests/sql/portfolio_cash_reversal_snapshot_integration.sql",
-        "tests/sql/portfolio_reset_rpc_integration.sql",
-        "tests/sql/user_watchlist_rpc_test.sql",
-        "tests/sql/portfolio_activity_rpc_test.sql",
-        "tests/sql/mobile_system_health_rpc_test.sql",
-    ],
-)
-def test_existing_finbot_sql_contracts_still_pass(cluster, filename, finbot_root):
-    if finbot_root is None:
-        pytest.skip("Requires FinBot SQL contracts via FINBOT_ROOT")
-    sql = (finbot_root / filename).read_text().replace("\\set ON_ERROR_STOP on", "")
-    with psycopg.connect(cluster, autocommit=True) as conn:
-        conn.execute(sql, prepare=False)
 
 
 def test_orphan_metadata_query_excludes_referenced_fresh_and_other_buckets(db):

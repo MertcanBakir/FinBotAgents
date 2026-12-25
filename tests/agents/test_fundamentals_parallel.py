@@ -6,13 +6,29 @@ from types import SimpleNamespace
 from finbotagents.agents.analyst_support.fundamentals import evidence
 from finbotagents.dataflows.vendors import sec_edgar
 
+TOOLS = (
+    "get_fundamentals",
+    "get_income_statement",
+    "get_balance_sheet",
+    "get_cashflow",
+    "get_company_guidance",
+    "get_analyst_price_targets",
+    "get_valuation_benchmarks",
+)
+
+
+def install_tools(monkeypatch, fetch):
+    from functools import partial
+
+    for name in TOOLS:
+        tool = SimpleNamespace(name=name, func=partial(fetch, name))
+        monkeypatch.setattr(evidence.tools, name, tool)
+
 
 def test_parallel_groups_preserve_context_and_isolate_errors(monkeypatch):
     marker = ContextVar("test_marker", default=None)
     barrier = Barrier(6, timeout=3)
-    names = ("get_fundamentals", "get_income_statement", "get_balance_sheet", "get_cashflow",
-             "get_company_guidance", "get_analyst_price_targets", "get_valuation_benchmarks")
-    first = {names[0], names[1], names[4], names[5]}
+    first = {TOOLS[0], TOOLS[1], TOOLS[4], TOOLS[5]}
 
     def make_tool(name):
         def fetch(**kwargs):
@@ -22,28 +38,39 @@ def test_parallel_groups_preserve_context_and_isolate_errors(monkeypatch):
             if name == "get_balance_sheet":
                 raise RuntimeError("failure")
             return {} if name == "get_valuation_benchmarks" else name
+
         return SimpleNamespace(name=name, func=fetch)
 
-    for name in names:
+    for name in TOOLS:
         monkeypatch.setattr(evidence.tools, name, make_tool(name))
+
     def benchmark(*args):
         assert marker.get() == "propagated"
         barrier.wait()
         return {}
+
     monkeypatch.setattr(evidence.tools, "route_to_vendor", benchmark)
     token = marker.set("propagated")
     try:
-        result = evidence.collect_fundamentals_evidence({"company_of_interest": "MU", "trade_date": "2026-01-01"})
+        result = evidence.collect_fundamentals_evidence(
+            {"company_of_interest": "MU", "trade_date": "2026-01-01"}
+        )
     finally:
         marker.reset(token)
-    assert result["errors"] == {"get_balance_sheet": "provider_error", "get_company_pe_history": "provider_error", "get_industry_pe": "provider_error"}
+    assert result["errors"] == {
+        "get_balance_sheet": "provider_error",
+        "get_company_pe_history": "provider_error",
+        "get_industry_pe": "provider_error",
+    }
     assert result["sources"]["get_cashflow"] == "get_cashflow"
 
 
 def test_company_facts_cache_is_scoped_to_context(monkeypatch):
     calls = []
     monkeypatch.setattr(sec_edgar, "cik_for", lambda ticker: "0000000001")
-    monkeypatch.setattr(sec_edgar, "_cached_json", lambda *args: calls.append(args) or {"facts": {}})
+    monkeypatch.setattr(
+        sec_edgar, "_cached_json", lambda *args: calls.append(args) or {"facts": {}}
+    )
     token = sec_edgar.company_facts_cache.set({})
     try:
         for kind in ("income_statement", "balance_sheet", "cashflow"):
@@ -55,69 +82,87 @@ def test_company_facts_cache_is_scoped_to_context(monkeypatch):
 
 
 def test_targets_use_captured_profile_currency(monkeypatch):
-    names = ("get_fundamentals", "get_income_statement", "get_balance_sheet", "get_cashflow",
-             "get_company_guidance", "get_analyst_price_targets", "get_valuation_benchmarks")
-    for name in names:
-        def fetch(name=name, **kwargs):
-            if name == "get_fundamentals":
-                evidence.profile_capture.get().update({"fields": {"currency": "USD"}})
-            if name == "get_analyst_price_targets":
-                return {"current": 100, "median": 120, "target_currency": None}
-            return "data"
-        monkeypatch.setattr(evidence.tools, name, SimpleNamespace(name=name, func=fetch))
+    def fetch(name, **kwargs):
+        if name == "get_fundamentals":
+            evidence.profile_capture.get().update({"fields": {"currency": "USD"}})
+        if name == "get_analyst_price_targets":
+            return {"current": 100, "median": 120, "target_currency": None}
+        return "data"
+
+    install_tools(monkeypatch, fetch)
     monkeypatch.setattr(evidence.tools, "route_to_vendor", lambda *args: {})
     monkeypatch.setattr(evidence, "compare_pe_benchmarks", lambda *args: {})
-    result = evidence.collect_fundamentals_evidence({"company_of_interest": "MU", "trade_date": "2026-01-01"})
+    result = evidence.collect_fundamentals_evidence(
+        {"company_of_interest": "MU", "trade_date": "2026-01-01"}
+    )
     targets = result["sources"]["get_analyst_price_targets"]
     assert targets["target_currency"] == "USD"
     assert targets["median_vs_reference_pct"] == 20
 
 
 def test_deadline_does_not_lose_other_groups(monkeypatch):
-    import time
-    names = ("get_fundamentals", "get_income_statement", "get_balance_sheet", "get_cashflow",
-             "get_company_guidance", "get_analyst_price_targets", "get_valuation_benchmarks")
-    for name in names:
-        def fetch(name=name, **kwargs):
-            if name == "get_fundamentals":
-                time.sleep(0.15)
-            return "received"
-        monkeypatch.setattr(evidence.tools, name, SimpleNamespace(name=name, func=fetch))
-    monkeypatch.setattr(evidence, "TASK_DEADLINE_SECONDS", 0.03)
+    from concurrent.futures import wait
+    from threading import Event
+
+    release = Event()
+
+    def expire_profile(futures, timeout):
+        try:
+            assert timeout > 0
+            done, pending = wait(futures[1:], timeout=5)
+            assert not pending
+            return done, {futures[0]}
+        finally:
+            release.set()
+
+    monkeypatch.setattr(evidence, "wait", expire_profile)
+
+    def fetch(name, **kwargs):
+        if name == "get_fundamentals":
+            assert release.wait(10)
+        return "received"
+
+    install_tools(monkeypatch, fetch)
     monkeypatch.setattr(evidence.tools, "route_to_vendor", lambda *args: {"value": 1})
     monkeypatch.setattr(evidence, "compare_pe_benchmarks", lambda *args: {})
-    result = evidence.collect_fundamentals_evidence({"company_of_interest": "MU", "trade_date": "2026-01-01"})
+    result = evidence.collect_fundamentals_evidence(
+        {"company_of_interest": "MU", "trade_date": "2026-01-01"}
+    )
     assert result["performance"]["sources"]["get_fundamentals"]["status"] == "timeout"
     assert result["sources"]["get_company_guidance"] == "received"
     assert result["errors"]["get_fundamentals"] == "timeout"
 
 
 def test_router_sentinel_counts_as_failure(monkeypatch):
-    names = ("get_fundamentals", "get_income_statement", "get_balance_sheet", "get_cashflow",
-             "get_company_guidance", "get_analyst_price_targets", "get_valuation_benchmarks")
-    for name in names:
-        monkeypatch.setattr(evidence.tools, name, SimpleNamespace(name=name, func=lambda **kwargs: "DATA_UNAVAILABLE: timeout"))
+    for name in TOOLS:
+        monkeypatch.setattr(
+            evidence.tools,
+            name,
+            SimpleNamespace(name=name, func=lambda **kwargs: "DATA_UNAVAILABLE: timeout"),
+        )
     monkeypatch.setattr(evidence.tools, "route_to_vendor", lambda *args: {"value": 1})
     monkeypatch.setattr(evidence, "compare_pe_benchmarks", lambda *args: {})
-    result = evidence.collect_fundamentals_evidence({"company_of_interest": "MU", "trade_date": "2026-01-01"})
+    result = evidence.collect_fundamentals_evidence(
+        {"company_of_interest": "MU", "trade_date": "2026-01-01"}
+    )
     assert result["performance"]["sources"]["get_fundamentals"]["status"] == "unavailable"
     assert result["performance"]["source_errors"] == 6
 
 
 def test_targets_survive_unavailable_profile_without_assuming_currency(monkeypatch):
-    names = ("get_fundamentals", "get_income_statement", "get_balance_sheet", "get_cashflow",
-             "get_company_guidance", "get_analyst_price_targets", "get_valuation_benchmarks")
-    for name in names:
-        def fetch(name=name, **kwargs):
-            if name == "get_fundamentals":
-                return "DATA_UNAVAILABLE: Yahoo timeout"
-            if name == "get_analyst_price_targets":
-                return {"current": 100, "median": 120, "quote_currency": None}
-            return "data"
-        monkeypatch.setattr(evidence.tools, name, SimpleNamespace(name=name, func=fetch))
+    def fetch(name, **kwargs):
+        if name == "get_fundamentals":
+            return "DATA_UNAVAILABLE: Yahoo timeout"
+        if name == "get_analyst_price_targets":
+            return {"current": 100, "median": 120, "quote_currency": None}
+        return "data"
+
+    install_tools(monkeypatch, fetch)
     monkeypatch.setattr(evidence.tools, "route_to_vendor", lambda *args: {"value": 1})
     monkeypatch.setattr(evidence, "compare_pe_benchmarks", lambda *args: {})
-    result = evidence.collect_fundamentals_evidence({"company_of_interest": "MU", "trade_date": "2026-01-01"})
+    result = evidence.collect_fundamentals_evidence(
+        {"company_of_interest": "MU", "trade_date": "2026-01-01"}
+    )
     targets = result["sources"]["get_analyst_price_targets"]
     assert targets["median"] == 120 and targets["target_currency"] is None
     assert "median_vs_reference_pct" not in targets
@@ -133,20 +178,27 @@ def test_yahoo_tasks_serialize_in_agent_snapshot(monkeypatch):
 
     clients = []
     simultaneous = Barrier(3, timeout=3)
+
     def route(method, *args, **kwargs):
         if method in {"get_fundamentals", "get_company_pe_history", "get_analyst_price_targets"}:
+
             def fetch():
                 clients.append(common.yf.Ticker("MU"))
                 simultaneous.wait()
+
             common.yf_retry(fetch)
         if method == "get_analyst_price_targets":
             return {"current": 100, "median": 120}
         return "data"
 
     monkeypatch.setattr(evidence.tools, "route_to_vendor", route)
-    result = evidence.collect_fundamentals_evidence({"company_of_interest": "MU", "trade_date": "2026-12-16"})
+    result = evidence.collect_fundamentals_evidence(
+        {"company_of_interest": "MU", "trade_date": "2026-12-16"}
+    )
     handler = AgentStatsHandler()
-    handler.on_chain_start({}, {}, run_id="run", metadata={"langgraph_node": "Fundamentals Analyst"})
+    handler.on_chain_start(
+        {}, {}, run_id="run", metadata={"langgraph_node": "Fundamentals Analyst"}
+    )
     handler.fundamentals_performance("run", result["performance"])
     handler.on_chain_end({}, run_id="run")
     rows = json.loads(json.dumps(handler.snapshot(), allow_nan=False))
@@ -154,8 +206,10 @@ def test_yahoo_tasks_serialize_in_agent_snapshot(monkeypatch):
     assert len(clients) == 3
     assert len({id(client._data) for client in clients}) == 1
     assert "HTTP: N/A" in render_agent_stats(rows)
-    assert all(result["performance"]["sources"][key]["status"] == "success"
-               for key in ("get_fundamentals", "get_analyst_price_targets", "company_history"))
+    assert all(
+        result["performance"]["sources"][key]["status"] == "success"
+        for key in ("get_fundamentals", "get_analyst_price_targets", "company_history")
+    )
 
 
 def test_currency_from_same_day_instrument_identity(monkeypatch):
@@ -168,11 +222,21 @@ def test_currency_from_same_day_instrument_identity(monkeypatch):
         return "DATA_UNAVAILABLE: profile timeout"
 
     monkeypatch.setattr(evidence.tools, "route_to_vendor", route)
-    monkeypatch.setattr(context, "get_company_profile", lambda symbol: {"currency": "EUR", "financialCurrency": "USD"})
+    monkeypatch.setattr(
+        context,
+        "get_company_profile",
+        lambda symbol: {"currency": "EUR", "financialCurrency": "USD"},
+    )
     identity = context._identity.__wrapped__("MU")
-    state = {"company_of_interest": "MU", "trade_date": get_current_date(), "instrument_identity": identity}
+    state = {
+        "company_of_interest": "MU",
+        "trade_date": get_current_date(),
+        "instrument_identity": identity,
+    }
+
     def targets():
         return evidence.collect_fundamentals_evidence(state)["sources"]["get_analyst_price_targets"]
+
     result = targets()
     assert result["target_currency"] == "EUR"
     assert result["median_vs_reference_pct"] == 20

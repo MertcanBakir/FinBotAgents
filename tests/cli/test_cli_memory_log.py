@@ -2,12 +2,14 @@
 
 The CLI streams the graph itself instead of calling propagate(), so memory steps
 that lived only in propagate() never ran on the primary entry point: pending
-decisions were not settled, the Portfolio Manager got no past context, and the
+decisions were not settled, the Research Manager got no past context, and the
 finished decision was not recorded. Both paths now build their initial state and
 record their decision through the same graph methods.
 """
 
 from __future__ import annotations
+
+import json
 
 import pytest
 
@@ -193,12 +195,7 @@ def test_cli_stream_handles_messages_debates_and_each_team(tmp_path, monkeypatch
                        "investment_plan": "research decision"}
             yield [], {"trader_investment_plan": "trading plan"}
             yield [], {"trader_investment_plan": "updated plan"}
-            risk = {"aggressive_history": "aggressive", "conservative_history": "conservative",
-                    "neutral_history": "neutral"}
-            yield [], {"risk_debate_state": risk}
-            yield [], {"risk_debate_state": risk, "final_trade_decision": "Rating: Buy\n\nBuy NVDA.",
-                       "final_rating": "Buy"}
-            yield [], {"risk_debate_state": risk, "final_trade_decision": "Rating: Buy\n\nBuy NVDA."}
+            yield [], {"final_trade_decision": "Rating: Buy\n\nBuy NVDA.", "final_rating": "Buy"}
 
     graph = StreamGraph()
     buffer = _run_cli(monkeypatch, tmp_path, graph)
@@ -221,10 +218,12 @@ def test_recording_a_run_writes_its_state_log(tmp_path):
              "investment_debate_state": {"bull_history": "", "bear_history": "", "history": "",
                                          "current_response": ""},
              "trader_investment_plan": "T", "investment_plan": "P",
-             "risk_debate_state": {"aggressive_history": "", "conservative_history": "",
-                                   "neutral_history": "", "history": ""},
              "final_trade_decision": "**Rating**: Hold", "final_rating": "Hold"}
 
     graph.record_decision("NVDA", "2026-09-23", state)
 
-    assert list(tmp_path.glob("NVDA/FinBotAgentsStrategy_logs/full_states_log_2026-09-23_medium_3m.json"))
+    path = tmp_path / "NVDA/FinBotAgentsStrategy_logs/full_states_log_2026-09-23_medium_3m.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    for key in ("company_of_interest", "trade_date", "analysis_horizon", "final_rating",
+                "trader_investment_plan", "final_trade_decision"):
+        assert saved[key] == state[key]

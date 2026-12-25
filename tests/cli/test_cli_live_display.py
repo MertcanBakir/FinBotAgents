@@ -74,8 +74,6 @@ def test_complete_report_shows_each_available_team(monkeypatch):
         "news_report": "news evidence", "fundamentals_report": "fundamentals evidence",
         "investment_debate_state": {"bull_history": "bull", "bear_history": "bear"},
         "investment_plan": "research decision", "trader_investment_plan": "trading plan",
-        "risk_debate_state": {"aggressive_history": "aggressive", "conservative_history": "conservative",
-                              "neutral_history": "neutral"},
         "final_trade_decision": "final decision",
     }
     display.display_complete_report(state)
@@ -86,12 +84,11 @@ def test_complete_report_shows_each_available_team(monkeypatch):
         assert expected in text
 
 
-@pytest.mark.parametrize("state", [{}, {"investment_debate_state": {"count": 1},
-                                      "risk_debate_state": {"count": 1}}])
+@pytest.mark.parametrize("state", [{}, {"investment_debate_state": {"count": 1}}])
 def test_complete_report_omits_empty_sections(monkeypatch, state):
     stream = StringIO()
     monkeypatch.setattr(display, "console", Console(file=stream, width=100))
     display.display_complete_report(state)
     assert "Complete Analysis Report" in stream.getvalue()
     assert "Research Team Decision" not in stream.getvalue()
-    assert "Risk Management Team Decision" not in stream.getvalue()
+    assert "Final Decision" not in stream.getvalue()

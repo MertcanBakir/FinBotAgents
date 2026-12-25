@@ -18,11 +18,6 @@ def state():
         },
         "investment_plan": "Research-manager rationale",
         "trader_investment_plan": "**Action**: Buy\n\n**Reasoning**: Measured entry.",
-        "risk_debate_state": {
-            "aggressive_history": "Aggressive evidence",
-            "conservative_history": "Conservative evidence",
-            "neutral_history": "Neutral evidence",
-        },
         "final_trade_decision": "**Rating**: Overweight\n\n**Executive Summary**: Staged entry.\n\n**Investment Thesis**: Evidence, not certainty.",
         "final_rating": "Overweight",
     }

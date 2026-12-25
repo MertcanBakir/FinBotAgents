@@ -1,8 +1,4 @@
-"""The rating heuristic that reads the decision's 5-tier rating.
-
-The Portfolio Manager's rendered decision always carries a ``**Rating**: X``
-header, so the rating is read deterministically; no second model call is made.
-"""
+"""Parse ratings in current and historical decisions without a model call."""
 
 import pytest
 
@@ -28,7 +24,7 @@ class TestParseRating:
     def test_explicit_label_with_markdown_bold_label(self):
         assert parse_rating("**Rating**: Underweight\nTrim exposure.") == "Underweight"
 
-    def test_rendered_pm_markdown_shape(self):
+    def test_historical_markdown_rating(self):
         # Historical labeled decisions must continue to parse.
         text = (
             "**Rating**: Buy\n\n"

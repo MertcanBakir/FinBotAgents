@@ -111,6 +111,8 @@ def test_snapshot_guards():
     }
     assert price_snapshot(state)["atr"] == 9.18
     assert not price_snapshot(state | {"company_of_interest": "OTHER"})
+    market["last_completed_candle_date"] = state["trade_date"]
+    assert price_snapshot(state)["date"] == state["trade_date"]
     market["last_completed_candle_date"] = "2026-12-19"
     assert not price_snapshot(state)
 
@@ -124,3 +126,37 @@ def test_ready_plan_requires_valid_levels():
     for field, value in (("stop_loss", 140), ("entry_price", None), ("reference_date", None)):
         with pytest.raises(ValidationError):
             TradePlan.model_validate(plan | {field: value})
+
+
+@pytest.mark.smoke
+@pytest.mark.parametrize("seed", [19, 307, 2026])
+def test_generated_trade_invariants(seed):
+    """Generate reproducible price scales, ATRs and invalid, equal or absent stops."""
+    from random import Random
+
+    rng = Random(seed)
+    for _ in range(100):
+        close = rng.randint(10, 10**8) / 100
+        atr = close * rng.uniform(.001, .95)
+        snapshot = dict(SNAPSHOT, close=close, atr=atr)
+        for action, direction, kwargs in (("Buy", -1, {}), ("Sell", 1, {"sell_intent": "short"})):
+            stop = rng.choice([None, close, close - direction * atr])
+            plan = resolve_plan(proposal(action, stop_loss=stop, **kwargs), snapshot)
+            assert plan.price_status == "ready" and plan.entry_price == close
+            assert plan.stop_source == "atr"
+            assert (plan.stop_loss - close) * direction > 0
+            assert plan.stop_loss == pytest.approx(close + direction * atr)
+        hold = resolve_plan(proposal("Hold", "wait", entry_price=close, stop_loss=atr), snapshot)
+        assert hold.entry_price is hold.stop_loss is None
+        assert hold.price_status == "no_trade"
+
+
+@pytest.mark.parametrize("side,lower,upper,expected", [
+    ("support", 100, 115, 115), ("resistance", 100, 115, 105),
+    ("support", 100, 100, 105), ("support", None, 115, 105), ("support", 99, 115, 105),
+])
+def test_short_breakout_uses_only_a_matching_valid_zone(side, lower, upper, expected):
+    order = proposal("Sell", "conditional", sell_intent="short", trigger_rule="close_below",
+                     trigger_price=100, trigger_condition="Below support")
+    snapshot = dict(SNAPSHOT, atr=5, zones=[{"side": side, "lower": lower, "upper": upper}])
+    assert resolve_plan(order, snapshot).stop_loss == expected

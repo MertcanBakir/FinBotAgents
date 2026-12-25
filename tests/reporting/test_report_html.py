@@ -70,7 +70,18 @@ def test_report_text_cannot_inject_markup_or_fetch_anything(tmp_path):
     page = _html(tmp_path, news_report=hostile)
     assert "<script>alert" not in page
     assert page.lower().count("<img") == 1
-    assert "tracker.example/p.png" not in re.findall(r'(?:src|href)="([^"]*)"', page)
+    from html.parser import HTMLParser
+
+    class CheckLinks(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            for key, value in attrs:
+                if key in {"href", "src", "srcset"} and value:
+                    assert "tracker.example" not in value.lower()
+                    assert not value.strip().lower().startswith("javascript:")
+
+    parser = CheckLinks()
+    parser.feed(page)
+    parser.close()
     assert 'href="javascript:' not in page
 
 

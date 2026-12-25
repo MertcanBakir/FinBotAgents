@@ -184,16 +184,7 @@ class TestStructuredOutputCapabilityDispatch:
 # ---------------------------------------------------------------------------
 
 
-def _has_real_deepseek_key():
-    key = os.environ.get("DEEPSEEK_API_KEY", "")
-    return bool(key) and key != "placeholder"
-
-
-@pytest.mark.integration
-@pytest.mark.skipif(
-    not _has_real_deepseek_key(),
-    reason="DEEPSEEK_API_KEY not set (or placeholder); skipping live API call",
-)
+@pytest.mark.live_api
 class TestDeepSeekLiveStructuredOutput:
     """End-to-end: a real DeepSeek V4-flash call returns a typed instance.
 
@@ -207,6 +198,8 @@ class TestDeepSeekLiveStructuredOutput:
         confidence: float
 
     def test_v4_flash_returns_structured_output(self):
+        if os.environ.get("DEEPSEEK_API_KEY") in (None, "", "placeholder"):
+            pytest.skip("Requires DEEPSEEK_API_KEY")
         client = DeepSeekChatOpenAI(
             model="deepseek-v4-flash",
             api_key=os.environ["DEEPSEEK_API_KEY"],

@@ -62,10 +62,15 @@ finbotagents_assets = ["finbotagents.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers -m \"not integration\""
+addopts = "-ra --strict-markers -m \"not integration and not live_api\""
 markers = [
     "unit: fast isolated unit tests",
     "integration: tests requiring external services; run only when asked for, with -m integration",
+    "postgres: disposable PostgreSQL server",
+    "loopback: local HTTP callback server",
+    "live_api: explicitly enabled paid provider calls",
+    "slow: expensive isolated processes or full graph",
+    "import_check: fresh interpreter import checks",
     "smoke: quick sanity-check tests",
 ]
 filterwarnings = [

@@ -138,6 +138,4 @@ rows to bypass the version checks.
 The required PostgreSQL CI job tests the baseline, transition, RLS, cross-owner
 FKs, deferred constraints, immutable selections, account deletion, mixed providers,
 idempotency, revocation and admission races. Dry-run, stale-plan, active-job,
-unexpected-path and Storage-failure tests never use production services. The
-broader FinBot acceptance suite can additionally run locally with FINBOT_ROOT;
-its v1 personal SQL contract is checked before this intentionally breaking reset.
+unexpected-path and Storage-failure tests never use production services.

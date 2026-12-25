@@ -142,3 +142,44 @@ def test_candidate_tag_uses_version_from_validated_commit(tmp_path, monkeypatch)
     pipeline.prepare('100')
     assert f'tag=git-{sha}-v0.8.1-run-100-2' in output.read_text()
 
+
+
+@pytest.mark.parametrize("source", ["", '__version__ = "1.2.3"\n' * 2])
+def test_ambiguous_version_sources_are_rejected(tmp_path, source):
+    package = tmp_path / "__init__.py"
+    package.write_text(source)
+    readme = tmp_path / "README.md"
+    readme.write_text("# FinBotAgents")
+    for call in (lambda: module.package_version(source),
+                 lambda: module.render("1.2.3", "fix: a", source, readme.read_text()),
+                 lambda: module.update_files(package, readme, "fix: a")):
+        with pytest.raises(ValueError, match="exactly one"):
+            call()
+    assert package.read_text() == source
+
+
+def test_invalid_release_metadata():
+    with pytest.raises(ValueError, match="three-part"):
+        module.next_version("1.0", "fix: a")
+    with pytest.raises(ValueError, match="heading"):
+        module.render("1.2.3", "fix: a", '__version__ = "1.2.3"', "# Other")
+    with pytest.raises(ValueError, match="Unsupported"):
+        module.package_path('tool.setuptools.dynamic.version.attr = "other.path.version"')
+    with pytest.raises(ValueError, match="Invalid base"):
+        module.check("main", "fix: a")
+    with pytest.raises(ValueError, match="Invalid repository"):
+        module.update_pull_request("owner/repo", "0", "fake")
+
+
+def test_check_pr_version_against_base_commit(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    project = 'tool.setuptools.dynamic.version.attr = "pkg.__version__"'
+    Path("pyproject.toml").write_text(project)
+    Path("pkg").mkdir()
+    Path("pkg/__init__.py").write_text('__version__ = "1.2.4"')
+    Path("README.md").write_text("# FinBotAgents — v1.2.4")
+    base = {"pyproject.toml": project, "pkg/__init__.py": '__version__ = "1.2.3"'}
+    monkeypatch.setattr(module.subprocess, "check_output", lambda args, text: base[args[-1].split(":")[1]])
+    module.check("a" * 40, "fix: correct pricing")
+    with pytest.raises(ValueError, match="PR version"):
+        module.check("a" * 40, "feat: pricing")

@@ -10,6 +10,8 @@ import pytest
 
 from finbotagents.llm_clients.api_key_env import PROVIDER_API_KEY_ENV, get_api_key_env
 
+pytestmark = pytest.mark.usefixtures("_at_a_terminal")
+
 # ---- Mapping coverage -----------------------------------------------------
 
 

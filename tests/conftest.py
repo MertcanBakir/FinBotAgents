@@ -2,8 +2,30 @@
 
 import os
 import socket
+import tempfile
 
 import pytest
+
+_API_KEY_ENV_VARS = (
+    "OPENAI_API_KEY",
+    "GOOGLE_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "XAI_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "OPENROUTER_API_KEY",
+    "FRED_API_KEY",
+    "FMP_API_KEY",
+    "TIINGO_API_KEY",
+    "ALPHA_VANTAGE_API_KEY",
+)
+
+
+# Mask credentials before dotenv and test modules are imported.
+_deepseek_key = os.environ.get("DEEPSEEK_API_KEY")
+for name in _API_KEY_ENV_VARS:
+    os.environ[name] = "placeholder"
+
+_test_home = tempfile.TemporaryDirectory(prefix="finbotagents-tests-")
 
 
 def _blank_settings_overlay():
@@ -33,9 +55,8 @@ def _own_file_locations():
     Set before the package is imported, whose defaults put them in the user's
     home: a test reading the user's cache would see what their runs fetched.
     """
-    import tempfile
 
-    home = tempfile.mkdtemp(prefix="finbotagents-tests-")
+    home = _test_home.name
     os.environ["FINBOTAGENTS_RESULTS_DIR"] = os.path.join(home, "logs")
     os.environ["FINBOTAGENTS_CACHE_DIR"] = os.path.join(home, "cache")
     os.environ["FINBOTAGENTS_MEMORY_LOG_PATH"] = os.path.join(home, "memory", "trading_memory.md")
@@ -44,22 +65,32 @@ def _own_file_locations():
 _own_file_locations()
 
 
+def pytest_addoption(parser):
+    parser.addoption("--live-api", action="store_true", help="Allow paid model evaluations")
+
+
 def pytest_configure(config):
-    for marker in ("unit", "integration", "smoke"):
-        config.addinivalue_line("markers", f"{marker}: {marker}-level tests")
+    config.add_cleanup(_test_home.cleanup)
     # yfinance caches each symbol's time zone on disk, in the home directory
     # by default; the suite keeps it in a directory of its own.
-    import tempfile
 
     import yfinance
 
-    yfinance.set_tz_cache_location(tempfile.mkdtemp(prefix="finbotagents-tests-yf-"))
+    yfinance.set_tz_cache_location(
+        tempfile.mkdtemp(dir=_test_home.name, prefix="finbotagents-tests-yf-")
+    )
 
 
 @pytest.fixture(autouse=True)
 def _no_network(request, monkeypatch):
     """Tests do not reach the network; one that must is marked integration."""
-    if request.node.get_closest_marker("integration"):
+    if request.node.get_closest_marker("live_api"):
+        if not request.config.getoption("--live-api"):
+            pytest.skip("Paid calls require --live-api")
+        if _deepseek_key:
+            monkeypatch.setenv("DEEPSEEK_API_KEY", _deepseek_key)
+        return
+    if request.node.get_closest_marker("postgres"):
         return
 
     def refuse(*args, **kwargs):
@@ -73,40 +104,6 @@ def _no_network(request, monkeypatch):
 
     monkeypatch.setattr(curl_requests.Session, "request", refuse)
     monkeypatch.setattr(curl_requests.AsyncSession, "request", refuse)
-
-
-@pytest.fixture(autouse=True)
-def _at_a_terminal(monkeypatch):
-    """Tests of the interactive steps run as if at a terminal; pytest's stdin is
-    not one. A test of an unattended run sets isatty to False itself."""
-    import sys
-
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
-
-
-@pytest.fixture(autouse=True)
-def _own_cli_prefs(tmp_path, monkeypatch):
-    """The CLI keeps the last run's selections in the user's home; tests keep theirs apart."""
-    monkeypatch.setattr("cli.prefs._PREFS_PATH", tmp_path / "cli_prefs.json")
-
-
-_API_KEY_ENV_VARS = (
-    "OPENAI_API_KEY",
-    "GOOGLE_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "XAI_API_KEY",
-    "DEEPSEEK_API_KEY",
-    "OPENROUTER_API_KEY",
-    "ALPHA_VANTAGE_API_KEY",
-)
-
-
-@pytest.fixture(autouse=True)
-def _dummy_api_keys(monkeypatch):
-    for env_var in _API_KEY_ENV_VARS:
-        # `or` not a .get default: an env var present but empty (e.g. a key left
-        # blank in a .env copied from .env.example) must still get the placeholder.
-        monkeypatch.setenv(env_var, os.environ.get(env_var) or "placeholder")
 
 
 @pytest.fixture(autouse=True)
@@ -126,3 +123,29 @@ def _isolate_config():
     config_module._config = copy.deepcopy(default_config.DEFAULT_CONFIG)
     yield
     config_module._config = copy.deepcopy(default_config.DEFAULT_CONFIG)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items):
+    for item in items:
+        if (
+            not item.get_closest_marker("live_api")
+            and not item.get_closest_marker("integration")
+            and not item.get_closest_marker("unit")
+        ):
+            item.add_marker(pytest.mark.unit)
+
+
+@pytest.fixture
+def _at_a_terminal(monkeypatch):
+    """Tests of the interactive steps run as if at a terminal; pytest's stdin is
+    not one. A test of an unattended run sets isatty to False itself."""
+    import sys
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+
+@pytest.fixture(autouse=True)
+def _own_cli_prefs(tmp_path, monkeypatch):
+    """The CLI keeps the last run's selections in the user's home; tests keep theirs apart."""
+    monkeypatch.setattr("cli.prefs._PREFS_PATH", tmp_path / "cli_prefs.json")
