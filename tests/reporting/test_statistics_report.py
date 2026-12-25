@@ -260,3 +260,19 @@ def test_report_quality_for_missing_and_skipped_sources():
         run = rows[0]["runs"][0]
         run["analyst_performance"]["sources"]["fetch"]["status"] = status
         assert f'stats-status {tone}' in render_html(rows, meta, "en")
+
+
+def test_stats_keep_cache_provenance_and_fallback_reasons():
+    from finbotagents.agent_stats import append_agent_stats, render_agent_stats
+    assert append_agent_stats("decision",[])=="decision"
+    assert "No measurements" in render_agent_stats([])
+    item={"cache_hit":1,"cache_miss":0,"duration_seconds":1,"status":"partial","retries":1,"timeouts":0,
+          "provider":"yfinance","fallback":True,"yahoo_calls":[.1],"yahoo_seconds":{"session":.05},
+          "profile_cache":{"source":"Yahoo","observed_on":"2026-01-01"},
+          "provider_failures":[{"method":"fetch","provider":"primary","reason":"timeout"}]}
+    row={"agent":"Market Analyst","duration_seconds":2,"llm_calls":1,"tokens_in":5,"tokens_out":3,
+         "data_accesses":{"fetch":1},"usage_missing":False,"errors":0,"status":"partial",
+         "analyst_performance":{"collection_seconds":1,"sources":{"fetch":item}}}
+    result=append_agent_stats("decision",[row])
+    for text in ("Collection and calculations","Cached profile: Yahoo (2026-01-01)","primary: timeout","fallback: True","0.050s"):
+        assert text in result

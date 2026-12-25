@@ -80,9 +80,17 @@ class FakeOpenAI:
             return _Response({}, self.revoke_status)
         if self.post_error is not None:
             raise self.post_error
-        time.sleep(0.05)   # let a racing refresher reach the lock
         body = self.token_body(data) if callable(self.token_body) else self.token_body
         return _Response(body, self.status)
+
+
+@pytest.fixture(autouse=True)
+def isolate_listener(request, monkeypatch):
+    from unittest.mock import Mock
+
+    if not request.node.get_closest_marker("loopback"):
+        server = Mock(server_address=("127.0.0.1", 54321))
+        monkeypatch.setattr(auth, "_listen", lambda callback, port: server)
 
 
 @pytest.fixture
@@ -183,7 +191,13 @@ def test_concurrent_runs_renew_once_and_never_replay_a_used_refresh_token(home, 
     _signed_in(expires_at=time.time() + 60)
     openai.token_body = _renewal
     tokens = []
-    threads = [threading.Thread(target=lambda: tokens.append(auth.access_token())) for _ in range(4)]
+    start = threading.Barrier(4, timeout=10)
+
+    def refresh():
+        start.wait()
+        tokens.append(auth.access_token())
+
+    threads = [threading.Thread(target=refresh) for _ in range(4)]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -271,7 +285,8 @@ def _status(url):
         return exc.code
 
 
-@pytest.mark.unit
+@pytest.mark.integration
+@pytest.mark.loopback
 def test_the_browser_answer_reaches_the_loopback_and_strays_are_ignored(home, openai, monkeypatch):
     refused_connect, refused_lookup = socket.socket.connect, socket.getaddrinfo
     monkeypatch.setattr(socket.socket, "connect", lambda sock, address: (
@@ -282,16 +297,28 @@ def test_the_browser_answer_reaches_the_loopback_and_strays_are_ignored(home, op
     openai.token_body = lambda data: {"access_token": "a1", "refresh_token": "r1", "expires_in": 3600,
                                       "id_token": _id_token(nonce=_nonce_of(printed)), "scope": auth.SCOPE}
 
+    ready = threading.Event()
+
+    def say(line):
+        printed.append(line)
+        if line.startswith(auth.AUTHORIZE_URL):
+            ready.set()
+
     def browser():
-        while not any(line.startswith(auth.AUTHORIZE_URL) for line in printed):
-            time.sleep(0.01)
+        assert ready.wait(10)
         asked = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(printed[1]).query))
         results.append(_status(f"{asked['redirect_uri']}?error=access_denied"))
         results.append(_status(f"{asked['redirect_uri']}?code=c1&state={asked['state']}&client_id={CLIENT}"))
 
     results = []
-    threading.Thread(target=browser, daemon=True).start()
-    email = auth.sign_in(say=printed.append, read_line=threading.Event().wait, timeout=10, port=0)
+    worker = threading.Thread(target=browser, daemon=True)
+    worker.start()
+    finished = threading.Event()
+    try:
+        email = auth.sign_in(say=say, read_line=lambda: finished.wait(12) and "", timeout=10, port=0)
+    finally:
+        finished.set()
+        worker.join(timeout=10)
     assert email == "a@example.com" and results == [400, 200]
 
 

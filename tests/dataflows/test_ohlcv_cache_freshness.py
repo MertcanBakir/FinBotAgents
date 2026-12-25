@@ -94,7 +94,8 @@ def test_load_ohlcv_refetches_stale_same_day_cache(tmp_path, monkeypatch):
 @pytest.mark.unit
 def test_load_ohlcv_reuses_fresh_same_day_cache(tmp_path, monkeypatch):
     _write(tmp_path, last_date="2026-07-18")
-    _load(tmp_path, monkeypatch, "2026-07-18", _fail_download)
+    cached = _load(tmp_path, monkeypatch, "2026-07-18", _fail_download)
+    assert cached["Close"].tolist() == [100.0]
 
 
 @pytest.mark.unit

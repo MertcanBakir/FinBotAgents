@@ -49,11 +49,6 @@ def _state(ticker, final="评级: 买入"):
         "trader_investment_plan": "交易计划", "final_trade_decision": final, "final_rating": "REVIEW",
         "investment_debate_state": {"bull_history": "", "bear_history": "", "history": "",
                                     "current_response": "", "count": 0},
-        "risk_debate_state": {"aggressive_history": "", "conservative_history": "",
-                              "neutral_history": "", "history": "",
-                              "latest_speaker": "", "current_aggressive_response": "",
-                              "current_conservative_response": "", "current_neutral_response": "",
-                              "count": 0},
     }
 
 

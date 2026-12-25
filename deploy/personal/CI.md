@@ -4,7 +4,7 @@
 
 `.github/workflows/ci.yml` runs for pull requests, pushes to `main` and version
 branches, and manual dispatches. It does not publish images or deploy to AWS.
-It needs no repository secrets, AWS credentials, Supabase project or ChatGPT session.
+CI requires no repository secrets, AWS credentials, Supabase project or ChatGPT session.
 Successful main pushes additionally export the tested runtime image for the
 separate [opt-in CD pipeline](CD.md); CI itself never requests AWS credentials.
 
@@ -12,6 +12,7 @@ separate [opt-in CD pipeline](CD.md); CI itself never requests AWS credentials.
 
 - **tests**: the non-integration suite with `dev,backend` dependencies on Python
   3.11–3.14, plus a Python 3.12 run in the America/New_York time zone.
+- **imports**: two pytest-xdist workers run fresh-process imports separately. Python 3.13 also exercises the real loopback callback.
 - **clean-install smoke**: builds the wheel, installs it in a fresh environment
   without extras, then checks dependencies, imports, and `finbotagents --help`
   from outside the checkout.
@@ -29,8 +30,8 @@ separate [opt-in CD pipeline](CD.md); CI itself never requests AWS credentials.
 - **coverage report**: combines line and branch coverage from the Python 3.13 UTC
   and PostgreSQL jobs. The workflow summary shows combined totals and changed-line
   coverage on PRs, counting partially covered branches as uncovered. The `coverage-reports` artifact contains HTML, XML and Markdown.
-  The combined report must meet at least 85% line coverage and 85% branch coverage
-  independently. Both are checked using unrounded counts; missing data fails the check.
+  The combined report must meet at least 90% line coverage and 90% branch coverage
+  independently. PR diff coverage must also reach 90%. Both are checked using unrounded counts; missing data fails the check.
 - **CI passed**: succeeds only when every required job succeeds. This is the
   stable check name to require in the GitHub `main` branch rules.
 
@@ -83,15 +84,21 @@ The default Python matrix excludes integration tests. The PostgreSQL 17 CI job
 runs the migration, provider connection and hosted backend suites. Hosted tests
 use the versioned FinBotAgents migration copies and schema transition with a
 minimal synthetic Auth, Storage and instrument schema. This exercises the real
-backend SQL without accessing a live Supabase project or the private FinBot repo.
-
-To also exercise the full canonical FinBot migration chain and FinBot-specific
-portfolio and RPC contracts, run locally with a FinBot checkout:
-
-```sh
-FINBOT_ROOT=/path/to/FinBot python -m pytest -m integration tests/deployment/test_hosted_backend_postgres.py
-```
-
-The FinBot-only cases are skipped in public CI. CI supplies a disposable
+backend SQL using only the files in this repository. CI supplies a disposable
 PostgreSQL service; a local run starts a loopback server using PostgreSQL binaries
 from `TEST_PG_BIN` or the local installation.
+
+## Focused checks
+
+Run `python -m pytest -m smoke` for a graph and pricing sanity check.
+For a fast offline run use `python -m pytest -m "unit and not slow"`.
+Install `pytest-xdist==3.8.0` for `python -m pytest -n 2 -m import_check`.
+Run `python -m tests.support.mutation` for the isolated pricing mutation panel.
+A failing baseline, runner error or surviving mutant fails that command.
+
+The scripted Trader evaluation is offline. For eight potentially billable scenarios
+(four cases repeated twice, with possible structured retries), export DEEPSEEK_API_KEY
+in the shell and run
+`python -m pytest tests/evaluation/test_trader_eval.py -m live_api --live-api -s`.
+The report contains action counts, timing, repeat agreement and price checks.
+It measures behavior on synthetic evidence and makes no profitability claims.

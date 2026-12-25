@@ -111,6 +111,7 @@ def test_an_unscored_decision_is_left_out_of_the_backtest_figures(tmp_path):
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("_at_a_terminal")
 def test_the_cli_says_when_a_run_produced_no_usable_rating(monkeypatch, tmp_path, capsys):
     """The CLI is the primary entry point; an unreadable decision must be
     visible there, not only in the log."""

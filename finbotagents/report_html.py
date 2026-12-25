@@ -238,7 +238,9 @@ tbody tr:last-child td { border-bottom: 0; }
 
 
 def _markdown() -> MarkdownIt:
-    md = MarkdownIt("commonmark", {"html": False}).enable("table").disable("image")
+    md = MarkdownIt("commonmark", {"html": False}).enable("table")
+    # Disabling the parser turns ![alt](url) into a clickable link. Drop the image token.
+    md.add_render_rule("image", lambda *args: "")
     md.add_render_rule("table_open", lambda *a: '<div class="table"><table>\n')
     md.add_render_rule("table_close", lambda *a: "</table></div>\n")
     return md

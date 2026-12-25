@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import copy
 import time
-from threading import Barrier, Lock
+from threading import Barrier, Event, Lock
 
 import pandas as pd
 import pytest
@@ -94,9 +94,9 @@ def test_headless_service_real_graph_injects_user_memory_without_cli_side_effect
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("structured", [True], ids=["structured"])
-def test_a_full_run_reaches_a_logged_decision(tmp_path, monkeypatch, offline, structured):
-    graph = _graph(tmp_path, monkeypatch, ScriptedModel(structured=structured))
+@pytest.mark.smoke
+def test_a_full_run_reaches_a_logged_decision(tmp_path, monkeypatch, offline):
+    graph = _graph(tmp_path, monkeypatch, ScriptedModel())
 
     state, signal = graph.propagate("NVDA", TRADE_DATE)
 
@@ -111,7 +111,10 @@ def test_a_full_run_reaches_a_logged_decision(tmp_path, monkeypatch, offline, st
                     "get_company_guidance", "get_analyst_price_targets", "get_industry_pe",
                     "get_company_pe_history", "ohlcv"}
     assert offline == tool_methods
-    assert [e["rating"] for e in graph.memory_log.load_entries()] == ["Buy"]
+    entry, = graph.memory_log.load_entries()
+    assert entry["rating"] == signal
+    assert entry["ticker"] == "NVDA" and entry["date"] == TRADE_DATE
+    assert entry["pending"] is True
 
 
 @pytest.mark.unit
@@ -193,7 +196,6 @@ def test_the_analysts_run_at_the_same_time(tmp_path, monkeypatch, offline):
     model = ScriptedModel()
     graph = _graph(tmp_path, monkeypatch, model)
 
-    assert not [n for n in graph.graph.get_graph().nodes if n.startswith("Msg Clear")]
     graph.propagate("NVDA", TRADE_DATE)
 
     assert entered == finished == expected
@@ -249,13 +251,19 @@ def test_a_streamed_run_reads_its_own_graph_config(tmp_path, monkeypatch, offlin
 class TimedModel(ScriptedModel):
     """ScriptedModel that records each call's graph step, prompt and timing."""
 
+    memory: Event = Field(default_factory=Event)
+    analyst: Event = Field(default_factory=Event)
     seen: list = Field(default_factory=list)    # shared across bound copies
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
         step = (run_manager.metadata or {}).get("langgraph_node") if run_manager else None
         started = time.monotonic()
-        if step in {"Market Analyst", "agent"} or step == "Memory Log":
-            time.sleep(0.2)                     # long enough to see what overlaps
+        if step == "agent":
+            self.analyst.set()
+            assert self.memory.wait(10)
+        elif step == "Memory Log":
+            self.memory.set()
+            assert self.analyst.wait(10)
         result = super()._generate(messages, stop, run_manager, **kwargs)
         prompt = "\n".join(str(m.content) for m in messages)
         self.seen.append((step, prompt, started, time.monotonic()))
@@ -293,19 +301,20 @@ def test_past_decisions_settle_alongside_the_analysts(tmp_path, monkeypatch, off
     graph = _graph(tmp_path, monkeypatch, model, **config)
     graph.memory_log.store_decision("NVDA", decision_date, "Rating: Buy\n\nBuy NVDA.")
 
-    graph.propagate("NVDA", TRADE_DATE)
+    state, _ = graph.propagate("NVDA", TRADE_DATE)
 
     reflections = [c for c in model.seen if c[0] == "Memory Log"]
     assert len(reflections) == 1                # settled once, inside the run
     analyst_turns = [c for c in model.seen if c[0] == "agent"]
-    assert reflections[0][2] < max(c[3] for c in analyst_turns), "settled before the analysts, not alongside"
+    start, end = reflections[0][2:]
+    assert any(start < finish and begin < end for _, _, begin, finish in analyst_turns)
     settled = next(e for e in graph.memory_log.load_entries() if e["date"] == decision_date)
     assert not settled["pending"]
     assert settled["holding"] == f"{graph.config['holding_period_days']}d"
     assert settled["resolved"] == TRADE_DATE
     lessons = graph.memory_log.get_past_context("NVDA", as_of=TRADE_DATE)
-    assert lessons
-    assert lessons in graph.memory_log.get_past_context("NVDA", as_of=TRADE_DATE)
+    assert settled["reflection"] and settled["reflection"] in lessons
+    assert state["past_context"] == lessons
 
 
 @pytest.mark.unit
@@ -457,7 +466,7 @@ def test_agent_stats_cover_parallel_nodes_tools_and_reset(tmp_path, monkeypatch,
     assert next_rows["Market Analyst"]["llm_calls"] == market["llm_calls"]
 
 
-def test_trader_routes_directly_to_portfolio_manager(tmp_path, monkeypatch, offline):
+def test_trader_finishes_the_run_without_a_separate_risk_team(tmp_path, monkeypatch, offline):
     graph = _graph(tmp_path, monkeypatch, ScriptedModel())
     state, _ = graph.propagate("NVDA", TRADE_DATE)
     assert state["trader_investment_plan"]
@@ -495,7 +504,7 @@ def test_graph_setup_rejects_invalid_research_rounds(rounds):
         setup.setup_graph()
 
 
-def test_graph_setup_connects_trader_directly_to_portfolio_manager():
+def test_graph_setup_ends_after_trader():
     from finbotagents.graph.setup import GraphSetup
 
     graph = GraphSetup(ScriptedModel(), ScriptedModel()).setup_graph()

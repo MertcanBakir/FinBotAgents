@@ -52,12 +52,9 @@ Verify all `analysis_backend` tables have RLS enabled and that `anon` and
 dedicated backend role must remain NOLOGIN, non-superuser and non-BYPASSRLS.
 The `analysis-reports` bucket must remain private.
 
-The canonical FinBot integration cases can be run with a full FinBot checkout:
+Run the PostgreSQL acceptance tests with the bundled migrations and local
+platform fixtures on a disposable database. See [CI](../personal/CI.md).
 
 ```sh
-FINBOT_ROOT=/absolute/path/to/FinBot python -m pytest -q -m integration tests/deployment/test_hosted_backend_postgres.py
+python -m pytest -q -m postgres tests/deployment
 ```
-
-It creates an ephemeral local database and uses the canonical FinBot migration
-chain. The bundled SQL and synthetic platform fixture support the separate migration
-acceptance tests documented in [CI](../personal/CI.md).

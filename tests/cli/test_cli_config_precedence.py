@@ -28,8 +28,7 @@ SELECTIONS = {
 
 
 def test_research_depth_sets_rounds_without_env(monkeypatch):
-    for var in ("FINBOTAGENTS_MAX_DEBATE_ROUNDS",):
-        monkeypatch.delenv(var, raising=False)
+    monkeypatch.delenv("FINBOTAGENTS_MAX_DEBATE_ROUNDS", raising=False)
     cfg = cli_run._build_run_config(SELECTIONS, checkpoint=None)
     assert cfg["max_debate_rounds"] == 5
 
@@ -41,14 +40,6 @@ def test_env_round_counts_win_over_selection(monkeypatch):
     with mock.patch.object(cli_run, "DEFAULT_CONFIG", patched):
         cfg = cli_run._build_run_config(SELECTIONS, checkpoint=None)
     assert cfg["max_debate_rounds"] == 2  # env value, not research_depth=5
-
-
-def test_partial_env_only_overrides_that_count(monkeypatch):
-    monkeypatch.setenv("FINBOTAGENTS_MAX_DEBATE_ROUNDS", "2")
-    patched = dict(cli_run.DEFAULT_CONFIG, max_debate_rounds=2)
-    with mock.patch.object(cli_run, "DEFAULT_CONFIG", patched):
-        cfg = cli_run._build_run_config(SELECTIONS, checkpoint=None)
-    assert cfg["max_debate_rounds"] == 2  # env wins
 
 
 def test_checkpoint_none_preserves_env_default():
@@ -98,7 +89,6 @@ def test_a_tier_s_thinking_setting_survives_a_main_provider_that_has_none(monkey
 
 @pytest.mark.parametrize("depth", [1, 2, 3, 5])
 def test_each_selected_depth_applies_to_research(monkeypatch, depth):
-    for var in ("FINBOTAGENTS_MAX_DEBATE_ROUNDS",):
-        monkeypatch.delenv(var, raising=False)
+    monkeypatch.delenv("FINBOTAGENTS_MAX_DEBATE_ROUNDS", raising=False)
     cfg = cli_run._build_run_config({**SELECTIONS, "research_depth": depth}, checkpoint=None)
     assert cfg["max_debate_rounds"] == depth

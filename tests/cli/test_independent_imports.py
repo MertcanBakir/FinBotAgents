@@ -53,10 +53,12 @@ for name in sys.argv[1:]:
 '''
 
 
+@pytest.mark.slow
+@pytest.mark.import_check
 @pytest.mark.parametrize('modules', [(name,) for name in MODULES] + [
     ('cli.model_selection', 'cli.prompts'), ('cli.prompts', 'cli.model_selection'),
     ('finbotagents.agents.analyst_support.market.findings', 'finbotagents.agents.analyst_support.market.evidence'),
-])
+], ids=lambda modules: "-".join(modules))
 def test_independent_imports(modules, tmp_path):
     env = os.environ.copy()
     env.update(HOME=str(tmp_path), PYTHONDONTWRITEBYTECODE='1', FINBOTAGENTS_RESULTS_DIR=str(tmp_path / 'results'),

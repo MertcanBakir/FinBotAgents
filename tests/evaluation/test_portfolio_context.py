@@ -1,11 +1,4 @@
-"""Portfolio context: what the caller holds, threaded into the decision agents.
-
-Decisions were made with no knowledge of the current book, so "add to a full
-position" and "open a new one" read alike. The context is optional and carries
-three distinct states: a position, a flat book, and no context at all. Nothing
-may present the third as the second. The research team stays blind so the bull
-and bear cases are not anchored by the caller's position.
-"""
+"""Portfolio file parsing and isolation from the analysis graph."""
 
 from __future__ import annotations
 
@@ -136,11 +129,24 @@ def test_checkpoint_signature_has_no_portfolio_dependency(tmp_path):
 
 
 @pytest.mark.unit
-def test_research_team_stays_blind_to_the_portfolio():
-    import inspect
+@pytest.mark.parametrize("side", ["bull", "bear"])
+def test_research_team_stays_blind_to_the_portfolio(side):
+    from unittest.mock import Mock
 
-    from finbotagents.agents.researchers import common
-    assert "portfolio_context" not in inspect.getsource(common)
+    from finbotagents.agents.researchers.common import create_researcher
+
+    model = Mock()
+    model.invoke.return_value.content = "Independent view"
+    state = {
+        "company_of_interest": "NVDA",
+        "investment_debate_state": {},
+        "market_report": "Market evidence",
+        "portfolio_context": "Private holding 791 shares",
+    }
+    create_researcher(model, side, "initial")(state)
+    prompt = model.invoke.call_args.args[0]
+    assert "Market evidence" in prompt
+    assert state["portfolio_context"] not in prompt
 
 
 @pytest.mark.unit

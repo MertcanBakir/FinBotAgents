@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-MINIMUM_PERCENT = 85
+MINIMUM_PERCENT = 90
 
 
 def main(path: str) -> int:
