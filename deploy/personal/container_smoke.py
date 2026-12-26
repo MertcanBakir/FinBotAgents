@@ -45,7 +45,6 @@ def main():
         env = {
             **os.environ,
             "LUCRARI_BACKEND_SETTINGS_FILE": str(settings_file),
-            "LUCRARI_DISPATCHER": "database",
         }
         command = [sys.executable, "-m", "finbotagents.service.backend.runtime"]
         for action, expected in (

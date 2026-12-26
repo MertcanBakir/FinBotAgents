@@ -39,8 +39,8 @@ FinBot instrument catalog and Supabase prerequisites:
 The backend uses private job, connection and model-catalog data. The catalog
 contains model IDs, display names and a refresh timestamp, not session credentials.
 
-The API commits a reservation and returns 202. `DatabaseDispatcher` deliberately
-does not spawn a process: `serve-worker` discovers committed reservations and
+The API commits a reservation and returns 202. The independent
+`serve-worker` process discovers committed reservations and
 claims them atomically. One active reservation/running job is allowed globally
 in personal mode; a different concurrent request gets `CAPACITY_FULL` (429),
 not an implicit queue. An identical idempotency key replays the original result.

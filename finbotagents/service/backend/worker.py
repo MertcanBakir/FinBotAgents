@@ -202,28 +202,6 @@ def run_child(repository, job_id: UUID, token: UUID, output: Path):
         raise AnalysisServiceError(code) from None
 
 
-class LocalProcessDispatcher:
-    """Development dispatcher. AWS will implement the same start(job_id) port.
-
-    Explicit opt-in only. Not suitable as a Lambda subprocess launcher.
-    """
-
-    def start(self, analysis_id):
-        subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "finbotagents.service.backend.runtime",
-                "worker",
-                str(analysis_id),
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-
-
 def _stop(process):
     if process.poll() is None:
         os.killpg(process.pid, signal.SIGTERM)

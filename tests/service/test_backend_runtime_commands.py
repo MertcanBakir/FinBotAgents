@@ -74,20 +74,6 @@ def test_session_does_not_construct_repository(runtime_context, monkeypatch, cap
     assert json.loads(capsys.readouterr().out) == {"action": "status"}
 
 
-def test_worker_runs_the_supplied_job_and_restores_signal_handlers(runtime_context, monkeypatch):
-    job = uuid4()
-    seen = []
-    monkeypatch.setattr(worker, "Worker", lambda *args: SimpleNamespace(run=seen.append))
-    assert runtime.main(["worker", str(job)]) == 0
-    assert seen == [job]
-
-
-def test_personal_worker_rejects_direct_dispatch(runtime_context, capsys):
-    runtime_context[0].personal_chatgpt_enabled = True
-    assert runtime.main(["worker", str(uuid4())]) == 1
-    assert json.loads(capsys.readouterr().out)["error"]["code"] == "PERSONAL_DATABASE_DISPATCH_REQUIRED"
-
-
 def test_child_receives_validated_identifiers_and_path(runtime_context, monkeypatch, tmp_path):
     seen = []
     monkeypatch.setattr(worker, "run_child", lambda *args: seen.append(args))
@@ -146,22 +132,12 @@ def test_settings_error_does_not_expose_contents(monkeypatch):
     assert "private" not in str(exc.value)
 
 
-@pytest.mark.parametrize("dispatcher", [None, "invalid"])
-def test_application_requires_known_dispatcher(monkeypatch, dispatcher):
+def test_application_starts_with_backend_settings(monkeypatch):
+    from fastapi.testclient import TestClient
+
     monkeypatch.setattr(runtime, "settings_from_env", backend_settings)
-    if dispatcher is None:
-        monkeypatch.delenv("LUCRARI_DISPATCHER", raising=False)
-    else:
-        monkeypatch.setenv("LUCRARI_DISPATCHER", dispatcher)
-    with pytest.raises(AnalysisServiceError, match="DISPATCHER_NOT_CONFIGURED"):
-        runtime.application()
-
-
-def test_application_rejects_local_dispatch_for_personal_chatgpt(monkeypatch):
-    monkeypatch.setattr(runtime, "settings_from_env", lambda: SimpleNamespace(personal_chatgpt_enabled=True))
-    monkeypatch.setenv("LUCRARI_DISPATCHER", "local-process")
-    with pytest.raises(AnalysisServiceError, match="PERSONAL_DATABASE_DISPATCH_REQUIRED"):
-        runtime.application()
+    with TestClient(runtime.application()) as client:
+        assert client.get("/healthz").status_code == 200
 
 
 def settings_json():

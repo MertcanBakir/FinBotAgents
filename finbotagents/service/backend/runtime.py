@@ -44,20 +44,8 @@ def application():
     from .api import create_app
     from .providers import ProviderProbe
     from .security import SecretVault, SupabaseAuthenticator
-    from .worker import LocalProcessDispatcher
 
     settings = settings_from_env()
-    dispatch_mode = os.environ.get("LUCRARI_DISPATCHER")
-    if dispatch_mode not in {"local-process", "database"}:
-        raise AnalysisServiceError("DISPATCHER_NOT_CONFIGURED")
-    if dispatch_mode == "database":
-        from .personal import DatabaseDispatcher
-
-        dispatcher = DatabaseDispatcher()
-    else:
-        if settings.personal_chatgpt_enabled:
-            raise AnalysisServiceError("PERSONAL_DATABASE_DISPATCH_REQUIRED")
-        dispatcher = LocalProcessDispatcher()
     client = httpx.Client(timeout=15, trust_env=False)
     app = create_app(
         repository=Repository(settings),
@@ -65,7 +53,6 @@ def application():
         vault=SecretVault(settings),
         probe=ProviderProbe(client),
         storage=ReportStorage(settings, client),
-        dispatcher=dispatcher,
     )
 
     @asynccontextmanager
@@ -149,7 +136,6 @@ def main(argv=None):
     parser.add_argument(
         "command",
         choices=[
-            "worker",
             "child",
             "reap",
             "evaluate",
@@ -185,25 +171,7 @@ def main(argv=None):
         if args.command in {"serve-worker", "maintain"}:
             return serve(repo, maintenance=args.command == "maintain")
         with httpx.Client(timeout=15, trust_env=False) as client:
-            if args.command == "worker":
-                if settings.personal_chatgpt_enabled:
-                    raise AnalysisServiceError("PERSONAL_DATABASE_DISPATCH_REQUIRED")
-                import signal
-
-                from .worker import Worker
-
-                def interrupted(_signum, _frame):
-                    raise AnalysisServiceError("WORKER_INTERRUPTED")
-
-                previous = {
-                    s: signal.signal(s, interrupted) for s in (signal.SIGTERM, signal.SIGINT)
-                }
-                try:
-                    Worker(repo, ReportStorage(repo.settings, client)).run(UUID(args.arguments[0]))
-                finally:
-                    for signum, handler in previous.items():
-                        signal.signal(signum, handler)
-            elif args.command == "child":
+            if args.command == "child":
                 from .worker import run_child
 
                 run_child(

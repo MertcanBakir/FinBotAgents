@@ -119,13 +119,6 @@ def manage_session(settings, action: str, source: Path | None = None):
     raise AnalysisServiceError("INVALID_SESSION_ACTION")
 
 
-class DatabaseDispatcher:
-    """Reservation commit IS dispatch. The independent worker discovers it."""
-
-    def start(self, analysis_id):
-        return None
-
-
 @contextmanager
 def execution_guard(settings):
     """A surviving child keeps the host execution lock even if its parent dies."""

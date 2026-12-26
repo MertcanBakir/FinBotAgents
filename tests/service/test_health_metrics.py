@@ -89,7 +89,7 @@ def test_health_keeps_public_contract_and_restricts_details_to_owner():
     auth.authenticate.return_value = owner
     monitor.snapshot.return_value = {'scope': 'host', 'status': 'ok'}
     app = create_app(repository=repo, authenticator=auth, vault=Mock(), probe=Mock(),
-                     storage=Mock(), dispatcher=Mock(), resource_monitor=monitor)
+                     storage=Mock(), resource_monitor=monitor)
     with TestClient(app) as client:
         public = client.get('/healthz')
         assert public.json() == {'status': 'ok'}

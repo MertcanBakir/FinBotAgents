@@ -13,9 +13,8 @@ not assert the state of any particular live environment.
 2. A validated analysis request and UUID idempotency key enter the repository's
    transactional admission path. Model bindings, instrument support, user
    limits and global capacity are checked before a job is reserved.
-3. A dispatcher starts the work or makes the reservation available to the
-   persistent database worker. The worker claims a lease and supervises an
-   isolated child process. Heartbeats, deadlines and lease fencing prevent a
+3. The persistent worker polls for committed reservations, claims a lease
+   and supervises an isolated child process. Heartbeats, deadlines and lease fencing prevent a
    stale worker from publishing a result.
 4. A finished report is stored privately with integrity metadata and linked to
    the user's job. The API exposes owner-scoped status and report retrieval.
@@ -86,7 +85,7 @@ single-device access, live eligibility, statistics and external evaluation contr
 Use protected server settings for database access, Supabase access, encryption
 keys, allowed models and runtime limits. `LUCRARI_BACKEND_SETTINGS_FILE` can
 point to a private absolute settings file; environment configuration is also
-supported by the runtime. The dispatcher must be configured. The personal Compose
+supported by the runtime. Run `serve-worker` alongside the API. The personal Compose
 setup runs API, worker, maintenance and an HTTPS edge as separate services.
 
 Keep secrets out of source control, image layers, public logs and client payloads.

@@ -16,7 +16,6 @@ from pydantic import ValidationError
 from finbotagents.service.backend.api import create_app
 from finbotagents.service.backend.contracts import StartAnalysis
 from finbotagents.service.backend.personal import (
-    DatabaseDispatcher,
     configure_auth,
     execution_guard,
     manage_session,
@@ -177,7 +176,6 @@ def test_personal_catalog_is_only_visible_to_owner(tmp_path):
         vault=MagicMock(),
         probe=MagicMock(),
         storage=MagicMock(),
-        dispatcher=DatabaseDispatcher(),
     )
     with TestClient(app) as client:
         result = client.get("/v1/providers", headers={"Authorization": "Bearer token"})

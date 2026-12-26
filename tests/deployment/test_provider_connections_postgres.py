@@ -74,12 +74,12 @@ def test_cross_provider_reservation_is_atomic_and_snapshot_is_fixed(db):
     assert all("secret_ciphertext" not in item for item in db.repo.connections(db.a))
 
 
-def test_same_provider_can_use_same_or_distinct_connections(db):
-    row, _ = reserve(db, b="D")
-    assert len(db.repo.execution_bindings(db.a, row["id"])) == 2
-    db.repo.dispatch_failed(db.a, row["id"])
-    row, _ = reserve(db, b="A")
-    assert {b["id"] for b in db.repo.execution_bindings(db.a, row["id"])} == {db.keys["A"]}
+@pytest.mark.parametrize("other", ["D", "A"])
+def test_same_provider_can_use_same_or_distinct_connections(db, other):
+    row, _ = reserve(db, b=other)
+    bindings = db.repo.execution_bindings(db.a, row["id"])
+    assert len(bindings) == 2
+    assert {binding["id"] for binding in bindings} == {db.keys["A"], db.keys[other]}
 
 
 def test_foreign_or_revoked_connection_cannot_create_any_job(db):

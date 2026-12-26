@@ -134,7 +134,7 @@ def test_owner_limits_and_connections(db):
     assert db.repo.connection(OWNER, JOB) == ROW
     db.conn.execute.return_value.fetchall.return_value = [ROW]
     assert db.repo.connections(OWNER) == [ROW]
-    for method in (db.repo.mark_verified, db.repo.revoke_connection, db.repo.dispatch_failed):
+    for method in (db.repo.mark_verified, db.repo.revoke_connection):
         method(OWNER, JOB)
         assert db.conn.execute.call_args.args[1] == (OWNER, JOB)
 

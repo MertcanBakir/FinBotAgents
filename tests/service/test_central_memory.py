@@ -57,7 +57,6 @@ def test_device_api(monkeypatch):
         vault=None,
         probe=None,
         storage=None,
-        dispatcher=None,
     )
     monkeypatch.setattr(memory_api, "read_context", lambda *a, **k: Context())
     save = MagicMock(return_value=True)
