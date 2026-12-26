@@ -1,5 +1,3 @@
-> CI tests the [schema transition](../transitions/README.md) in disposable databases.
-
 # FinBotAgents CI
 
 `.github/workflows/ci.yml` runs for pull requests, pushes to `main` and version
@@ -81,10 +79,11 @@ GitHub uses the native `ubuntu-24.04-arm` runner.
 ## Database integration tests
 
 The default Python matrix excludes integration tests. The PostgreSQL 17 CI job
-runs the migration, provider connection and hosted backend suites. Hosted tests
-use the versioned FinBotAgents migration copies and schema transition with a
-minimal synthetic Auth, Storage and instrument schema. This exercises the real
-backend SQL using only the files in this repository. CI supplies a disposable
+runs the migration, provider connection and hosted backend suites. Tests load
+[the backend fixture](../../tests/support/backend_schema.sql) into a fresh
+database with synthetic Auth, Storage and instrument tables. The migration
+tests seed historical metadata separately to exercise the production runner.
+Update the fixture when FinBot changes the backend contract. CI supplies a disposable
 PostgreSQL service; a local run starts a loopback server using PostgreSQL binaries
 from `TEST_PG_BIN` or the local installation.
 

@@ -9,30 +9,10 @@ import psycopg
 import pytest
 
 from deploy.personal import migrate
-from tests.support import postgres_fixtures
 from tests.support.migration_helpers import SOURCE, add_file, bundle
-from tests.support.postgres_fixtures import (
-    bootstrap_platform as bootstrap_platform,
-    cluster as cluster,
-    disposable_database as disposable_database,
-)
+from tests.support.postgres_fixtures import cluster as cluster, database as database
 
 pytestmark = [pytest.mark.integration, pytest.mark.postgres]
-
-
-@pytest.fixture
-def baseline_database(cluster):
-    yield from postgres_fixtures.database.__wrapped__(cluster)
-
-
-@pytest.fixture
-def database(baseline_database):
-    conn, _ = baseline_database
-    for filename in ("20261102000000_multi_user_provider_connections.sql",
-                     "20261219000000_central_memory.sql"):
-        conn.execute((SOURCE.parent / "transitions" / filename).read_text(), prepare=False)
-    conn.execute("DROP TABLE analysis_backend.schema_revision")
-    return baseline_database
 
 
 def test_historical_baseline_is_checked_read_only_and_adopted_once(database):
@@ -145,8 +125,9 @@ def test_consolidated_baseline_requires_legacy_ledger_and_live_columns(database)
         migrate.run(conn, files)
 
 
-def test_legacy_connections_block_check(baseline_database):
-    conn, _ = baseline_database
+def test_missing_connection_name_blocks_check(database):
+    conn, _ = database
+    conn.execute("ALTER TABLE analysis_backend.connections RENAME COLUMN name TO missing_name")
     with pytest.raises(psycopg.errors.UndefinedColumn):
         migrate.run(conn, migrate.load(SOURCE))
 

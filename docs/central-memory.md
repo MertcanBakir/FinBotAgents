@@ -9,22 +9,14 @@ analyses skip both memory operations. Mobile jobs and private reports still work
 Backtests keep their own local log. Existing Markdown logs stay on disk and
 are never imported. The standalone SQLite adapter remains local.
 
-## Rollout
+## Database prerequisites
 
-1. Verify the target already has backend schema revision 2. Back up the database,
-   stop new admissions and let active jobs drain. Stop old workers and maintenance.
-2. Run only [the central memory transition](../deploy/transitions/20261219000000_central_memory.sql)
-   once through an administrative SQL session with stop-on-error enabled. It locks
-   jobs and memory during the transaction. It preserves previous rows as
-   `LEGACY` and replaces the mandatory job relationship with an owner-bound
-   nullable job reference. Do not rerun the earlier provider reset.
-3. Run the deployment migration check, deploy the updated backend and restart
-   workers. The additive migration runner checks the required columns and does
-   not execute this manual transition. Verify historical jobs return
-   `memory_saved=false` and live jobs have a matching stats row.
-4. Configure the CLI only on the designated computer. A database rollback after
-   the transition needs a coordinated restore or forward repair. An old worker
-   cannot populate the new fields.
+Use the FinBot repository's Supabase migration chain to provision provider
+bindings and central memory. The hosted deployment [checks the required
+columns](../deploy/personal/MIGRATIONS.md#backend-compatibility) before
+restarting services. Existing historical records keep their `LEGACY` status.
+Verify that historical jobs return `memory_saved=false` and live jobs have a
+matching stats row.
 
 ## One computer
 

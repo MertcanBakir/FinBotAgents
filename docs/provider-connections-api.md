@@ -1,4 +1,4 @@
-# Provider connections API — backend schema v2
+# Provider connections API
 
 Backend contract for clients that manage provider connections and submit analyses.
 

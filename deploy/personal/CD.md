@@ -1,8 +1,3 @@
-> The image checks [provider bindings](../transitions/README.md) and
-> [central memory](../../docs/central-memory.md) directly. Install the new
-> versioned host helper before merging the first image without a schema label.
-> Keep the previous helper and database marker during rollout.
-
 # Personal EC2 continuous delivery
 
 CD publishes the exact Linux ARM64 production image that CI smoke-tested. It
