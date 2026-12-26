@@ -57,7 +57,7 @@ are protected. Locally tagged images, known ECR release tags, and unrelated imag
 are excluded. The helper removes only eligible digest references with no force.
 ECR retention is managed independently.
 
-Run the versioned helper with `--retention-preview` through an administrator SSM
+Run the helper with `--retention-preview` through an administrator SSM
 session before merging a helper update. The preview takes the deployment lock and
 lists candidates without deleting them. Deploy results include `image_retention`.
 Inventory and removal failures are reported there after deployment readiness,
@@ -67,12 +67,21 @@ so a cleanup warning does not roll back the application.
 
 The helper is root-owned at
 `/usr/local/libexec/finbot-tradingagents/deploy.py`, with configuration at
-`/etc/finbot-tradingagents/cd-config.json`. It supports the host's Python 3.9
-without installing Python packages. The SSM document checks the helper's SHA-256
-against the version in the workflow checkout before running it. Updating helper
-code therefore requires a reviewed, versioned host installation as well as merging the code.
-The SSM document selects `versions/<SHA256>.py` and verifies its hash, with a
-hash-checked fallback to the original helper for older CD runs.
+`/etc/finbot-tradingagents/cd-config.json`. On Amazon Linux 2023, install
+Python 3.13 alongside the system Python with `sudo dnf install -y python3.13`.
+Keep `/usr/bin/python3` unchanged. Both the SSM document and the provider
+service use `/usr/bin/python3.13` directly and require only the standard library.
+Before switching the default SSM document version, run the helper
+with `/usr/bin/python3.13` and `--retention-preview`. Reload systemd after
+updating the provider unit and keep its timer disabled.
+
+SSM runs only `/usr/local/libexec/finbot-tradingagents/deploy.py`. It rejects
+a missing file, a symbolic link or a SHA-256 mismatch with the workflow's
+`deploy/personal/deploy_host.py`. When changing that script, wait for active
+deployments to finish, stage the reviewed file as root on the same filesystem,
+verify its checksum, then atomically rename it to `deploy.py` before merging.
+Keep `sync_data_providers.py` beside it. To rerun an older release with a
+different helper, restore its matching file from Git first.
 
 Host configuration supplies the deployment directory, private backup directory,
 HTTPS health URL and timeout. Store the actual host-specific values in the
@@ -82,7 +91,7 @@ The helper:
 
 - Validates the incoming digest and source commit, existing immutable image,
   private `.env` permissions, Compose configuration and database access.
-- Requires the running API/worker/maintenance images to agree with `.env`; it
+- Requires the running API and worker images to agree with `.env`; it
   refuses to silently overwrite an inconsistent host configuration.
 - Pulls the new image using the instance role and temporary Docker login storage.
   Verifies ARM64 architecture and the baked source revision before changing `.env`.
@@ -91,11 +100,11 @@ The helper:
   A migration failure stops before any container restart or image change.
 - Reads the current data provider settings from AWS Parameter Store using the
   EC2 role and checks that Compose routes them only to the worker.
-- Requires the existing containers and the three backend Compose entrypoints to
+- Requires the existing containers and the backend Compose entrypoints to
   use the FinBotAgents package. It aborts before mutation on an unexpected layout.
 - Preserves ownership/permissions and atomically updates `LUCRARI_IMAGE` and
   the configured data provider settings in the private host `.env`.
-- Recreates only `api`, `worker`, `maintenance` with `--no-deps --no-build`.
+- Recreates only `api` and `worker` with `--no-deps --no-build`.
   It does not replace other Compose settings, the Caddyfile, Caddy container or
   volumes, CA mount, settings or ChatGPT session.
 - Requires two consecutive checks with correct running images, verified HTTPS
@@ -106,11 +115,19 @@ The helper:
   changed.
 - On failed rollout, restores Compose and `.env` and verifies the previous
   services. The deployment remains failed even if recovery succeeds.
-- For a manual breaking database change, disable normal CD and keep maintenance
-  enabled. From an administrator session run the reviewed versioned helper with
+- For a manual breaking database change, disable normal CD and keep traffic
+  paused. From an administrator session run the reviewed helper with
   `--digest <digest> --commit <sha> --no-rollback` for the first new image.
   The ordinary SSM document does not pass this flag. On failure the helper
   retains the recovery journal and backups. Recover forward before resuming CD.
+
+During the first upgrade from the three-service backend, the helper removes
+the old `maintenance` service and `LUCRARI_DISPATCHER` setting from Compose.
+It checks the rendered configuration for unrelated changes. The existing
+maintenance container stays running until the new API and worker pass readiness
+checks. Only then does the helper remove that container by ID. Automatic
+rollback restores the original Compose file and its services. To manually
+return to a pre-upgrade release, restore its Compose file and helper together.
 
 The helper saves private backups of both files and records a pending deployment
 before modifying either. If the process is interrupted or rollback fails, a

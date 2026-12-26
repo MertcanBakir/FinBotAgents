@@ -62,7 +62,7 @@ and API throttling path.
 - CPU warning/critical thresholds are 90%/98%; memory thresholds are 85%/95%.
   Aggregate resource status prioritizes critical, warning, unknown, then ok.
 - Top-level `status: ok` means the API answered. Resource warnings do not change
-  the public liveness contract. This endpoint does not verify worker/maintenance
+  the public liveness contract. This endpoint does not verify worker or reaper
   activity, database health, ChatGPT sessions, model availability, disk health,
   EC2 CPU credits or AWS instance/system status checks.
 

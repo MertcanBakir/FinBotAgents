@@ -1,4 +1,4 @@
-# FinBotAgents — v1.3.3
+# FinBotAgents — v1.3.4
 
 ![FinBotAgents](assets/finbotagents.png)
 
@@ -126,8 +126,8 @@ as a compatibility alias. `prompt_chars` includes the full prompt text.
 
 The authenticated API validates requests, reserves jobs in PostgreSQL and
 provides owner-scoped status and report retrieval. Workers run analyses and store
-reports in private object storage; a maintenance service handles expired jobs and
-eligible decision evaluations. The current hosted admission path accepts active
+reports in private object storage. The API marks expired jobs as timed out.
+A separate evaluator scores eligible decisions. The current hosted admission path accepts active
 NASDAQ-100 stocks in the configured instrument catalog and permits one globally
 active analysis at a time. The local CLI has broader symbol support.
 

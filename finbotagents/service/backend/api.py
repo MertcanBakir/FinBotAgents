@@ -1,6 +1,6 @@
 """Short-lived HTTP control plane; no graph or model execution in API handlers."""
 
-from typing import Annotated, Protocol
+from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Header, Query, Request
@@ -12,10 +12,6 @@ from ..errors import AnalysisServiceError
 from .contracts import ConnectionInput, StartAnalysis
 from .health import ResourceMonitor
 from .repository import PUBLIC_JOB_COLUMNS
-
-
-class Dispatcher(Protocol):
-    def start(self, analysis_id: UUID) -> None: ...
 
 
 def public_job(row):
@@ -30,7 +26,7 @@ def public_job(row):
     }
 
 
-def create_app(*, repository, authenticator, vault, probe, storage, dispatcher: Dispatcher, resource_monitor=None):
+def create_app(*, repository, authenticator, vault, probe, storage, resource_monitor=None):
     app = FastAPI(title="Lucrari Analysis API", version="1", docs_url=None, redoc_url=None)
     bearer = HTTPBearer(auto_error=False)
     from .memory_api import register
@@ -213,12 +209,6 @@ def create_app(*, repository, authenticator, vault, probe, storage, dispatcher: 
         if payload.auth_type == "personal_chatgpt":
             repository.settings.require_personal_owner(user_id)
         row, created = repository.reserve(user_id, idempotency_key, payload)
-        if created:
-            try:
-                dispatcher.start(row["id"])
-            except Exception:
-                repository.dispatch_failed(user_id, row["id"])
-                raise AnalysisServiceError("DISPATCH_FAILED", retryable=True) from None
         return {**public_job(row), "replayed": not created}
 
     @app.get("/v1/analyses")

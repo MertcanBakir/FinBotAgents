@@ -216,13 +216,6 @@ class Repository:
             ).fetchone()
         return row["id"] if row else None
 
-    def dispatch_failed(self, user_id, job_id):
-        with self.transaction() as conn:
-            conn.execute(
-                "UPDATE analysis_backend.jobs SET status='failed',stage='finished',finished_at=clock_timestamp(),error_code='DISPATCH_FAILED' WHERE user_id=%s AND id=%s AND status='reserved'",
-                (user_id, job_id),
-            )
-
     def job(self, user_id, job_id):
         with self.transaction() as conn:
             row = conn.execute(

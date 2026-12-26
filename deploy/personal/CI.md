@@ -9,7 +9,7 @@ separate [opt-in CD pipeline](CD.md); CI itself never requests AWS credentials.
 ## Checks
 
 - **tests**: the non-integration suite with `dev,backend` dependencies on Python
-  3.11–3.14, plus a Python 3.12 run in the America/New_York time zone.
+  3.13 and 3.14 in UTC, plus a Python 3.13 run in the America/New_York time zone.
 - **imports**: two pytest-xdist workers run fresh-process imports separately. Python 3.13 also exercises the real loopback callback.
 - **clean-install smoke**: builds the wheel, installs it in a fresh environment
   without extras, then checks dependencies, imports, and `finbotagents --help`

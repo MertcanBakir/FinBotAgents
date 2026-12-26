@@ -1,4 +1,4 @@
-"""Root-owned EC2 deploy helper. Changes only the three backend services.
+"""Root-owned EC2 deploy helper. Manages the personal backend services.
 
 Install under /usr/local/libexec/finbot-tradingagents; configuration lives in /etc.
 Never print subprocess output: it can include runtime configuration or credentials.
@@ -14,13 +14,12 @@ import re
 import signal
 import stat
 import subprocess
-import sys
 import tempfile
 import time
 import urllib.request
 from pathlib import Path
 
-SERVICES = ("api", "worker", "maintenance")
+SERVICES = ("api", "worker")
 REPOSITORY = "500888846202.dkr.ecr.eu-west-1.amazonaws.com/lucrari/tradingagents-personal"
 PROBE = """
 import json
@@ -46,22 +45,37 @@ class DeploymentError(RuntimeError):
 def transition_compose(text):
     """Validate the expected FinBotAgents runtime layout."""
     module = "finbotagents.service.backend.runtime"
-    if text.count(module) == 3 and text.count(module + ":application") == 1:
+    # Only remove the retired service. Verify the rendered diff before rollout.
+    text = re.sub(r"(?m)^  maintenance:\n(?:    [^\n]*\n)+", "", text, count=1)
+    text = text.replace("      LUCRARI_DISPATCHER: database\n", "")
+    if text.count(module) == 2 and text.count(module + ":application") == 1:
         return text
     raise DeploymentError("Unexpected Compose runtime layout; manual review required")
 
 
 def expected_compose_transition(config):
-    """Verify that the three backend services use the FinBotAgents runtime."""
+    """Allow only the retired service and its obsolete API setting to disappear."""
     module = "finbotagents.service.backend.runtime"
     try:
-        for service, suffix in (("api", ":application"), ("worker", ""), ("maintenance", "")):
+        services = dict(config["services"])
+        retired = services.pop("maintenance", None)
+        if retired is not None and (
+            retired["entrypoint"] != ["python", "-m", module] or retired["command"] != ["maintain"]
+        ):
+            raise ValueError
+        api = services["api"]
+        if "LUCRARI_DISPATCHER" in api.get("environment", {}):
+            env = dict(api["environment"])
+            if env.pop("LUCRARI_DISPATCHER") != "database":
+                raise ValueError
+            services["api"] = {**api, "environment": env}
+        for service, suffix in (("api", ":application"), ("worker", "")):
             entrypoint = config["services"][service]["entrypoint"]
             if not isinstance(entrypoint, list) or entrypoint.count(module + suffix) != 1:
                 raise ValueError
     except (KeyError, TypeError, ValueError):
         raise DeploymentError("Unexpected Compose service entrypoints; manual review required") from None
-    return config
+    return {**config, "services": services}
 
 
 def image_setting(text):
@@ -327,6 +341,9 @@ class Deployment:
         if (updated_compose == original_compose) != (compose_config == expected_config):
             raise DeploymentError("Compose source and effective configuration disagree")
         edge = self.container("edge")["Id"]
+        retired = self.container("maintenance") if "maintenance" in compose_config["services"] else None
+        if retired and retired["Config"]["Image"] != previous:
+            raise DeploymentError("Unexpected maintenance image")
         for service in SERVICES:
             if self.container(service)["Config"]["Image"] != previous:
                 raise DeploymentError("Running containers and environment file disagree")
@@ -390,14 +407,18 @@ class Deployment:
             if not self.providers_match(provider_values):
                 raise DeploymentError("Worker did not receive the current provider settings")
             self.verify(image, edge, before["clock"])
+            if retired:
+                # Leave the old reaper running until both replacement services are ready.
+                self.run(["docker", "rm", "-f", retired["Id"]])
         except Exception:
             if no_rollback:
-                raise DeploymentError("Deployment failed; automatic rollback disabled; keep maintenance enabled and recover forward") from None
+                raise DeploymentError("Deployment failed; automatic rollback disabled; keep traffic paused and recover forward") from None
             try:
                 if compose_path.read_text() != original_compose:
                     atomic_env(compose_path, original_compose)
                 atomic_env(self.env_path, previous_text)
-                self.run([*self.compose, "up", "--detach", "--no-deps", "--no-build", "--force-recreate", *SERVICES])
+                rollback = (*SERVICES, "maintenance") if retired else SERVICES
+                self.run([*self.compose, "up", "--detach", "--no-deps", "--no-build", "--force-recreate", *rollback])
                 self.verify(previous, edge, 0)
             except Exception:
                 raise DeploymentError("Deployment and rollback failed; private backup retained") from None
@@ -446,9 +467,6 @@ def main():
         with tempfile.TemporaryDirectory(prefix="finbot-ecr-") as credentials:
             providers = None
             if not args.retention_preview:
-                # SSM runs the digest-pinned helper under versions/. The
-                # provider module is installed beside the original helper.
-                sys.path.insert(0, "/usr/local/libexec/finbot-tradingagents")
                 try:
                     import sync_data_providers as providers
                 except ImportError:

@@ -82,7 +82,6 @@ def test_nonowner_sees_api_providers_but_never_owner_session_catalog(tmp_path):
         vault=MagicMock(),
         probe=MagicMock(),
         storage=MagicMock(),
-        dispatcher=MagicMock(),
     )
     with TestClient(app) as client:
         result = client.get("/v1/providers", headers={"Authorization": "Bearer test"})
@@ -94,7 +93,7 @@ def test_nonowner_sees_api_providers_but_never_owner_session_catalog(tmp_path):
         body.update(
             auth_type="personal_chatgpt", quick_model="session-model", deep_model="session-model"
         )
-        # Defense-in-depth must reject before repository mocks/DB dispatch.
+        # Defense-in-depth must reject before database access.
         result = client.post(
             "/v1/analyses",
             headers={"Authorization": "Bearer test", "Idempotency-Key": str(uuid4())},

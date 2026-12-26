@@ -38,7 +38,7 @@ When enabled, graph checkpoints persist execution state for compatible resumes. 
 
 ## Hosted jobs
 
-The API authenticates and validates requests before reservation. The backend repository manages admission, owner-scoped records and job state using explicit transactions. Workers claim jobs with leases, send heartbeats, execute analysis and finish the job with report references. Lease ownership and expiry protect against a stale worker completing another worker's claim. Maintenance handles eligible expired jobs and decision evaluation. See [hosted backend](hosted-backend.md) and [personal backend](personal-backend.md) for configuration and operational limits.
+The API authenticates and validates requests before reservation. The backend repository manages admission, owner-scoped records and job state using explicit transactions. Workers claim jobs with leases, send heartbeats, execute analysis and finish the job with report references. Lease ownership and expiry protect against a stale worker completing another worker's claim. The API expires abandoned jobs independently of the worker. A separate evaluator scores decisions. See [hosted backend](hosted-backend.md) and [personal backend](personal-backend.md) for configuration and operational limits.
 
 Analyst-to-manager field contracts live in each analyst support package's `presentation.py`. They classify allowed and excluded fields, dynamic metric names and unavailable paths; shared formatting is in `analyst_support/research_formatting.py`. Unknown fields remain filtered at runtime. See [analyst architecture](analyst-architecture.md) for the process for adding metrics and contract coverage tests.
 

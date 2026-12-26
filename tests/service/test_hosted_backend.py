@@ -34,7 +34,7 @@ def test_backend_settings_reject_removed_allowed_user_ids():
 
 @pytest.fixture
 def http_api():
-    repo, auth, vault, probe, storage, dispatcher = (MagicMock() for _ in range(6))
+    repo, auth, vault, probe, storage = (MagicMock() for _ in range(5))
     user, job_id = uuid4(), uuid4()
     repo.settings = settings()
     auth.authenticate.return_value = user
@@ -56,7 +56,6 @@ def http_api():
         vault=vault,
         probe=probe,
         storage=storage,
-        dispatcher=dispatcher,
     )
     with TestClient(app, raise_server_exceptions=False) as client:
         yield SimpleNamespace(
@@ -66,7 +65,6 @@ def http_api():
             vault=vault,
             probe=probe,
             storage=storage,
-            dispatcher=dispatcher,
             user=user,
             row=row,
             app=app,
@@ -101,17 +99,18 @@ def test_start_uses_only_authenticated_owner_and_safe_contract(http_api):
     assert a.repo.reserve.call_args.args[0] == a.user
     assert "user_id" not in result.json()
     assert "connection_id" not in result.json()
-    a.dispatcher.start.assert_called_once_with(a.row["id"])
+    assert result.json()["id"] == str(a.row["id"])
+    assert result.json()["replayed"] is False
     assert result.headers["cache-control"] == "no-store"
     assert "requestBody" in a.app.openapi()["paths"]["/v1/analyses"]["post"]
 
 
-def test_idempotent_replay_never_dispatches_twice(http_api):
+def test_idempotent_replay_returns_existing_job(http_api):
     a = http_api
     a.repo.reserve.return_value = (a.row, False)
     response = a.client.post("/v1/analyses", headers=headers(), json=start_body())
     assert response.json()["replayed"] is True
-    a.dispatcher.start.assert_not_called()
+    assert response.json()["id"] == str(a.row["id"])
 
 
 @pytest.mark.parametrize(
@@ -122,16 +121,14 @@ def test_admission_errors_do_not_launch(http_api, code, status):
     a = http_api
     a.repo.reserve.side_effect = AnalysisServiceError(code)
     assert a.client.post("/v1/analyses", headers=headers(), json=start_body()).status_code == status
-    a.dispatcher.start.assert_not_called()
 
 
-def test_dispatch_failure_is_recorded_without_secret(http_api):
+def test_reservation_failure_does_not_expose_secret(http_api):
     a = http_api
-    a.dispatcher.start.side_effect = RuntimeError("server-password-SECRET")
+    a.repo.reserve.side_effect = RuntimeError("server-password-SECRET")
     response = a.client.post("/v1/analyses", headers=headers(), json=start_body())
     assert response.status_code == 503
     assert "SECRET" not in response.text
-    a.repo.dispatch_failed.assert_called_once_with(a.user, a.row["id"])
 
 
 def test_connection_stores_ciphertext_never_returns_secret(http_api):

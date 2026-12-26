@@ -13,10 +13,10 @@
       "timeoutSeconds": "900",
       "runCommand": [
         "set -eu",
-        "helper=/usr/local/libexec/finbot-tradingagents/versions/{{ ScriptSha256 }}.py",
-        "if [ ! -f \"$helper\" ]; then helper=/usr/local/libexec/finbot-tradingagents/deploy.py; fi",
+        "helper=/usr/local/libexec/finbot-tradingagents/deploy.py",
+        "test -f \"$helper\" && test ! -L \"$helper\" || exit 1",
         "test \"$(sha256sum \"$helper\" | cut -d ' ' -f 1)\" = '{{ ScriptSha256 }}'",
-        "exec python3 \"$helper\" --digest '{{ ImageDigest }}' --commit '{{ CommitSha }}'"
+        "exec /usr/bin/python3.13 \"$helper\" --digest '{{ ImageDigest }}' --commit '{{ CommitSha }}'"
       ]
     }
   }]

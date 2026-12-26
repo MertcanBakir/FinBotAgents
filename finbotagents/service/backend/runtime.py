@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import logging
 import os
@@ -37,6 +38,23 @@ def settings_from_env():
         raise AnalysisServiceError("BACKEND_CONFIGURATION_INVALID") from None
 
 
+REAP_INTERVAL_SECONDS = 30
+
+
+async def reap_expired_jobs(repository, stop):
+    """Keep blocking database work off the API event loop, one sweep at a time."""
+    while not stop.is_set():
+        try:
+            await asyncio.to_thread(repository.reap)
+        except Exception:
+            # Exception text may contain database credentials.
+            print(json.dumps({"event": "reaper_error"}), flush=True)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=REAP_INTERVAL_SECONDS)
+        except TimeoutError:
+            continue
+
+
 def application():
     """uvicorn finbotagents.service.backend.runtime:application --factory"""
     from contextlib import asynccontextmanager
@@ -44,42 +62,34 @@ def application():
     from .api import create_app
     from .providers import ProviderProbe
     from .security import SecretVault, SupabaseAuthenticator
-    from .worker import LocalProcessDispatcher
 
     settings = settings_from_env()
-    dispatch_mode = os.environ.get("LUCRARI_DISPATCHER")
-    if dispatch_mode not in {"local-process", "database"}:
-        raise AnalysisServiceError("DISPATCHER_NOT_CONFIGURED")
-    if dispatch_mode == "database":
-        from .personal import DatabaseDispatcher
-
-        dispatcher = DatabaseDispatcher()
-    else:
-        if settings.personal_chatgpt_enabled:
-            raise AnalysisServiceError("PERSONAL_DATABASE_DISPATCH_REQUIRED")
-        dispatcher = LocalProcessDispatcher()
     client = httpx.Client(timeout=15, trust_env=False)
+    repository = Repository(settings)
     app = create_app(
-        repository=Repository(settings),
+        repository=repository,
         authenticator=SupabaseAuthenticator(settings, client),
         vault=SecretVault(settings),
         probe=ProviderProbe(client),
         storage=ReportStorage(settings, client),
-        dispatcher=dispatcher,
     )
 
     @asynccontextmanager
     async def lifespan(_app):
-        try:
-            yield
-        finally:
-            client.close()
+        stop = asyncio.Event()
+        with client:
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(reap_expired_jobs(repository, stop))
+                try:
+                    yield
+                finally:
+                    stop.set()
 
     app.router.lifespan_context = lifespan
     return app
 
 
-def serve(repository, *, maintenance=False):
+def serve(repository):
     """Independent persistent service. DB outages never start speculative work."""
     import signal
     import threading
@@ -97,7 +107,7 @@ def serve(repository, *, maintenance=False):
     previous = {s: signal.signal(s, interrupted) for s in (signal.SIGTERM, signal.SIGINT)}
     guard = nullcontext(True)
     try:
-        if not maintenance and repository.settings.personal_chatgpt_enabled:
+        if repository.settings.personal_chatgpt_enabled:
             from finbotagents.dataflows.files import locked
 
             from .personal import configure_auth
@@ -107,37 +117,34 @@ def serve(repository, *, maintenance=False):
         with guard as held, httpx.Client(timeout=15, trust_env=False) as client:
             if not held:
                 raise AnalysisServiceError("PERSONAL_WORKER_BUSY")
+            startup = True
             model_catalog_due = 0.0
             while not stop.is_set():
                 try:
-                    repository.reap()
-                    if not maintenance:
-                        if repository.settings.personal_chatgpt_enabled and time.monotonic() >= model_catalog_due:
-                            try:
-                                from .personal import configure_auth
+                    if startup:
+                        repository.reap()
+                        startup = False
+                    if repository.settings.personal_chatgpt_enabled and time.monotonic() >= model_catalog_due:
+                        try:
+                            from .personal import configure_auth
 
-                                auth = configure_auth(repository.settings)
-                                repository.replace_provider_models("chatgpt", auth.list_models())
-                                model_catalog_due = time.monotonic() + 300
-                            except Exception:
-                                print(json.dumps({"event": "model_catalog_error"}), flush=True)
-                                model_catalog_due = time.monotonic() + 60
-                        job_id = repository.next_reserved()
-                        if job_id is not None:
-                            Worker(repository, ReportStorage(repository.settings, client)).run(
-                                job_id
-                            )
+                            auth = configure_auth(repository.settings)
+                            repository.replace_provider_models("chatgpt", auth.list_models())
+                            model_catalog_due = time.monotonic() + 300
+                        except Exception:
+                            print(json.dumps({"event": "model_catalog_error"}), flush=True)
+                            model_catalog_due = time.monotonic() + 60
+                    job_id = repository.next_reserved()
+                    if job_id is not None:
+                        Worker(repository, ReportStorage(repository.settings, client)).run(
+                            job_id
+                        )
                 except Exception:
                     if stop.is_set():
                         break
                     # Full exception strings can contain credentials.
-                    print(
-                        json.dumps(
-                            {"event": "maintenance_error" if maintenance else "worker_error"}
-                        ),
-                        flush=True,
-                    )
-                stop.wait(30 if maintenance else 3)
+                    print(json.dumps({"event": "worker_error"}), flush=True)
+                stop.wait(3)
         return 0
     finally:
         for signum, handler in previous.items():
@@ -149,13 +156,11 @@ def main(argv=None):
     parser.add_argument(
         "command",
         choices=[
-            "worker",
             "child",
             "reap",
             "evaluate",
             "cleanup",
             "serve-worker",
-            "maintain",
             "session",
         ],
     )
@@ -182,28 +187,10 @@ def main(argv=None):
             print(json.dumps(manage_session(settings, args.action, args.source)))
             return 0
         repo = Repository(settings)
-        if args.command in {"serve-worker", "maintain"}:
-            return serve(repo, maintenance=args.command == "maintain")
+        if args.command == "serve-worker":
+            return serve(repo)
         with httpx.Client(timeout=15, trust_env=False) as client:
-            if args.command == "worker":
-                if settings.personal_chatgpt_enabled:
-                    raise AnalysisServiceError("PERSONAL_DATABASE_DISPATCH_REQUIRED")
-                import signal
-
-                from .worker import Worker
-
-                def interrupted(_signum, _frame):
-                    raise AnalysisServiceError("WORKER_INTERRUPTED")
-
-                previous = {
-                    s: signal.signal(s, interrupted) for s in (signal.SIGTERM, signal.SIGINT)
-                }
-                try:
-                    Worker(repo, ReportStorage(repo.settings, client)).run(UUID(args.arguments[0]))
-                finally:
-                    for signum, handler in previous.items():
-                        signal.signal(signum, handler)
-            elif args.command == "child":
+            if args.command == "child":
                 from .worker import run_child
 
                 run_child(

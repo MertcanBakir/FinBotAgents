@@ -29,7 +29,6 @@ services:
     entrypoint: [uvicorn, finbotagents.service.backend.runtime:application, --factory, --host, 0.0.0.0, --port, "8000", --no-access-log]
     environment:
       LUCRARI_BACKEND_SETTINGS_FILE: /run/private/settings.json
-      LUCRARI_DISPATCHER: database
       LUCRARI_HOST_PROC_DIR: /run/host
     volumes:
       - ${LUCRARI_PRIVATE_DIR:?Set private configuration directory}/settings.json:/run/private/settings.json:ro
@@ -51,12 +50,6 @@ services:
     volumes:
       - ${LUCRARI_PRIVATE_DIR}/settings.json:/run/private/settings.json:ro
       - ${LUCRARI_PRIVATE_DIR}/chatgpt:/run/chatgpt
-  maintenance:
-    <<: *backend
-    entrypoint: [python, -m, finbotagents.service.backend.runtime]
-    command: [maintain]
-    volumes:
-      - ${LUCRARI_PRIVATE_DIR}/settings.json:/run/private/settings.json:ro
   edge:
     image: caddy:2
     restart: unless-stopped

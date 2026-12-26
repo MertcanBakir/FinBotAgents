@@ -16,7 +16,6 @@ from pydantic import ValidationError
 from finbotagents.service.backend.api import create_app
 from finbotagents.service.backend.contracts import StartAnalysis
 from finbotagents.service.backend.personal import (
-    DatabaseDispatcher,
     configure_auth,
     execution_guard,
     manage_session,
@@ -177,7 +176,6 @@ def test_personal_catalog_is_only_visible_to_owner(tmp_path):
         vault=MagicMock(),
         probe=MagicMock(),
         storage=MagicMock(),
-        dispatcher=DatabaseDispatcher(),
     )
     with TestClient(app) as client:
         result = client.get("/v1/providers", headers={"Authorization": "Bearer token"})
@@ -280,13 +278,13 @@ def test_settings_file_and_invalid_permissions_fail_without_secret_echo(tmp_path
         settings_from_env()
 
 
-def test_compose_does_not_mount_chatgpt_into_api_or_maintenance():
+def test_compose_only_mounts_chatgpt_into_worker():
     import yaml
 
     root = PROJECT_ROOT
     services = yaml.safe_load((root / "compose.personal.yml").read_text())["services"]
-    for name in ("api", "maintenance"):
-        assert not any("/run/chatgpt" in v for v in services[name]["volumes"])
+    assert set(services) == {"api", "worker", "edge"}
+    assert not any("/run/chatgpt" in v for v in services["api"]["volumes"])
     assert any("/run/chatgpt" in v for v in services["worker"]["volumes"])
     assert "ports" not in services["api"]
     assert services["worker"]["read_only"] is True
@@ -345,7 +343,7 @@ def test_persistent_worker_discovers_committed_job_and_stops_safely(tmp_path, mo
     repo = MagicMock()
     repo.settings = personal_settings(tmp_path)
     job = uuid4()
-    repo.next_reserved.return_value = job
+    repo.next_reserved.side_effect = [None, job]
     handlers = {}
 
     def register(signum, handler):
@@ -370,7 +368,9 @@ def test_persistent_worker_discovers_committed_job_and_stops_safely(tmp_path, mo
     monkeypatch.setattr(
         "finbotagents.service.backend.personal.configure_auth", MagicMock(return_value=auth)
     )
+    monkeypatch.setattr("threading.Event.wait", lambda self, timeout=None: False)
     assert runtime.serve(repo) == 0
+    assert repo.next_reserved.call_count == 2
     instance.run.assert_called_once_with(job)
     repo.reap.assert_called_once()
     repo.replace_provider_models.assert_called_once_with(

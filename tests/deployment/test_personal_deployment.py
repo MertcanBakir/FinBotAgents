@@ -5,8 +5,10 @@ import hashlib
 import io
 import json
 import re
+import shlex
 import stat
 import subprocess
+import sys
 import tarfile
 from types import SimpleNamespace
 
@@ -173,7 +175,7 @@ class Docker:
             if "ps" in args:
                 return args[-1]
             if "up" in args:
-                assert args[-3:] == ["api", "worker", "maintenance"] or (
+                assert args[-2:] == ["api", "worker"] or args[-3:] == ["api", "worker", "maintenance"] or (
                     args[-1] == "worker" and "--pull" in args
                 )
                 assert "--no-deps" in args and "--no-build" in args
@@ -186,9 +188,10 @@ class Docker:
                 config = {"services": {
                     "api": {"entrypoint": ["uvicorn", module + ":application"]},
                     "worker": {"entrypoint": ["python", "-m", module]},
-                    "maintenance": {"entrypoint": ["python", "-m", module]},
                     "edge": {"image": "caddy:2"},
                 }}
+                if "  maintenance:" in (self.root / "compose.personal.yml").read_text():
+                    config["services"]["maintenance"] = {"entrypoint": ["python", "-m", module], "command": ["maintain"]}
                 return json.dumps(config)
             else:
                 assert args[-2:] == ["config", "--quiet"]
@@ -201,8 +204,7 @@ def deployment(tmp_path):
     env = tmp_path / ".env"
     compose = tmp_path / "compose.personal.yml"
     compose.write_text("api: finbotagents.service.backend.runtime:application\n"
-                       "worker: finbotagents.service.backend.runtime\n"
-                       "maintenance: finbotagents.service.backend.runtime\n")
+                       "worker: finbotagents.service.backend.runtime\n")
     compose.chmod(0o644)
     original = f"# private runtime\nLUCRARI_IMAGE={OLD}\nPRIVATE_VALUE=FAKE_SECRET\n"
     env.write_text(original)
@@ -470,23 +472,41 @@ def test_deployment_target_rejects_missing_or_unapproved_values():
             deploy_request.validate_target(account, instance)
 
 
-@pytest.mark.parametrize("versioned", [False, True])
-def test_ssm_document_selects_hash_verified_legacy_or_versioned_helper(tmp_path, versioned):
+def test_provider_service_uses_host_python_313():
+    unit = (PROJECT_ROOT / "deploy/personal/finbot-data-providers.service").read_text()
+    assert "ExecStart=/usr/bin/python3.13 /usr/local/libexec/finbot-tradingagents/sync_data_providers.py" in unit.splitlines()
+
+
+def test_ssm_document_only_runs_verified_deploy_py(tmp_path):
     document = json.loads((PROJECT_ROOT / "deploy/personal/ssm-deploy.json").read_text())
     script = "\n".join(document["mainSteps"][0]["inputs"]["runCommand"])
+    assert 'exec /usr/bin/python3.13 "$helper" ' in script
+    # The test runner may not have Amazon Linux's versioned interpreter path.
+    script = script.replace("/usr/bin/python3.13", shlex.quote(sys.executable))
     script = script.replace("/usr/local/libexec/finbot-tradingagents", str(tmp_path))
     code = b"import json,sys; print(json.dumps(sys.argv[1:]))\n"
     digest = hashlib.sha256(code).hexdigest()
-    target = tmp_path / "versions" / (digest + ".py") if versioned else tmp_path / "deploy.py"
-    target.parent.mkdir(exist_ok=True)
-    target.write_bytes(code)
+    target = tmp_path / "deploy.py"
     for name, value in (("ScriptSha256", digest), ("ImageDigest", DIGEST), ("CommitSha", SHA)):
         script = script.replace("{{ " + name + " }}", value)
-    result = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+    # Even a matching copy in the former location must never be selected.
+    old = tmp_path / "versions" / (digest + ".py")
+    old.parent.mkdir()
+    old.write_bytes(code)
+
+    def run():
+        return subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+
+    assert run().returncode != 0
+    target.symlink_to(old)
+    assert run().returncode != 0
+    target.unlink()
+    target.write_bytes(code)
+    result = run()
     assert result.returncode == 0
     assert json.loads(result.stdout) == ["--digest", DIGEST, "--commit", SHA]
     target.write_bytes(code + b"# tampered\n")
-    rejected = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+    rejected = run()
     assert rejected.returncode != 0 and not rejected.stdout
 
 
@@ -575,3 +595,43 @@ def test_failed_deploy_does_not_trigger_retention(deployment, monkeypatch):
     monkeypatch.setattr(deploy, "retain_images", lambda *a, **kw: pytest.fail("unexpected cleanup"))
     with pytest.raises(host.DeploymentError, match="previous image restored"):
         deploy.deploy(DIGEST, SHA)
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_previous_reaper_stays_until_api_and_worker_are_ready(deployment, fail):
+    deploy, docker, env, original_env = deployment
+    compose = env.parent / "compose.personal.yml"
+    original = compose.read_text() + (
+        "  maintenance:\n    entrypoint: [python, -m, finbotagents.service.backend.runtime]\n"
+        "    command: [maintain]\n"
+    )
+    compose.write_text(original)
+    docker.bad_catalog = fail
+    events = []
+    verify = deploy.verify
+
+    def record_verify(*args):
+        verify(*args)
+        events.append(("verified", args[0]))
+
+    def run(args, **kwargs):
+        if args[:2] == ["docker", "rm"]:
+            assert args == ["docker", "rm", "-f", "maintenance"]
+            events.append(("removed", args[-1]))
+            return ""
+        if "up" in args:
+            events.append(("up", args[-1]))
+        return docker(args, **kwargs)
+
+    deploy.run = run
+    deploy.verify = record_verify
+    if fail:
+        with pytest.raises(host.DeploymentError, match="previous image restored"):
+            deploy.deploy(DIGEST, SHA)
+        assert events == [("up", "worker"), ("up", "maintenance"), ("verified", OLD)]
+        assert compose.read_text() == original
+        assert env.read_text() == original_env
+    else:
+        deploy.deploy(DIGEST, SHA)
+        assert events == [("up", "worker"), ("verified", NEW), ("removed", "maintenance")]
+        assert "maintenance" not in compose.read_text()

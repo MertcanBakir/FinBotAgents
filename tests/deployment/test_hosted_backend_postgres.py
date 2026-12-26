@@ -48,7 +48,7 @@ def test_personal_chatgpt_real_reservation_has_no_connection_or_secret(db, tmp_p
     assert repo.reserve(db.a, key, payload)[1] is False
     with pytest.raises(AnalysisServiceError, match="ACCESS_DENIED"):
         repo.reserve(db.b, uuid4(), payload)
-    # Separate fresh repository simulates API exit/restart before dispatch.
+    # Separate fresh repository simulates API exit/restart before worker pickup.
     fresh = Repository(repo.settings)
     assert fresh.next_reserved() == row["id"]
     claimed = fresh.claim(row["id"])
@@ -290,12 +290,15 @@ def test_claim_is_once_and_lease_fences_late_worker(db):
     assert db.repo.job(db.a, job["id"])["status"] == "timed_out"
 
 
-def test_failed_dispatch_releases_slot_but_replay_does_not_restart(db):
+def test_failed_job_releases_slot_but_replay_does_not_restart(db):
     key = uuid4()
     row, _ = db.repo.reserve(db.a, key, db.request())
-    db.repo.dispatch_failed(db.a, row["id"])
+    claim = db.repo.claim(row["id"])
+    db.repo.finish(db.a, row["id"], claim["lease_token"], status="failed", code="ANALYSIS_EXECUTION_FAILED")
     replay, created = db.repo.reserve(db.a, key, db.request())
     assert not created and replay["status"] == "failed"
+    assert db.repo.next_reserved() is None
+    assert db.repo.reserve(db.a, uuid4(), db.request())[1] is True
 
 
 def test_memory_and_result_commit_atomically(db):
@@ -528,14 +531,12 @@ def test_api_engine_worker_storage_roundtrip_and_user_b_denial(db, personal, tmp
 
     with httpx.Client(transport=httpx.MockTransport(transport)) as http:
         storage = ReportStorage(db.repo.settings, http)
-        dispatcher = MagicMock()
         app = create_app(
             repository=db.repo,
             authenticator=SupabaseAuthenticator(db.repo.settings, http),
             vault=SecretVault(db.repo.settings),
             probe=MagicMock(),
             storage=storage,
-            dispatcher=dispatcher,
         )
         with TestClient(app) as api:
             body = db.request().model_dump(mode="json")
@@ -549,6 +550,7 @@ def test_api_engine_worker_storage_roundtrip_and_user_b_denial(db, personal, tmp
             )
             assert response.status_code == 202, response.text
             job_id = __import__("uuid").UUID(response.json()["id"])
+            assert db.repo.next_reserved() == job_id
             Worker(db.repo, storage, popen=popen).run(job_id)
             assert (
                 api.get(f"/v1/analyses/{job_id}", headers={"Authorization": "Bearer A"}).json()[
@@ -641,3 +643,30 @@ def test_central_memory_and_scoped_context(db):
             assert lookup(db.a).count == 1 and lookup(db.b).count == 0
         finally:
             conn.rollback()
+
+
+@pytest.mark.parametrize("claimed", [False, True])
+def test_api_expires_abandoned_reservation_or_running_job_without_worker(db, monkeypatch, claimed):
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from finbotagents.service.backend import runtime
+
+    job = db.reserve()
+    if claimed:
+        db.repo.claim(job["id"])
+    monkeypatch.setattr(runtime, "settings_from_env", lambda: db.repo.settings)
+    monkeypatch.setattr(runtime, "REAP_INTERVAL_SECONDS", 0.05)
+    with TestClient(runtime.application()):
+        db.sql("UPDATE analysis_backend.jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=%s",
+               (job["id"],))
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            row = db.repo.job(db.a, job["id"])
+            if row["status"] == "timed_out":
+                break
+            time.sleep(0.05)
+        assert row["status"] == "timed_out"
+        assert row["error_code"] == "WORKER_LEASE_EXPIRED"
+        assert db.reserve()["status"] == "reserved"

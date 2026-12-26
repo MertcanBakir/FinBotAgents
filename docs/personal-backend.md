@@ -10,7 +10,7 @@ Use `examples/personal-backend-settings.example.json` as a template, not as a
 working configuration. All `REPLACE_...` values must be supplied privately.
 Replace the example `personal_user_id` with your own Supabase Auth user UUID.
 The example UUID is fabricated; it is not an enrolled account or compiled default.
-Changing it requires restarting **all** API, worker and maintenance services,
+Changing it requires restarting both API and worker services,
 after stopping/draining active work. It never reassigns previous jobs or memory.
 Do not auto-enroll new anonymous users. Auth verifies the bearer at Supabase's
 `/auth/v1/user`; only the configured owner may use an anonymous authenticated
@@ -39,8 +39,8 @@ FinBot instrument catalog and Supabase prerequisites:
 The backend uses private job, connection and model-catalog data. The catalog
 contains model IDs, display names and a refresh timestamp, not session credentials.
 
-The API commits a reservation and returns 202. `DatabaseDispatcher` deliberately
-does not spawn a process: `serve-worker` discovers committed reservations and
+The API commits a reservation and returns 202. The independent
+`serve-worker` process discovers committed reservations and
 claims them atomically. One active reservation/running job is allowed globally
 in personal mode; a different concurrent request gets `CAPACITY_FULL` (429),
 not an implicit queue. An identical idempotency key replays the original result.
@@ -60,7 +60,7 @@ the OAuth implementation or mix this registration with another local account.
    encrypted, persistent host disk (not the container layer).
 2. Run the admin command `session --action init` on that host. This saves only a
    stable host ID; no network or login occurs. Only the worker/admin container
-   mounts this directory, never the API or maintenance containers.
+   mounts this directory, never the API container.
 3. Complete OAuth **locally** with the same FinBotAgents version/client and the
    same selected account/workspace. Transfer the protected credential file over
    SSH to a separate private import directory on the server. Stop using this
@@ -125,7 +125,7 @@ metadata from PostgreSQL.
 The [CD pipeline](../deploy/personal/CD.md) documents image handoff, GitHub
 OIDC, restricted deployment and rollback.
 
-`compose.personal.yml` runs API, worker, maintenance and Caddy HTTPS on one EC2.
+`compose.personal.yml` runs API, worker and Caddy HTTPS on one EC2.
 Set `LUCRARI_IMAGE` to a versioned ECR image/tag (prefer a digest),
 `LUCRARI_PRIVATE_DIR` to your protected host directory and `LUCRARI_DOMAIN` to
 your DNS hostname. Supply valid DNS and restrict inbound traffic to HTTPS/ACME
@@ -133,7 +133,7 @@ requirements; never expose port 8000 publicly. ECR credentials stay on the host.
 Before production pin the Caddy image to a reviewed immutable digest as well.
 
 The runtime image remains `Dockerfile.worker`, with entrypoints overridden by
-Compose. API/worker/maintenance run non-root with read-only root filesystems,
+Compose. API and worker run non-root with read-only root filesystems,
 temporary scratch space and bounded Docker logs. ChatGPT storage is mounted only
 into worker. `/tmp/market-cache` is ephemeral; business state stays in Supabase.
 Docker health or restart alone does not guarantee job health: monitor leases and
@@ -176,11 +176,13 @@ the reviewed revision whenever it is replaced.
 one supervisor/child at a time. A child also retains an execution lock if its
 parent dies. A second child fails safely instead of overlapping it. The child
 watchdog stops after lease loss; the supervisor enforces the 35-minute deadline.
-`maintain` reaps expired leases every 30 seconds and runs deterministic memory
-evaluation hourly. It mounts no ChatGPT session, makes no LLM calls and never
-starts analyses. Its price evaluation may contact Yahoo for completed sessions.
-Orphan report cleanup remains explicit (`cleanup` dry-run; `cleanup --apply`
-only with operator authorization); maintenance does not silently delete reports.
+The API starts a background lease check immediately and waits 30 seconds
+between sweeps. A database error is logged without credentials and retried
+on the next sweep. Worker startup and new reservations also check expired jobs.
+If the API is down, an expired job can still appear active until one of these
+checks runs. Expired workers cannot renew a lease or publish a result.
+Memory evaluation runs separately. Orphan report cleanup remains explicit
+(`cleanup` for a dry run, `cleanup --apply` only with operator authorization).
 
 If the API restarts before delivery, a still-valid reservation is rediscovered.
 If the worker is unavailable longer than the 120-second admission lease, the job
