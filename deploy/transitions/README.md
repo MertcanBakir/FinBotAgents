@@ -34,7 +34,7 @@ the transition does not edit that separate repository or reset its history.
 
 Merging runs CI and can publish the tested image. Production delivery may run
 when PRODUCTION_DEPLOY_ENABLED=true and the other CD checks pass. The
-image-packaged migration checker requires the actual schema-v2 marker and rejects
+image-packaged migration checker checks the provider and memory columns and rejects
 an incompatible database before configuration changes or service recreation.
 The destructive transition is never run by ordinary deployment.
 
@@ -44,14 +44,14 @@ source. Calculate SHA256 from deploy/personal/deploy_host.py; use the existing
 hash-checking SSM document. Keep the old helper. Installing the reviewed helper and enabling delivery are separate operator
 actions; they do not execute the reset.
 
-Images declare io.finbot.backend-schema=2. The updated helper checks compatibility
-against the DB revision. If the first v2 rollout fails, it refuses to run the old
-v1 image against v2 and requires forward recovery under maintenance. Later v2-to-v2
-image rollbacks retain normal verified rollback behavior. A successful DB reset
-is not reversed by changing LUCRARI_IMAGE or restoring .env.
+Keep ordinary production delivery disabled across this breaking change.
+Use the [manual no-rollback procedure](../personal/CD.md#host-installation-and-deployment-behavior)
+for the first deployment. The historical SQL creates a revision marker used by
+the central memory transition. Keep it until both transitions have completed.
+Current deployments do not read the marker.
 
 The reset tool requires the three original baseline entries in Supabase history
-and rejects a database where its schema-revision marker is already present. A
+and rejects a database where job_model_bindings is already present. A
 consolidated migration history is not accepted by this one-off reset tool; use
 the normal migration history rules in [database delivery](../personal/MIGRATIONS.md)
 and obtain an operator-reviewed reconciliation if the target differs.
@@ -112,11 +112,10 @@ and obtain an operator-reviewed reconciliation if the target differs.
 
    This is a partial settings illustration, not a complete valid settings file.
    Do not put users' API keys in this file. They add keys via the authenticated API.
-8. Restore idle services needed for the helper's preflight while admissions remain
-   blocked. Enable production delivery, then run
-   CD for the successful current-main push CI attempt. The new migration checker
-   verifies v2; it does not execute this reset. If the candidate is stale/expired,
-   refresh main CI first. Keep maintenance until the intended image, HTTPS health,
+8. Complete the [central memory transition](../../docs/central-memory.md).
+   Restore idle services needed for preflight while admissions remain blocked.
+   Deploy the tested current-main image manually with `--no-rollback` as above.
+   Keep maintenance until the intended image, HTTPS health,
    fresh personal model catalog, owner-only ChatGPT access and registered-user API routes
    are verified. Once all containers run v2, install the prepared settings and
    recreate API/worker/maintenance under the admission block; verify registered-user API
@@ -128,7 +127,7 @@ and obtain an operator-reviewed reconciliation if the target differs.
 
 ## Recovery and tests
 
-Do not enable production delivery before the marker and helper are correct. On failure,
+Do not enable production delivery before the schema and helper are correct. On failure,
 keep admissions blocked and inspect the exact SSM command and safe tool output.
 Never retry a runner timeout without checking whether its remote command remains
 active. Prefer forward recovery; restoring v1 needs a matching database/schema

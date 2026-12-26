@@ -62,13 +62,16 @@ def test_batch_order(conn, tmp_path, apply, exists, unsafe):
 
 
 @pytest.mark.parametrize(
-    "revision,rows,error",
-    [(1, [], "Unsupported"), (2, [None], "Manual"), (2, [True, 1], "mismatch")],
+    "pending,apply", [(False, False), (False, True), (True, True), (True, False)]
 )
-def test_schema_guard(conn, revision, rows, error):
-    conn.execute.return_value.fetchone.side_effect = [(v,) for v in rows]
-    with pytest.raises(ValueError, match=error):
-        migrate.require_backend_schema(conn, revision)
+def test_schema_check_runs_on_resulting_schema(conn, monkeypatch, pending, apply):
+    files = migrate.load(SOURCE)
+    conn.execute.return_value.fetchall.side_effect = [list(reset.BASELINE.items()), []]
+    monkeypatch.setattr(migrate, "plan", lambda *_: files[:1] if pending else [])
+    validate = MagicMock()
+    monkeypatch.setattr(migrate, "validate_database_schema", validate)
+    migrate.run(conn, files, apply=apply)
+    assert validate.call_count == int(apply or not pending)
 
 
 @pytest.mark.parametrize("mode", ["--validate", "--check", "--apply"])
@@ -78,7 +81,7 @@ def test_migration_entrypoint(conn, mode, monkeypatch, capsys):
     connect = MagicMock()
     connect.return_value.__enter__.return_value = conn
     monkeypatch.setattr(migrate.psycopg, "connect", connect)
-    conn.execute.return_value.fetchone.side_effect = [(True,), (2,), (True,), (True,), (False,)]
+    conn.execute.return_value.fetchone.side_effect = [(True,), (True,), (False,)]
     conn.execute.return_value.fetchall.side_effect = [list(reset.BASELINE.items()), []]
     migrate.main()
     assert (
@@ -113,11 +116,11 @@ def test_remote_connection_without_verified_tls_never_opens(module, monkeypatch,
 
 
 @pytest.mark.parametrize(
-    "revision,history,active,error",
+    "bindings,history,active,error",
     [(True, {}, 0, "already"), (None, {}, 0, "history"), (None, reset.BASELINE, 1, "drained")],
 )
-def test_snapshot_refuses_unsafe_reset(conn, revision, history, active, error):
-    conn.execute.return_value.fetchone.side_effect = [(revision,), (active,)]
+def test_snapshot_refuses_unsafe_reset(conn, bindings, history, active, error):
+    conn.execute.return_value.fetchone.side_effect = [(bindings,), (active,)]
     conn.execute.return_value.fetchall.return_value = list(history.items())
     with pytest.raises(ValueError, match=error):
         reset.snapshot(conn, settings())

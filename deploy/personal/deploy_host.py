@@ -33,10 +33,7 @@ try:
         clock = conn.execute('SELECT EXTRACT(EPOCH FROM clock_timestamp()) AS value').fetchone()['value']
         row = conn.execute("SELECT EXTRACT(EPOCH FROM refreshed_at) AS value FROM analysis_backend.provider_model_catalog WHERE provider='chatgpt'").fetchone()
         active = conn.execute("SELECT count(*) AS value FROM analysis_backend.jobs WHERE status IN ('reserved','running')").fetchone()['value']
-        revision = 1
-        if conn.execute("SELECT to_regclass('analysis_backend.schema_revision') AS value").fetchone()['value']:
-            revision = conn.execute('SELECT revision AS value FROM analysis_backend.schema_revision WHERE singleton').fetchone()['value']
-    print(json.dumps({'ok': True, 'clock': float(clock), 'refreshed': float(row['value']) if row else 0, 'models': len(models), 'active_jobs': active, 'schema_revision': revision}))
+    print(json.dumps({'ok': True, 'clock': float(clock), 'refreshed': float(row['value']) if row else 0, 'models': len(models), 'active_jobs': active}))
 except Exception:
     print(json.dumps({'ok': False}))
 """
@@ -152,13 +149,11 @@ class Deployment:
         cid = self.container("api")["Id"]
         return json.loads(self.run(["docker", "exec", cid, "python", "-c", PROBE]))
 
-    def verify_image(self, image, commit, schema_revision=1):
+    def verify_image(self, image, commit):
         info = json.loads(self.run(["docker", "image", "inspect", image]))[0]
         if (info["Architecture"] != "arm64" or info["Os"] != "linux"
                 or (info["Config"].get("Labels") or {}).get("org.opencontainers.image.revision") != commit):
             raise DeploymentError("Image architecture or source revision mismatch")
-        if schema_revision >= 2 and (info["Config"].get("Labels") or {}).get("io.finbot.backend-schema") != str(schema_revision):
-            raise DeploymentError("Image and database schema revision mismatch")
 
     def migrate(self, image, *, apply=False):
         api = self.container("api")
@@ -221,7 +216,6 @@ class Deployment:
             current_id = current_info["Id"]
             if current_id not in in_use:
                 raise DeploymentError("Configured image is not in use")
-            schema = (current_info["Config"].get("Labels") or {}).get("io.finbot.backend-schema", "1")
             registry = json.loads(self.run([
                 "aws", "ecr", "describe-images", "--region", "eu-west-1",
                 "--repository-name", REPOSITORY.split("/", 1)[1], "--filter", "tagStatus=TAGGED",
@@ -241,17 +235,16 @@ class Deployment:
                     or not re.fullmatch(r"[a-f0-9]{40}", labels.get("org.opencontainers.image.revision", ""))
                 ):
                     continue
-                compatible = labels.get("io.finbot.backend-schema", "1") == schema
-                candidates.append((item["Id"], refs[0], item["Created"], compatible))
+                candidates.append((item["Id"], refs[0], item["Created"]))
 
             # Reserve the live slot even when it is a manually tagged image.
             keep = in_use | {current_id}
             remaining = max(0, 3 - len({current_id} | (keep & {entry[0] for entry in candidates})))
             ordered = sorted(candidates, key=lambda entry: (entry[1] == previous, entry[2]), reverse=True)
-            for image_id, ref, _, compatible in ordered:
+            for image_id, ref, _ in ordered:
                 if image_id in keep:
                     result["keep"].append(ref)
-                elif compatible and remaining:
+                elif remaining:
                     result["keep"].append(ref)
                     remaining -= 1
                 else:
@@ -309,7 +302,7 @@ class Deployment:
                 raise DeploymentError("Provider update and worker rollback failed") from None
             raise DeploymentError("Provider update failed; previous worker configuration restored") from None
 
-    def deploy(self, digest, commit):
+    def deploy(self, digest, commit, *, no_rollback=False):
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest) or not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise DeploymentError("Invalid digest or commit")
         pending = Path(self.config["backup_directory"]) / "deployment-pending.json"
@@ -343,7 +336,7 @@ class Deployment:
         if previous == image:
             if updated_compose != original_compose:
                 raise DeploymentError("Current image uses legacy Compose configuration; manual review required")
-            self.verify_image(image, commit, before.get("schema_revision", 1))
+            self.verify_image(image, commit)
             self.migrate(image)
             updated_text, provider_values = self.provider_settings(previous_text)
             migrations = self.migrate(image, apply=True)
@@ -353,12 +346,9 @@ class Deployment:
         password = self.run(["aws", "ecr", "get-login-password", "--region", "eu-west-1"])
         self.run(["docker", "login", "--username", "AWS", "--password-stdin", REPOSITORY.split("/")[0]], input_text=password)
         self.run(["docker", "pull", image])
-        self.verify_image(image, commit, before.get("schema_revision", 1))
+        self.verify_image(image, commit)
         self.migrate(image)
         updated_text, provider_values = self.provider_settings(previous_text)
-        previous_info = json.loads(self.run(["docker", "image", "inspect", previous]))[0]
-        previous_schema = (previous_info["Config"].get("Labels") or {}).get("io.finbot.backend-schema", "1")
-        rollback_compatible = previous_schema == str(before.get("schema_revision", 1))
         backup_dir = Path(self.config["backup_directory"])
         backup_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         if (backup_dir.is_symlink() or backup_dir.stat().st_uid != os.geteuid()
@@ -401,8 +391,8 @@ class Deployment:
                 raise DeploymentError("Worker did not receive the current provider settings")
             self.verify(image, edge, before["clock"])
         except Exception:
-            if not rollback_compatible:
-                raise DeploymentError("Deployment failed; previous image is incompatible with the database schema; keep maintenance enabled and recover forward") from None
+            if no_rollback:
+                raise DeploymentError("Deployment failed; automatic rollback disabled; keep maintenance enabled and recover forward") from None
             try:
                 if compose_path.read_text() != original_compose:
                     atomic_env(compose_path, original_compose)
@@ -426,10 +416,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--digest")
     parser.add_argument("--commit")
+    parser.add_argument("--no-rollback", action="store_true",
+                        help="Recover forward after a manual breaking database transition")
     parser.add_argument("--retention-preview", action="store_true")
     args = parser.parse_args()
     if args.retention_preview:
-        if args.digest or args.commit:
+        if args.digest or args.commit or args.no_rollback:
             parser.error("--retention-preview cannot be used with deployment arguments")
     elif not args.digest or not args.commit:
         parser.error("--digest and --commit are required for deployment")
@@ -467,7 +459,7 @@ def main():
             if args.retention_preview:
                 result = deploy.retain_images(image_setting(deploy.env_path.read_text()), preview=True)
             else:
-                result = deploy.deploy(args.digest, args.commit)
+                result = deploy.deploy(args.digest, args.commit, no_rollback=args.no_rollback)
             print(json.dumps(result))
 
 

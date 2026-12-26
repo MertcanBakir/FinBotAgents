@@ -109,8 +109,6 @@ def load(directory):
     manifest = json.loads((directory / "manifest.json").read_text())
     if manifest.get("format") != 1 or not isinstance(manifest.get("migrations"), list):
         raise ValueError("Invalid migration manifest")
-    if "backend_schema" in manifest and (type(manifest["backend_schema"]) is not int or manifest["backend_schema"] != 2):
-        raise ValueError("Unsupported backend schema requirement")
     entries = manifest.get("baseline", [])
     if {e["file"]: e["sha256"] for e in entries} != BASELINE or len(entries) != len(BASELINE):
         raise ValueError("Historical baseline is immutable")
@@ -186,10 +184,6 @@ def run(conn, migrations, *, apply=False):
         exists = conn.execute("SELECT to_regclass(%s)", (LEDGER,)).fetchone()[0]
         ledger = {v: (n, h) for v, n, h in conn.execute(f"SELECT version,name,sha256 FROM {LEDGER}")} if exists else {}
         pending = plan(migrations, history, ledger)
-        if history.get(CONSOLIDATED_BASELINE[0]) == CONSOLIDATED_BASELINE[1] and all(
-            m.version not in history for m in migrations if m.baseline
-        ):
-            require_backend_schema(conn, 2)
         if apply:
             conn.execute("CREATE SCHEMA IF NOT EXISTS tradingagents_deploy")
             conn.execute("REVOKE ALL ON SCHEMA tradingagents_deploy FROM PUBLIC, anon, authenticated, lucrari_analysis_backend")
@@ -214,24 +208,25 @@ def run(conn, migrations, *, apply=False):
                 if migration.version not in ledger:
                     conn.execute(f"INSERT INTO {LEDGER}(version,name,sha256) VALUES (%s,%s,%s)",
                                  (migration.version, migration.name, migration.checksum))
+        # Pending SQL can supply required columns. Check the resulting schema
+        # before commit, or immediately on a read-only check with no pending SQL.
+        if apply or not pending:
+            validate_database_schema(conn)
         return {"status": "migrated" if apply else "checked",
                 "baseline_verified": sum(m.baseline for m in migrations),
                 "pending": [m.version for m in pending], "applied": len(pending) if apply else 0}
 
 
-def require_backend_schema(conn, revision):
-    if revision != 2:
-        raise ValueError("Unsupported backend schema requirement")
-    if not conn.execute("SELECT to_regclass('analysis_backend.schema_revision')").fetchone()[0]:
-        raise ValueError("Manual backend schema v2 transition required")
-    if conn.execute("SELECT revision FROM analysis_backend.schema_revision WHERE singleton").fetchone() != (revision,):
-        raise ValueError("Backend schema revision mismatch")
-
-
-def require_central_memory(conn):
-    # The manual FK transition cannot be applied by the additive runner.
-    conn.execute("""SELECT m.job_id, m.finbotagents_version, m.status,
-                    t.price_status, s.total_tokens
+def validate_database_schema(conn):
+    """Resolve the critical backend columns without reading any data."""
+    conn.execute("SELECT id, user_id, name FROM analysis_backend.connections LIMIT 0")
+    conn.execute("SELECT id, user_id, auth_type, status, request FROM analysis_backend.jobs LIMIT 0")
+    conn.execute("""SELECT user_id, job_id, tier, connection_id
+                    FROM analysis_backend.job_model_bindings LIMIT 0""")
+    conn.execute("""SELECT m.job_id, m.finbotagents_version, m.status, m.sector,
+                    m.asset_type, m.analysis_horizon, m.target_trading_days, m.source,
+                    t.price_status, t.execution_status, t.entry_price, t.stop_loss,
+                    s.total_tokens, s.agent_stats
                     FROM analysis_backend.memory m
                     JOIN analysis_backend.trader_evaluations t USING(user_id,analysis_id)
                     JOIN analysis_backend.analysis_stats s USING(user_id,analysis_id)
@@ -257,10 +252,6 @@ def main():
         if info.get("host") not in {"localhost", "127.0.0.1", "::1"} and info.get("sslmode") != "verify-full":
             raise ValueError("Verified database TLS required")
         with psycopg.connect(dsn, autocommit=True, connect_timeout=10, prepare_threshold=None) as conn:
-            revision = json.loads((args.directory / "manifest.json").read_text()).get("backend_schema")
-            if revision is not None:
-                require_backend_schema(conn, revision)
-                require_central_memory(conn)
             print(json.dumps(run(conn, migrations, apply=args.apply)))
     except Exception:
         # SQL diagnostics, DSNs and settings can contain private information.

@@ -127,9 +127,6 @@ class Docker:
         self.architecture = "arm64"
         self.revision = SHA
         self.ticks = 0
-        self.schema_revision = 1
-        self.image_schema = None
-        self.previous_schema = "1"
         self.migrations = []
         self.migration_failure = None
 
@@ -151,8 +148,7 @@ class Docker:
             return ""
         if args[:3] == ["docker", "image", "inspect"]:
             return json.dumps([{"Os": "linux", "Architecture": self.architecture,
-                "Config": {"Labels": {"org.opencontainers.image.revision": self.revision,
-                    "io.finbot.backend-schema": self.previous_schema if args[-1] == OLD else self.image_schema}}}])
+                "Config": {"Labels": {"org.opencontainers.image.revision": self.revision}}}])
         if args[:2] == ["docker", "inspect"]:
             name = args[2]
             return json.dumps([{"Id": name, "Config": {"Image": self.image,
@@ -172,7 +168,7 @@ class Docker:
             bad = self.image == NEW and self.bad_catalog
             stale = self.image == NEW and self.stale_catalog
             return json.dumps({"ok": True, "clock": 100, "refreshed": 90 if stale else 101,
-                               "models": 0 if bad else 7, "active_jobs": 1, "schema_revision": self.schema_revision})
+                               "models": 0 if bad else 7, "active_jobs": 1})
         if args[:2] == ["docker", "compose"]:
             if "ps" in args:
                 return args[-1]
@@ -495,33 +491,13 @@ def test_ssm_document_selects_hash_verified_legacy_or_versioned_helper(tmp_path,
 
 
 
-def test_v2_schema_cannot_roll_back_to_legacy_image(deployment):
-    deploy,docker,env,_=deployment
-    docker.schema_revision=2
-    docker.image_schema="2"
-    docker.bad_catalog=True
-    with pytest.raises(host.DeploymentError,match="previous image is incompatible"):
-        deploy.deploy(DIGEST,SHA)
-    assert docker.updates==[NEW]
-    assert host.image_setting(env.read_text())==NEW
-
-
-def test_v2_candidate_requires_matching_schema_label_before_mutation(deployment):
-    deploy,docker,env,original=deployment
-    docker.schema_revision=2
-    with pytest.raises(host.DeploymentError,match="schema revision mismatch"):
-        deploy.deploy(DIGEST,SHA)
-    assert env.read_text()==original and not docker.updates
-
-
-def test_v2_to_v2_readiness_failure_still_rolls_back(deployment):
-    deploy,docker,env,original=deployment
-    docker.schema_revision=2
-    docker.image_schema=docker.previous_schema="2"
-    docker.bad_catalog=True
-    with pytest.raises(host.DeploymentError,match="previous image restored"):
-        deploy.deploy(DIGEST,SHA)
-    assert env.read_text()==original and docker.updates==[NEW,OLD]
+def test_manual_breaking_transition_preserves_failed_deployment_for_recovery(deployment):
+    deploy, docker, env, _ = deployment
+    docker.bad_catalog = True
+    with pytest.raises(host.DeploymentError, match="automatic rollback disabled"):
+        deploy.deploy(DIGEST, SHA, no_rollback=True)
+    assert docker.updates == [NEW]
+    assert host.image_setting(env.read_text()) == NEW
 
 
 def test_retention_preview_and_cleanup_protect_containers_and_manual_images(deployment):
@@ -530,14 +506,14 @@ def test_retention_preview_and_cleanup_protect_containers_and_manual_images(depl
         host.REPOSITORY + "@sha256:" + c * 64 for c in "abcdef0"
     ]
 
-    def image(ref, day, *, tags=None, schema="2"):
+    def image(ref, day, *, tags=None):
         return {
             "Id": ref.split("@")[1],
             "Created": f"2026-11-{day:02}T00:00:00Z",
             "RepoDigests": [ref],
             "RepoTags": tags,
             "Config": {"Labels": {
-                "org.opencontainers.image.revision": SHA, "io.finbot.backend-schema": schema
+                "org.opencontainers.image.revision": SHA
             }},
         }
 

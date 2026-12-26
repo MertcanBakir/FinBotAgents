@@ -1,6 +1,3 @@
-> The migration runner requires schema revision 2. For a database that still
-> needs that revision, see the [manual transition](../transitions/README.md).
-
 # Database delivery
 
 Deployment runs the tested image's migration runner **before** changing `.env`
@@ -19,7 +16,7 @@ For historical Supabase histories, the runner requires all three versions with m
 For FinBot's `20261204182623_consolidated_baseline`, it also accepts the
 consolidated history only when all three old records are absent from Supabase
 history, the existing deployment ledger contains all three exact names and
-checksums, and the live backend schema revision is 2. A missing, partial or
+checksums. A missing, partial or
 changed ledger fails closed. Other ledger entries must still match Supabase
 history, and pending migrations must be newer than the shared history tip.
 The runner never runs
@@ -77,6 +74,20 @@ functions, changes to other schemas and nontransactional commands (including
 concurrent indexes) are rejected. They require a separately reviewed rollout.
 SQL parsing catches unsupported statements; it is not a security sandbox and
 does not replace review of expressions, constraints, privileges or lock impact.
+
+## Backend compatibility
+
+Both history formats use the same `validate_database_schema()` queries. They
+resolve critical provider, job, memory, trader and statistics columns with
+`LIMIT 0`. Update these projections when the application needs new columns.
+They do not verify every constraint, grant or column type.
+
+With no pending SQL, `--check` validates the current structure. With pending
+SQL it only checks the plan because the batch can supply missing columns.
+`--apply` always validates the resulting structure before commit. A missing
+table or column rolls back the batch, ledger and history together. Complete
+the [provider transition](../transitions/README.md) and
+[central memory transition](../../docs/central-memory.md) separately when needed.
 
 ## Atomicity, history and recovery
 

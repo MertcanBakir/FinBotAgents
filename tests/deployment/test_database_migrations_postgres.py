@@ -9,23 +9,30 @@ import psycopg
 import pytest
 
 from deploy.personal import migrate
+from tests.support import postgres_fixtures
 from tests.support.migration_helpers import SOURCE, add_file, bundle
 from tests.support.postgres_fixtures import (
     bootstrap_platform as bootstrap_platform,
     cluster as cluster,
-    database as database,
     disposable_database as disposable_database,
 )
 
 pytestmark = [pytest.mark.integration, pytest.mark.postgres]
 
 
+@pytest.fixture
+def baseline_database(cluster):
+    yield from postgres_fixtures.database.__wrapped__(cluster)
 
 
-
-
-
-
+@pytest.fixture
+def database(baseline_database):
+    conn, _ = baseline_database
+    for filename in ("20261102000000_multi_user_provider_connections.sql",
+                     "20261219000000_central_memory.sql"):
+        conn.execute((SOURCE.parent / "transitions" / filename).read_text(), prepare=False)
+    conn.execute("DROP TABLE analysis_backend.schema_revision")
+    return baseline_database
 
 
 def test_historical_baseline_is_checked_read_only_and_adopted_once(database):
@@ -125,20 +132,32 @@ def test_actual_production_bundle_applies_cleanly_on_historical_baseline(databas
     assert conn.execute(f"SELECT count(*) FROM {migrate.LEDGER}").fetchone()[0] == len(files)
 
 
-def test_consolidated_baseline_requires_legacy_ledger_and_schema_v2(database):
+def test_consolidated_baseline_requires_legacy_ledger_and_live_columns(database):
     conn, _ = database
     files = [m for m in migrate.load(SOURCE) if m.baseline]
     migrate.run(conn, files, apply=True)
     conn.execute('DELETE FROM supabase_migrations.schema_migrations')
     conn.execute('INSERT INTO supabase_migrations.schema_migrations(version,name) VALUES (%s,%s)',
                  migrate.CONSOLIDATED_BASELINE)
-    with pytest.raises(ValueError, match='schema v2'):
+    assert migrate.run(conn, files)["status"] == "checked"
+    conn.execute("ALTER TABLE analysis_backend.memory DROP COLUMN asset_type")
+    with pytest.raises(psycopg.errors.UndefinedColumn):
         migrate.run(conn, files)
-    conn.execute('CREATE TABLE analysis_backend.schema_revision(singleton boolean primary key, revision integer)')
-    conn.execute('ALTER TABLE analysis_backend.schema_revision ENABLE ROW LEVEL SECURITY')
-    conn.execute('INSERT INTO analysis_backend.schema_revision VALUES (true, 2)')
-    assert migrate.run(conn, files)['status'] == 'checked'
-    assert migrate.run(conn, files, apply=True)['status'] == 'migrated'
-    conn.execute('UPDATE analysis_backend.schema_revision SET revision=1')
-    with pytest.raises(ValueError, match='revision mismatch'):
-        migrate.run(conn, files)
+
+
+def test_legacy_connections_block_check(baseline_database):
+    conn, _ = baseline_database
+    with pytest.raises(psycopg.errors.UndefinedColumn):
+        migrate.run(conn, migrate.load(SOURCE))
+
+
+def test_schema_failure_rolls_back_pending_sql_and_metadata(database, tmp_path):
+    conn, _ = database
+    conn.execute("ALTER TABLE analysis_backend.job_model_bindings RENAME TO missing_bindings")
+    files = add_file(bundle(tmp_path), "ALTER TABLE analysis_backend.jobs ADD COLUMN note text;")
+    with pytest.raises(psycopg.errors.UndefinedTable):
+        migrate.run(conn, files, apply=True)
+    with pytest.raises(psycopg.errors.UndefinedColumn):
+        conn.execute("SELECT note FROM analysis_backend.jobs")
+    assert conn.execute(f"SELECT count(*) FROM {migrate.HISTORY}").fetchone() == (3,)
+    assert conn.execute("SELECT to_regclass(%s)", (migrate.LEDGER,)).fetchone() == (None,)

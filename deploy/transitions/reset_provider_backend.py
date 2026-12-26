@@ -32,7 +32,7 @@ BASELINE = {
 
 
 def snapshot(conn, settings):
-    if conn.execute("SELECT to_regclass('analysis_backend.schema_revision')").fetchone()[0]:
+    if conn.execute("SELECT to_regclass('analysis_backend.job_model_bindings')").fetchone()[0]:
         raise ValueError("Transition already applied")
     history = dict(
         conn.execute("SELECT version,name FROM supabase_migrations.schema_migrations").fetchall()
@@ -117,7 +117,7 @@ def transition(
             "INSERT INTO supabase_migrations.schema_migrations(version,name,statements) VALUES (%s,%s,%s)",
             (VERSION, NAME, parts[1:-1]),
         )
-        return {"status": "transitioned", "schema_revision": 2, **plan}
+        return {"status": "transitioned", **plan}
 
 
 def main():
