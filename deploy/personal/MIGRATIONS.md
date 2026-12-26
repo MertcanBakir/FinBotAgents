@@ -52,7 +52,7 @@ require a new timestamped migration.
    compatibility assertion in the PR. The flag is a reviewer assertion, not an
    automatic proof of application compatibility.
 5. Merge only after `CI passed`. CD checks history read-only, backs up `.env`,
-   applies the batch, then recreates the three backend services and verifies them.
+   applies the batch, then recreates the API and worker and verifies them.
 
 Example supported SQL:
 

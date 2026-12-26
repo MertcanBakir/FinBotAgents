@@ -50,12 +50,6 @@ services:
     volumes:
       - ${LUCRARI_PRIVATE_DIR}/settings.json:/run/private/settings.json:ro
       - ${LUCRARI_PRIVATE_DIR}/chatgpt:/run/chatgpt
-  maintenance:
-    <<: *backend
-    entrypoint: [python, -m, finbotagents.service.backend.runtime]
-    command: [maintain]
-    volumes:
-      - ${LUCRARI_PRIVATE_DIR}/settings.json:/run/private/settings.json:ro
   edge:
     image: caddy:2
     restart: unless-stopped

@@ -16,7 +16,7 @@ NEW = "finbotagents.service.backend.runtime"
 
 
 def test_compose_accepts_only_finbotagents_runtime():
-    original = (f"api: {NEW}:application\nworker: {NEW}\nmaintenance: {NEW}\n"
+    original = (f"api: {NEW}:application\nworker: {NEW}\n"
                 "other: unchanged\n")
     assert host.transition_compose(original) == original
     with pytest.raises(host.DeploymentError):
@@ -29,11 +29,10 @@ def test_compose_transition_rejects_unexpected_layout(text):
         host.transition_compose(text)
 
 
-def test_compose_validation_checks_only_the_three_expected_entrypoints():
+def test_compose_validation_checks_only_the_two_expected_entrypoints():
     config = {"services": {
         "api": {"entrypoint": ["uvicorn", NEW + ":application", "--factory"], "environment": {"TEST": "v"}},
         "worker": {"entrypoint": ["python", "-m", NEW], "command": ["serve-worker"]},
-        "maintenance": {"entrypoint": ["python", "-m", NEW], "command": ["maintain"]},
         "edge": {"image": "caddy:2"},
     }}
     expected = host.expected_compose_transition(config)
@@ -45,17 +44,28 @@ def test_compose_validation_checks_only_the_three_expected_entrypoints():
 
 @pytest.mark.parametrize("entrypoint", [None, ["python", "-m", "unexpected"], [OLD, OLD]])
 def test_compose_validation_rejects_unexpected_service_entrypoint(entrypoint):
-    config = {"services": {"api": {"entrypoint": entrypoint}, "worker": {}, "maintenance": {}}}
+    config = {"services": {"api": {"entrypoint": entrypoint}, "worker": {}}}
     with pytest.raises(host.DeploymentError, match="Compose"):
         host.expected_compose_transition(config)
 
 
-def test_real_compose_config_only_changes_expected_entrypoints(tmp_path):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_real_compose_transition_preserves_other_settings(tmp_path, legacy):
     docker = shutil.which("docker")
     if not docker or subprocess.run([docker, "compose", "version"], capture_output=True).returncode:
         pytest.skip("Docker Compose is not available")
     source = PROJECT_ROOT / "compose.personal.yml"
     original = source.read_text()
+    if legacy:
+        original = original.replace("      LUCRARI_HOST_PROC_DIR:", "      LUCRARI_DISPATCHER: database\n      LUCRARI_HOST_PROC_DIR:")
+        original = original.replace("  edge:", """  maintenance:
+    <<: *backend
+    entrypoint: [python, -m, finbotagents.service.backend.runtime]
+    command: [maintain]
+    volumes:
+      - ${LUCRARI_PRIVATE_DIR}/settings.json:/run/private/settings.json:ro
+  edge:""")
+    assert host.transition_compose(original) == source.read_text()
     compose = tmp_path / "compose.yml"
     env_file = tmp_path / "env"
     env_file.write_text("LUCRARI_IMAGE=example.invalid/finbot:test\n"
@@ -113,3 +123,19 @@ def test_probe_works_for_the_current_image_package(monkeypatch, capsys, package)
                         "find_spec", lambda name: object() if name == package else None)
     exec(host.PROBE, {})
     assert json.loads(capsys.readouterr().out)["ok"] is True
+
+
+@pytest.mark.parametrize("service,field,value", [
+    ("api", "environment", {"LUCRARI_DISPATCHER": "unexpected"}),
+    ("maintenance", "command", ["cleanup"]),
+    ("maintenance", "entrypoint", ["python", "-m", OLD]),
+])
+def test_transition_refuses_unknown_retired_service_or_mode(service, field, value):
+    services = {
+        "api": {"entrypoint": ["uvicorn", NEW + ":application"]},
+        "worker": {"entrypoint": ["python", "-m", NEW]},
+        "maintenance": {"entrypoint": ["python", "-m", NEW], "command": ["maintain"]},
+    }
+    services[service][field] = value
+    with pytest.raises(host.DeploymentError, match="Compose"):
+        host.expected_compose_transition({"services": services})

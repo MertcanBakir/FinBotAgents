@@ -643,3 +643,30 @@ def test_central_memory_and_scoped_context(db):
             assert lookup(db.a).count == 1 and lookup(db.b).count == 0
         finally:
             conn.rollback()
+
+
+@pytest.mark.parametrize("claimed", [False, True])
+def test_api_expires_abandoned_reservation_or_running_job_without_worker(db, monkeypatch, claimed):
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from finbotagents.service.backend import runtime
+
+    job = db.reserve()
+    if claimed:
+        db.repo.claim(job["id"])
+    monkeypatch.setattr(runtime, "settings_from_env", lambda: db.repo.settings)
+    monkeypatch.setattr(runtime, "REAP_INTERVAL_SECONDS", 0.05)
+    with TestClient(runtime.application()):
+        db.sql("UPDATE analysis_backend.jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=%s",
+               (job["id"],))
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            row = db.repo.job(db.a, job["id"])
+            if row["status"] == "timed_out":
+                break
+            time.sleep(0.05)
+        assert row["status"] == "timed_out"
+        assert row["error_code"] == "WORKER_LEASE_EXPIRED"
+        assert db.reserve()["status"] == "reserved"

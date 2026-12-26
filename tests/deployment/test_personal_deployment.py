@@ -173,7 +173,7 @@ class Docker:
             if "ps" in args:
                 return args[-1]
             if "up" in args:
-                assert args[-3:] == ["api", "worker", "maintenance"] or (
+                assert args[-2:] == ["api", "worker"] or args[-3:] == ["api", "worker", "maintenance"] or (
                     args[-1] == "worker" and "--pull" in args
                 )
                 assert "--no-deps" in args and "--no-build" in args
@@ -186,9 +186,10 @@ class Docker:
                 config = {"services": {
                     "api": {"entrypoint": ["uvicorn", module + ":application"]},
                     "worker": {"entrypoint": ["python", "-m", module]},
-                    "maintenance": {"entrypoint": ["python", "-m", module]},
                     "edge": {"image": "caddy:2"},
                 }}
+                if "  maintenance:" in (self.root / "compose.personal.yml").read_text():
+                    config["services"]["maintenance"] = {"entrypoint": ["python", "-m", module], "command": ["maintain"]}
                 return json.dumps(config)
             else:
                 assert args[-2:] == ["config", "--quiet"]
@@ -201,8 +202,7 @@ def deployment(tmp_path):
     env = tmp_path / ".env"
     compose = tmp_path / "compose.personal.yml"
     compose.write_text("api: finbotagents.service.backend.runtime:application\n"
-                       "worker: finbotagents.service.backend.runtime\n"
-                       "maintenance: finbotagents.service.backend.runtime\n")
+                       "worker: finbotagents.service.backend.runtime\n")
     compose.chmod(0o644)
     original = f"# private runtime\nLUCRARI_IMAGE={OLD}\nPRIVATE_VALUE=FAKE_SECRET\n"
     env.write_text(original)
@@ -575,3 +575,43 @@ def test_failed_deploy_does_not_trigger_retention(deployment, monkeypatch):
     monkeypatch.setattr(deploy, "retain_images", lambda *a, **kw: pytest.fail("unexpected cleanup"))
     with pytest.raises(host.DeploymentError, match="previous image restored"):
         deploy.deploy(DIGEST, SHA)
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_previous_reaper_stays_until_api_and_worker_are_ready(deployment, fail):
+    deploy, docker, env, original_env = deployment
+    compose = env.parent / "compose.personal.yml"
+    original = compose.read_text() + (
+        "  maintenance:\n    entrypoint: [python, -m, finbotagents.service.backend.runtime]\n"
+        "    command: [maintain]\n"
+    )
+    compose.write_text(original)
+    docker.bad_catalog = fail
+    events = []
+    verify = deploy.verify
+
+    def record_verify(*args):
+        verify(*args)
+        events.append(("verified", args[0]))
+
+    def run(args, **kwargs):
+        if args[:2] == ["docker", "rm"]:
+            assert args == ["docker", "rm", "-f", "maintenance"]
+            events.append(("removed", args[-1]))
+            return ""
+        if "up" in args:
+            events.append(("up", args[-1]))
+        return docker(args, **kwargs)
+
+    deploy.run = run
+    deploy.verify = record_verify
+    if fail:
+        with pytest.raises(host.DeploymentError, match="previous image restored"):
+            deploy.deploy(DIGEST, SHA)
+        assert events == [("up", "worker"), ("up", "maintenance"), ("verified", OLD)]
+        assert compose.read_text() == original
+        assert env.read_text() == original_env
+    else:
+        deploy.deploy(DIGEST, SHA)
+        assert events == [("up", "worker"), ("verified", NEW), ("removed", "maintenance")]
+        assert "maintenance" not in compose.read_text()

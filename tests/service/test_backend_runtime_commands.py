@@ -59,12 +59,11 @@ def test_apply_rejected_for_other_commands(runtime_context):
     assert exc.value.code == 2
 
 
-@pytest.mark.parametrize(("command", "maintenance_mode"), [("serve-worker", False), ("maintain", True)])
-def test_long_running_commands_use_correct_service_mode(runtime_context, monkeypatch, command, maintenance_mode):
+def test_serve_worker_command(runtime_context, monkeypatch):
     seen = []
-    monkeypatch.setattr(runtime, "serve", lambda repo, *, maintenance: seen.append(maintenance) or 0)
-    assert runtime.main([command]) == 0
-    assert seen == [maintenance_mode]
+    monkeypatch.setattr(runtime, "serve", lambda repo: seen.append(repo) or 0)
+    assert runtime.main(["serve-worker"]) == 0
+    assert seen == [runtime_context[1]]
 
 
 def test_session_does_not_construct_repository(runtime_context, monkeypatch, capsys):
@@ -132,12 +131,37 @@ def test_settings_error_does_not_expose_contents(monkeypatch):
     assert "private" not in str(exc.value)
 
 
-def test_application_starts_with_backend_settings(monkeypatch):
+def test_api_reaper_retries_without_blocking_requests_and_stops(monkeypatch, capsys):
+    from threading import Event
+    from unittest.mock import Mock
+
     from fastapi.testclient import TestClient
 
+    sweeping, release, blocked = Event(), Event(), Event()
+
+    repo = Mock()
+
+    def reap():
+        if repo.reap.call_count == 1:
+            raise RuntimeError("private database details")
+        sweeping.set()
+        if not release.wait(5):
+            blocked.set()
+
+    repo.reap.side_effect = reap
+    monkeypatch.setattr(runtime, "Repository", lambda settings: repo)
     monkeypatch.setattr(runtime, "settings_from_env", backend_settings)
+    monkeypatch.setattr(runtime, "REAP_INTERVAL_SECONDS", 0.05)
     with TestClient(runtime.application()) as client:
-        assert client.get("/healthz").status_code == 200
+        try:
+            assert sweeping.wait(3)
+            assert client.get("/healthz").status_code == 200
+            assert repo.reap.call_count == 2
+        finally:
+            release.set()
+    assert not blocked.is_set()
+    output = capsys.readouterr().out
+    assert "reaper_error" in output and "private database details" not in output
 
 
 def settings_json():

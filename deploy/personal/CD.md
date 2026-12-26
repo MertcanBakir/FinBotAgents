@@ -82,7 +82,7 @@ The helper:
 
 - Validates the incoming digest and source commit, existing immutable image,
   private `.env` permissions, Compose configuration and database access.
-- Requires the running API/worker/maintenance images to agree with `.env`; it
+- Requires the running API and worker images to agree with `.env`; it
   refuses to silently overwrite an inconsistent host configuration.
 - Pulls the new image using the instance role and temporary Docker login storage.
   Verifies ARM64 architecture and the baked source revision before changing `.env`.
@@ -91,11 +91,11 @@ The helper:
   A migration failure stops before any container restart or image change.
 - Reads the current data provider settings from AWS Parameter Store using the
   EC2 role and checks that Compose routes them only to the worker.
-- Requires the existing containers and the three backend Compose entrypoints to
+- Requires the existing containers and the backend Compose entrypoints to
   use the FinBotAgents package. It aborts before mutation on an unexpected layout.
 - Preserves ownership/permissions and atomically updates `LUCRARI_IMAGE` and
   the configured data provider settings in the private host `.env`.
-- Recreates only `api`, `worker`, `maintenance` with `--no-deps --no-build`.
+- Recreates only `api` and `worker` with `--no-deps --no-build`.
   It does not replace other Compose settings, the Caddyfile, Caddy container or
   volumes, CA mount, settings or ChatGPT session.
 - Requires two consecutive checks with correct running images, verified HTTPS
@@ -106,11 +106,19 @@ The helper:
   changed.
 - On failed rollout, restores Compose and `.env` and verifies the previous
   services. The deployment remains failed even if recovery succeeds.
-- For a manual breaking database change, disable normal CD and keep maintenance
-  enabled. From an administrator session run the reviewed versioned helper with
+- For a manual breaking database change, disable normal CD and keep traffic
+  paused. From an administrator session run the reviewed helper with
   `--digest <digest> --commit <sha> --no-rollback` for the first new image.
   The ordinary SSM document does not pass this flag. On failure the helper
   retains the recovery journal and backups. Recover forward before resuming CD.
+
+During the first upgrade from the three-service backend, the helper removes
+the old `maintenance` service and `LUCRARI_DISPATCHER` setting from Compose.
+It checks the rendered configuration for unrelated changes. The existing
+maintenance container stays running until the new API and worker pass readiness
+checks. Only then does the helper remove that container by ID. Automatic
+rollback restores the original Compose file and its services. To manually
+return to a pre-upgrade release, restore its Compose file and helper together.
 
 The helper saves private backups of both files and records a pending deployment
 before modifying either. If the process is interrupted or rollback fails, a
