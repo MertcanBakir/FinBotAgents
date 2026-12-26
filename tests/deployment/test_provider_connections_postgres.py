@@ -1,4 +1,4 @@
-"""Real DB acceptance for schema v2 and the manual reset; loopback fixtures only."""
+"""Real DB acceptance for provider connections; loopback fixtures only."""
 
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -7,32 +7,20 @@ from uuid import uuid4
 import psycopg
 import pytest
 
-from deploy.transitions.reset_provider_backend import CONFIRMATION, SQL_FILE, transition
 from finbotagents.service.backend.contracts import StartAnalysis
 from finbotagents.service.backend.repository import Repository
 from finbotagents.service.backend.security import SecretVault
 from finbotagents.service.errors import AnalysisServiceError
-from tests.support import postgres_fixtures as migration_fixtures
 from tests.support.backend_settings import settings
+from tests.support.postgres_fixtures import cluster as cluster, database as database
 from tests.support.provider_fixtures import api_body
 
 pytestmark = [pytest.mark.integration, pytest.mark.postgres]
 
 
-@pytest.fixture(scope="module")
-def cluster(tmp_path_factory):
-    yield from migration_fixtures.cluster.__wrapped__(tmp_path_factory)
-
-
 @pytest.fixture
-def baseline_database(cluster):
-    yield from migration_fixtures.database.__wrapped__(cluster)
-
-
-@pytest.fixture
-def db(baseline_database):
-    conn, dsn = baseline_database
-    conn.execute(SQL_FILE.read_text(), prepare=False)
+def db(database):
+    conn, dsn = database
     a, b = uuid4(), uuid4()
     conn.execute("INSERT INTO auth.users VALUES (%s),(%s)", (a, b))
     conn.execute(
@@ -215,176 +203,11 @@ def test_single_global_capacity_still_fences_parallel_admission(db):
 
 def test_private_tables_cannot_be_read_by_mobile_roles(db):
     for role in ("anon", "authenticated"):
-        for name in ("connections", "jobs", "job_model_bindings", "memory", "schema_revision"):
+        for name in ("connections", "jobs", "job_model_bindings", "memory", "trader_evaluations", "analysis_stats"):
             assert not db.conn.execute(
                 "SELECT has_table_privilege(%s,%s,'SELECT,INSERT,UPDATE,DELETE')",
                 (role, "analysis_backend." + name),
             ).fetchone()[0]
-
-
-def test_reset_dry_run_and_guard_do_not_mutate_baseline(baseline_database):
-    conn, dsn = baseline_database
-    s = settings(database_url=dsn)
-
-    class Storage:
-        def discard(self, path):
-            pytest.fail("Dry-run must never call Storage")
-
-    plan = transition(conn, s, Storage())
-    assert plan["status"] == "planned" and len(plan["plan_hash"]) == 64
-    assert (
-        conn.execute("SELECT to_regclass('analysis_backend.job_model_bindings')").fetchone()[0] is None
-    )
-    with pytest.raises(ValueError, match="confirmation"):
-        transition(conn, s, Storage(), apply=True)
-    with pytest.raises(ValueError, match="changed"):
-        transition(
-            conn,
-            s,
-            Storage(),
-            apply=True,
-            plan_hash="0" * 64,
-            confirmation=CONFIRMATION,
-            quiesced=True,
-        )
-    result = transition(
-        conn,
-        s,
-        Storage(),
-        apply=True,
-        plan_hash=plan["plan_hash"],
-        confirmation=CONFIRMATION,
-        quiesced=True,
-    )
-    assert result["status"] == "transitioned"
-    conn.execute("DROP TABLE analysis_backend.schema_revision")
-    with pytest.raises(ValueError, match="already applied"):
-        transition(conn, s, Storage())
-
-
-def test_storage_failure_preserves_sql_data_and_stops_schema_reset(baseline_database):
-    conn, dsn = baseline_database
-    path = f"{uuid4()}/{uuid4()}/{uuid4()}.json"
-    conn.execute(
-        "INSERT INTO storage.objects(bucket_id,name) VALUES ('analysis-reports',%s)", (path,)
-    )
-    s = settings(database_url=dsn)
-    storage = SimpleNamespace(discard=lambda _: False)
-    plan = transition(conn, s, storage)
-    with pytest.raises(ValueError, match="Report deletion failed"):
-        transition(
-            conn,
-            s,
-            storage,
-            apply=True,
-            confirmation=CONFIRMATION,
-            quiesced=True,
-            plan_hash=plan["plan_hash"],
-        )
-    assert (
-        conn.execute("SELECT to_regclass('analysis_backend.job_model_bindings')").fetchone()[0] is None
-    )
-    assert (
-        conn.execute("SELECT count(*) FROM supabase_migrations.schema_migrations").fetchone()[0]
-        == 3
-    )
-
-
-def test_reset_refuses_unexpected_storage_path_before_any_deletion(baseline_database):
-    conn, dsn = baseline_database
-    conn.execute(
-        "INSERT INTO storage.objects(bucket_id,name) VALUES ('analysis-reports','unrelated-file.txt')"
-    )
-    with pytest.raises(AnalysisServiceError, match="INVALID_REPORT_PATH"):
-        transition(
-            conn,
-            settings(database_url=dsn),
-            SimpleNamespace(discard=lambda _: pytest.fail("No delete")),
-        )
-
-
-def test_reset_removes_only_analysis_data_and_preserves_users_catalog_and_platform(
-    baseline_database,
-):
-    conn, dsn = baseline_database
-    user, connection, job = uuid4(), uuid4(), uuid4()
-    conn.execute("INSERT INTO auth.users VALUES (%s)", (user,))
-    conn.execute("INSERT INTO public.instruments VALUES (%s,'NASDAQ100','stock')", (uuid4(),))
-    conn.execute(
-        "INSERT INTO analysis_backend.provider_model_catalog(provider,models) VALUES ('chatgpt','[]')"
-    )
-    conn.execute(
-        "INSERT INTO analysis_backend.connections(id,user_id,provider,secret_ciphertext,status,verified_at) VALUES (%s,%s,'openai','FAKE_CIPHER','active',now())",
-        (connection, user),
-    )
-    conn.execute(
-        """INSERT INTO analysis_backend.jobs(id,user_id,connection_id,request_key,request_hash,request,model_settings,status,finished_at,lease_until,hard_deadline)
-        VALUES (%s,%s,%s,%s,'hash','{}','{}','failed',now(),now(),now()+interval '35 minutes')""",
-        (job, user, connection, uuid4()),
-    )
-    conn.execute("INSERT INTO analysis_backend.rate_limits VALUES (%s,'api',now(),1)", (user,))
-    path = f"{user}/{job}/{uuid4()}.json"
-    conn.execute(
-        "INSERT INTO storage.objects(bucket_id,name) VALUES ('analysis-reports',%s)", (path,)
-    )
-    deleted = []
-    storage = SimpleNamespace(discard=lambda path: deleted.append(path) or True)
-    s = settings(database_url=dsn)
-    plan = transition(conn, s, storage)
-    assert plan["counts"]["jobs"] == 1 and plan["counts"]["connections"] == 1
-    assert not deleted
-    transition(
-        conn,
-        s,
-        storage,
-        apply=True,
-        confirmation=CONFIRMATION,
-        quiesced=True,
-        plan_hash=plan["plan_hash"],
-    )
-    assert deleted == [path]
-    assert conn.execute("SELECT count(*) FROM auth.users").fetchone()[0] == 1
-    assert conn.execute("SELECT count(*) FROM public.instruments").fetchone()[0] == 1
-    assert (
-        conn.execute("SELECT count(*) FROM analysis_backend.provider_model_catalog").fetchone()[0]
-        == 1
-    )
-    for table in ("jobs", "connections", "memory", "rate_limits"):
-        assert conn.execute(f"SELECT count(*) FROM analysis_backend.{table}").fetchone()[0] == 0
-
-
-def test_reset_refuses_active_work_and_changed_connection_inventory(baseline_database):
-    conn, dsn = baseline_database
-    user, connection, job = uuid4(), uuid4(), uuid4()
-    conn.execute("INSERT INTO auth.users VALUES (%s)", (user,))
-    conn.execute(
-        "INSERT INTO analysis_backend.connections(id,user_id,provider,secret_ciphertext,status,verified_at) VALUES (%s,%s,'openai','FAKE_CIPHER','active',now())",
-        (connection, user),
-    )
-    s = settings(database_url=dsn)
-    storage = SimpleNamespace(discard=lambda _: pytest.fail("No delete"))
-    plan = transition(conn, s, storage)
-    replacement = uuid4()
-    conn.execute(
-        "UPDATE analysis_backend.connections SET id=%s WHERE id=%s", (replacement, connection)
-    )
-    with pytest.raises(ValueError, match="changed"):
-        transition(
-            conn,
-            s,
-            storage,
-            apply=True,
-            confirmation=CONFIRMATION,
-            quiesced=True,
-            plan_hash=plan["plan_hash"],
-        )
-    conn.execute(
-        """INSERT INTO analysis_backend.jobs(id,user_id,connection_id,request_key,request_hash,request,model_settings,status,lease_until,hard_deadline)
-        VALUES (%s,%s,%s,%s,'hash','{}','{}','reserved',now()+interval '2 minutes',now()+interval '35 minutes')""",
-        (job, user, replacement, uuid4()),
-    )
-    with pytest.raises(ValueError, match="Active analyses"):
-        transition(conn, s, storage)
 
 
 def test_user_deletion_cascades_without_deleting_another_users_connections(db):
@@ -452,30 +275,20 @@ def test_revocation_between_reservation_and_child_never_constructs_model(db, tmp
         worker.run_child(db.repo, row["id"], claimed["lease_token"], tmp_path / "failure.json")
 
 
-def test_packaged_migration_check_requires_v2_and_central_memory_before_any_ledger_write(
-    baseline_database, monkeypatch, capsys
-):
+def test_packaged_check_requires_central_memory_before_ledger_write(database, monkeypatch, capsys):
     from deploy.personal import migrate
     from finbotagents.service.backend import runtime
     from tests.support.migration_helpers import SOURCE
 
-    conn, dsn = baseline_database
+    conn, dsn = database
     monkeypatch.setattr(runtime, "settings_from_env", lambda: settings(database_url=dsn))
     monkeypatch.setattr("sys.argv", ["runner", "--directory", str(SOURCE), "--check"])
+    conn.execute("ALTER TABLE analysis_backend.analysis_stats RENAME TO missing_stats")
     with pytest.raises(SystemExit) as e:
         migrate.main()
     assert e.value.code == 1
     assert "DATABASE_MIGRATION_FAILED" in capsys.readouterr().out
-    assert (
-        conn.execute("SELECT to_regclass('tradingagents_deploy.migrations')").fetchone()[0] is None
-    )
-    conn.execute(SQL_FILE.read_text(), prepare=False)
-    with pytest.raises(SystemExit) as e:
-        migrate.main()
-    assert e.value.code == 1
-    assert "DATABASE_MIGRATION_FAILED" in capsys.readouterr().out
-    assert conn.execute("SELECT to_regclass('tradingagents_deploy.migrations')").fetchone()[0] is None
-    transition_file = SOURCE.parent / "transitions/20261219000000_central_memory.sql"
-    conn.execute(transition_file.read_text(), prepare=False)
+    assert conn.execute("SELECT to_regclass(%s)", (migrate.LEDGER,)).fetchone()[0] is None
+    conn.execute("ALTER TABLE analysis_backend.missing_stats RENAME TO analysis_stats")
     migrate.main()
     assert "checked" in capsys.readouterr().out

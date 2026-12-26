@@ -18,8 +18,9 @@ The migrations expect:
 - A database administrator able to create the private schema and role, grant
   privileges, define RLS policies, and configure the private report bucket.
 
-The current backend requires multi-user bindings and central memory. The three files below are the baseline; the schema-v2 transition is a
-separate, destructive procedure described in [the transition guide](../transitions/README.md).
+Provision multi-user bindings and central memory through the FinBot repository's
+Supabase migrations. The test fixture under `tests/support` is for disposable
+databases only.
 
 ## Baseline and backend requirements
 

@@ -78,7 +78,7 @@ mandatory evidence affect result quality and warnings.
 Reports are private and linked to the owner. The backend's private database
 schema stores connections, jobs, bindings, model catalog and decision memory;
 the trusted backend role and database policies enforce its access boundary.
-See [central memory](central-memory.md) for the required manual transition,
+See [central memory](central-memory.md) for database prerequisites,
 single-device access, live eligibility, statistics and external evaluation contract.
 
 ## Configuration and operations

@@ -26,7 +26,6 @@ from finbotagents.service.errors import AnalysisServiceError
 from finbotagents.service.memory import MemoryDecision, MemoryOutcome
 from tests.support import postgres_fixtures as postgres
 from tests.support.backend_settings import settings
-from tests.support.migration_helpers import SOURCE
 
 pytestmark = [pytest.mark.integration, pytest.mark.postgres]
 
@@ -129,11 +128,7 @@ def cluster(postgres_service):
                 asset_type text NOT NULL, currency text NOT NULL, UNIQUE (market, symbol)
             );
             ALTER TABLE public.instruments ENABLE ROW LEVEL SECURITY;""", prepare=False)
-            files = [SOURCE / m.file for m in migrate.load(SOURCE) if m.baseline]
-            for migration in files:
-                conn.execute(migration.read_text(), prepare=False)
-            transition = SOURCE.parent / "transitions/20261102000000_multi_user_provider_connections.sql"
-            conn.execute(transition.read_text(), prepare=False)
+            postgres.install_backend_schema(conn)
         yield dsn
 
 
@@ -207,7 +202,7 @@ def db(cluster):
         f.sql("DELETE FROM auth.users WHERE id IN (%s,%s)", (a, b))
 
 
-def test_complete_chain_applies_and_private_grants_hold(db):
+def test_backend_private_grants_hold(db):
     assert (
         db.sql("SELECT public FROM storage.buckets WHERE id='analysis-reports'")[0]["public"]
         is False
@@ -336,6 +331,27 @@ def test_memory_and_result_commit_atomically(db):
     )
 
 
+def test_local_evaluator_skips_central_memory(db):
+    decision = db.memory()
+    db.sql("UPDATE analysis_backend.memory SET next_evaluation_at=now() WHERE analysis_id=%s",
+           (decision.analysis_id,))
+    assert EvaluationJob(db.repo, prices=object()).run() == {
+        "evaluated": 0, "deferred": 0, "failed": 0,
+    }
+
+
+@pytest.fixture
+def legacy_memory(db):
+    # The legacy reader and evaluator opt out when the row has a status key.
+    # Hide only that key for these compatibility tests, retaining all constraints.
+    db.sql("ALTER TABLE analysis_backend.memory RENAME COLUMN status TO hidden_status")
+    try:
+        yield
+    finally:
+        db.sql("ALTER TABLE analysis_backend.memory RENAME COLUMN hidden_status TO status")
+
+
+@pytest.mark.usefixtures("legacy_memory")
 def test_memory_resolution_user_scope_idempotency_and_asof(db):
     d = db.memory()
     memory = SupabaseMemoryRepository(db.repo)
@@ -361,6 +377,7 @@ def test_memory_resolution_user_scope_idempotency_and_asof(db):
     )
 
 
+@pytest.mark.usefixtures("legacy_memory")
 def test_evaluator_settles_only_once_and_missing_data_defers(db):
     d = db.memory()
     sessions = [date(2026, 1, day) for day in (2, 5, 6, 7, 8, 9)]
@@ -386,6 +403,7 @@ def test_evaluator_settles_only_once_and_missing_data_defers(db):
     )
 
 
+@pytest.mark.usefixtures("legacy_memory")
 def test_evaluator_defers_missing_prices_without_fake_lesson(db):
     d = db.memory()
     now = datetime(2026, 1, 12, 23, tzinfo=UTC)
@@ -589,27 +607,17 @@ def test_orphan_metadata_query_excludes_referenced_fresh_and_other_buckets(db):
         db.sql("DELETE FROM storage.objects WHERE id=ANY(%s)", (ids,))
 
 
-def test_central_memory_transition_and_scoped_context(db):
-    """Roll back the DDL to leave the shared v2 fixture unchanged."""
+def test_central_memory_and_scoped_context(db):
     from contextlib import nullcontext
     from types import SimpleNamespace
 
     from finbotagents.service.backend.repositories.live import read_context, save_report
     from tests.support.live_report import example
 
-    legacy = db.memory()
-    migration = SOURCE.parent / "transitions/20261219000000_central_memory.sql"
     with psycopg.connect(db.dsn, row_factory=dict_row) as conn:
         try:
-            sql, commit, tail = migration.read_text().rpartition("COMMIT;")
-            assert commit and not tail.strip()
-            conn.execute(sql, prepare=False)
             migrate.validate_database_schema(conn)
             conn.execute("SET LOCAL ROLE lucrari_analysis_backend")
-            assert conn.execute(
-                "SELECT status,job_id FROM analysis_backend.memory WHERE analysis_id=%s",
-                (legacy.analysis_id,),
-            ).fetchone() == {"status":"LEGACY","job_id":legacy.analysis_id}
             report = example()
             assert save_report(conn, db.a, report)
             assert not save_report(conn, db.a, report)

@@ -85,9 +85,9 @@ They do not verify every constraint, grant or column type.
 With no pending SQL, `--check` validates the current structure. With pending
 SQL it only checks the plan because the batch can supply missing columns.
 `--apply` always validates the resulting structure before commit. A missing
-table or column rolls back the batch, ledger and history together. Complete
-the [provider transition](../transitions/README.md) and
-[central memory transition](../../docs/central-memory.md) separately when needed.
+table or column rolls back the batch, ledger and history together. Provision provider bindings and
+[central memory](../../docs/central-memory.md) through FinBot's canonical
+Supabase migrations before deploying the backend.
 
 ## Atomicity, history and recovery
 

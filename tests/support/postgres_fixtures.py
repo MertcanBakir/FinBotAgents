@@ -77,6 +77,10 @@ def bootstrap_platform(conn):
         ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;""", prepare=False)
 
 
+def install_backend_schema(conn):
+    conn.execute(Path(__file__).with_name("backend_schema.sql").read_text(), prepare=False)
+
+
 @pytest.fixture
 def database(cluster):
     with disposable_database(cluster) as dsn, psycopg.connect(
@@ -88,11 +92,10 @@ def database(cluster):
             CREATE SCHEMA supabase_migrations;
             CREATE TABLE supabase_migrations.schema_migrations (
                 version text PRIMARY KEY,statements text[],name text);""", prepare=False)
+        install_backend_schema(conn)
         for m in migrate.load(SOURCE):
             if not m.baseline:
                 continue
-            conn.execute((SOURCE / m.file).read_text(), prepare=False)
             conn.execute(f"INSERT INTO {migrate.HISTORY}(version,name,statements) VALUES (%s,%s,%s)",
                          (m.version, m.name, list(m.statements)))
         yield conn, dsn
-
