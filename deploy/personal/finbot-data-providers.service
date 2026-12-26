@@ -5,4 +5,4 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 /usr/local/libexec/finbot-tradingagents/sync_data_providers.py
+ExecStart=/usr/bin/python3.13 /usr/local/libexec/finbot-tradingagents/sync_data_providers.py

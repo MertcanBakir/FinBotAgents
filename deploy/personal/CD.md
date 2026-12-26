@@ -57,7 +57,7 @@ are protected. Locally tagged images, known ECR release tags, and unrelated imag
 are excluded. The helper removes only eligible digest references with no force.
 ECR retention is managed independently.
 
-Run the versioned helper with `--retention-preview` through an administrator SSM
+Run the helper with `--retention-preview` through an administrator SSM
 session before merging a helper update. The preview takes the deployment lock and
 lists candidates without deleting them. Deploy results include `image_retention`.
 Inventory and removal failures are reported there after deployment readiness,
@@ -67,12 +67,21 @@ so a cleanup warning does not roll back the application.
 
 The helper is root-owned at
 `/usr/local/libexec/finbot-tradingagents/deploy.py`, with configuration at
-`/etc/finbot-tradingagents/cd-config.json`. It supports the host's Python 3.9
-without installing Python packages. The SSM document checks the helper's SHA-256
-against the version in the workflow checkout before running it. Updating helper
-code therefore requires a reviewed, versioned host installation as well as merging the code.
-The SSM document selects `versions/<SHA256>.py` and verifies its hash, with a
-hash-checked fallback to the original helper for older CD runs.
+`/etc/finbot-tradingagents/cd-config.json`. On Amazon Linux 2023, install
+Python 3.13 alongside the system Python with `sudo dnf install -y python3.13`.
+Keep `/usr/bin/python3` unchanged. Both the SSM document and the provider
+service use `/usr/bin/python3.13` directly and require only the standard library.
+Before switching the default SSM document version, run the helper
+with `/usr/bin/python3.13` and `--retention-preview`. Reload systemd after
+updating the provider unit and keep its timer disabled.
+
+SSM runs only `/usr/local/libexec/finbot-tradingagents/deploy.py`. It rejects
+a missing file, a symbolic link or a SHA-256 mismatch with the workflow's
+`deploy/personal/deploy_host.py`. When changing that script, wait for active
+deployments to finish, stage the reviewed file as root on the same filesystem,
+verify its checksum, then atomically rename it to `deploy.py` before merging.
+Keep `sync_data_providers.py` beside it. To rerun an older release with a
+different helper, restore its matching file from Git first.
 
 Host configuration supplies the deployment directory, private backup directory,
 HTTPS health URL and timeout. Store the actual host-specific values in the

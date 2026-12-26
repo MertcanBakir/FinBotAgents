@@ -5,8 +5,10 @@ import hashlib
 import io
 import json
 import re
+import shlex
 import stat
 import subprocess
+import sys
 import tarfile
 from types import SimpleNamespace
 
@@ -470,23 +472,41 @@ def test_deployment_target_rejects_missing_or_unapproved_values():
             deploy_request.validate_target(account, instance)
 
 
-@pytest.mark.parametrize("versioned", [False, True])
-def test_ssm_document_selects_hash_verified_legacy_or_versioned_helper(tmp_path, versioned):
+def test_provider_service_uses_host_python_313():
+    unit = (PROJECT_ROOT / "deploy/personal/finbot-data-providers.service").read_text()
+    assert "ExecStart=/usr/bin/python3.13 /usr/local/libexec/finbot-tradingagents/sync_data_providers.py" in unit.splitlines()
+
+
+def test_ssm_document_only_runs_verified_deploy_py(tmp_path):
     document = json.loads((PROJECT_ROOT / "deploy/personal/ssm-deploy.json").read_text())
     script = "\n".join(document["mainSteps"][0]["inputs"]["runCommand"])
+    assert 'exec /usr/bin/python3.13 "$helper" ' in script
+    # The test runner may not have Amazon Linux's versioned interpreter path.
+    script = script.replace("/usr/bin/python3.13", shlex.quote(sys.executable))
     script = script.replace("/usr/local/libexec/finbot-tradingagents", str(tmp_path))
     code = b"import json,sys; print(json.dumps(sys.argv[1:]))\n"
     digest = hashlib.sha256(code).hexdigest()
-    target = tmp_path / "versions" / (digest + ".py") if versioned else tmp_path / "deploy.py"
-    target.parent.mkdir(exist_ok=True)
-    target.write_bytes(code)
+    target = tmp_path / "deploy.py"
     for name, value in (("ScriptSha256", digest), ("ImageDigest", DIGEST), ("CommitSha", SHA)):
         script = script.replace("{{ " + name + " }}", value)
-    result = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+    # Even a matching copy in the former location must never be selected.
+    old = tmp_path / "versions" / (digest + ".py")
+    old.parent.mkdir()
+    old.write_bytes(code)
+
+    def run():
+        return subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+
+    assert run().returncode != 0
+    target.symlink_to(old)
+    assert run().returncode != 0
+    target.unlink()
+    target.write_bytes(code)
+    result = run()
     assert result.returncode == 0
     assert json.loads(result.stdout) == ["--digest", DIGEST, "--commit", SHA]
     target.write_bytes(code + b"# tampered\n")
-    rejected = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+    rejected = run()
     assert rejected.returncode != 0 and not rejected.stdout
 
 
