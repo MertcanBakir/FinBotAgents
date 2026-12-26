@@ -1,8 +1,7 @@
-> This release requires the [manual central memory transition](../../docs/central-memory.md)
-> after schema v2 and before the deployment migration check.
-
-> For a database that needs schema revision 2, see the
-> [manual transition](../transitions/README.md).
+> The image checks [provider bindings](../transitions/README.md) and
+> [central memory](../../docs/central-memory.md) directly. Install the new
+> versioned host helper before merging the first image without a schema label.
+> Keep the previous helper and database marker during rollout.
 
 # Personal EC2 continuous delivery
 
@@ -57,7 +56,7 @@ weaken a trust policy to work around an authentication failure.
 ## Local Docker image retention
 
 After a new image passes deployment readiness checks, the host helper keeps the
-running image and up to two compatible CI rollback images. It prefers the just
+running image and up to two previous CI images. It prefers the just
 replaced image. Images referenced by any container, including stopped containers,
 are protected. Locally tagged images, known ECR release tags, and unrelated images
 are excluded. The helper removes only eligible digest references with no force.
@@ -110,11 +109,13 @@ The helper:
 - Verifies the worker environment against the settings read for that deploy.
   For an already-current image, it recreates only the worker if the settings
   changed.
-- On failure after mutation, restores the original Compose and `.env` files and
-  verifies the previous services when their image is compatible with the database
-  revision. If it is incompatible, recovery must proceed forward under
-  maintenance. Rollback failure also requires operator intervention; the
-  deployment remains failed even if rollback succeeds.
+- On failed rollout, restores Compose and `.env` and verifies the previous
+  services. The deployment remains failed even if recovery succeeds.
+- For a manual breaking database change, disable normal CD and keep maintenance
+  enabled. From an administrator session run the reviewed versioned helper with
+  `--digest <digest> --commit <sha> --no-rollback` for the first new image.
+  The ordinary SSM document does not pass this flag. On failure the helper
+  retains the recovery journal and backups. Recover forward before resuming CD.
 
 The helper saves private backups of both files and records a pending deployment
 before modifying either. If the process is interrupted or rollback fails, a
@@ -133,7 +134,7 @@ Provision and review the infrastructure, restricted deployment document and
 root-owned helper before enabling delivery. Publication and deployment are
 separate jobs. A candidate must come from a successful eligible main-push CI run
 for the current main commit; stale or expired candidates need a new eligible CI
-attempt. Confirm the intended target, schema revision and deployment gates
+attempt. Confirm the intended target, schema and deployment gates
 before starting delivery.
 
 Inspect the CD result and the specific remote command before retrying a timeout:

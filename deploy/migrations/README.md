@@ -18,11 +18,10 @@ The migrations expect:
 - A database administrator able to create the private schema and role, grant
   privileges, define RLS policies, and configure the private report bucket.
 
-The current backend requires schema revision 2, including the multi-user binding
-changes. The three files below are the baseline; the schema-v2 transition is a
+The current backend requires multi-user bindings and central memory. The three files below are the baseline; the schema-v2 transition is a
 separate, destructive procedure described in [the transition guide](../transitions/README.md).
 
-## Baseline and schema revision
+## Baseline and backend requirements
 
 1. `20261019000000_analysis_backend.sql`: private backend schema, service role,
    connections, jobs, memory, rate limits and report bucket permissions.
@@ -32,11 +31,10 @@ separate, destructive procedure described in [the transition guide](../transitio
    catalog shared between worker and API.
 
 The deployment runner verifies baseline history and checksums; it does not
-replay the baseline SQL. Consolidated histories have additional ledger and
-schema-revision requirements. See [database delivery](../personal/MIGRATIONS.md)
+replay the baseline SQL. Consolidated histories have additional ledger requirements. See [database delivery](../personal/MIGRATIONS.md)
 for the exact rules and reconcile any mismatch before deployment. A new database
 requires a separately reviewed setup that meets the platform prerequisites and
-produces the expected canonical history and current schema revision.
+produces the expected canonical history and required backend tables and columns.
 
 The worker populates personal ChatGPT model metadata after startup; the API
 cannot advertise those models until discovery has succeeded.

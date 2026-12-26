@@ -7,7 +7,6 @@ from uuid import uuid4
 import psycopg
 import pytest
 
-from deploy.personal.migrate import require_backend_schema
 from deploy.transitions.reset_provider_backend import CONFIRMATION, SQL_FILE, transition
 from finbotagents.service.backend.contracts import StartAnalysis
 from finbotagents.service.backend.repository import Repository
@@ -215,7 +214,6 @@ def test_single_global_capacity_still_fences_parallel_admission(db):
 
 
 def test_private_tables_cannot_be_read_by_mobile_roles(db):
-    require_backend_schema(db.conn, 2)
     for role in ("anon", "authenticated"):
         for name in ("connections", "jobs", "job_model_bindings", "memory", "schema_revision"):
             assert not db.conn.execute(
@@ -232,12 +230,10 @@ def test_reset_dry_run_and_guard_do_not_mutate_baseline(baseline_database):
         def discard(self, path):
             pytest.fail("Dry-run must never call Storage")
 
-    with pytest.raises(ValueError, match="Manual backend"):
-        require_backend_schema(conn, 2)
     plan = transition(conn, s, Storage())
     assert plan["status"] == "planned" and len(plan["plan_hash"]) == 64
     assert (
-        conn.execute("SELECT to_regclass('analysis_backend.schema_revision')").fetchone()[0] is None
+        conn.execute("SELECT to_regclass('analysis_backend.job_model_bindings')").fetchone()[0] is None
     )
     with pytest.raises(ValueError, match="confirmation"):
         transition(conn, s, Storage(), apply=True)
@@ -260,8 +256,8 @@ def test_reset_dry_run_and_guard_do_not_mutate_baseline(baseline_database):
         confirmation=CONFIRMATION,
         quiesced=True,
     )
-    assert result["schema_revision"] == 2
-    require_backend_schema(conn, 2)
+    assert result["status"] == "transitioned"
+    conn.execute("DROP TABLE analysis_backend.schema_revision")
     with pytest.raises(ValueError, match="already applied"):
         transition(conn, s, Storage())
 
@@ -286,7 +282,7 @@ def test_storage_failure_preserves_sql_data_and_stops_schema_reset(baseline_data
             plan_hash=plan["plan_hash"],
         )
     assert (
-        conn.execute("SELECT to_regclass('analysis_backend.schema_revision')").fetchone()[0] is None
+        conn.execute("SELECT to_regclass('analysis_backend.job_model_bindings')").fetchone()[0] is None
     )
     assert (
         conn.execute("SELECT count(*) FROM supabase_migrations.schema_migrations").fetchone()[0]

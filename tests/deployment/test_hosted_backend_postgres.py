@@ -604,7 +604,7 @@ def test_central_memory_transition_and_scoped_context(db):
             sql, commit, tail = migration.read_text().rpartition("COMMIT;")
             assert commit and not tail.strip()
             conn.execute(sql, prepare=False)
-            migrate.require_central_memory(conn)
+            migrate.validate_database_schema(conn)
             conn.execute("SET LOCAL ROLE lucrari_analysis_backend")
             assert conn.execute(
                 "SELECT status,job_id FROM analysis_backend.memory WHERE analysis_id=%s",
