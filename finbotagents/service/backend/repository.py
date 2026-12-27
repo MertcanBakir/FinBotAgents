@@ -16,10 +16,9 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from ..errors import AnalysisServiceError, redact_text
+from ..errors import AnalysisServiceError
 from .contracts import BackendSettings, StartAnalysis
 from .repositories import catalog, connections
-from .repositories.memory import SupabaseMemoryRepository as SupabaseMemoryRepository
 
 PUBLIC_JOB_COLUMNS = (
     "id",
@@ -310,7 +309,6 @@ class Repository:
         *,
         report_path=None,
         digest=None,
-        decision=None,
         report=None,
         status="failed",
         code=None,
@@ -333,43 +331,6 @@ class Repository:
                 if (
                     report.analysis_id != job_id
                     or status not in {"partial", "success"}
-                    or decision is not None
                 ):
                     raise AnalysisServiceError("MEMORY_SCOPE_MISMATCH")
                 save_report(conn, user_id, report, mobile=True)
-            if decision is not None:
-                if (
-                    decision.user_id != user_id
-                    or decision.analysis_id != job_id
-                    or status != "success"
-                ):
-                    raise AnalysisServiceError("MEMORY_SCOPE_MISMATCH")
-                self._save_memory(conn, decision)
-
-    @staticmethod
-    def _save_memory(conn, decision):
-        safe = decision.model_copy(update={"decision": redact_text(decision.decision)})
-        row = conn.execute(
-            """INSERT INTO analysis_backend.memory
-            (analysis_id,user_id,ticker,analysis_date,created_at,decision,next_evaluation_at)
-            VALUES(%s,%s,%s,%s,%s,%s,greatest(clock_timestamp(),%s::date::timestamptz)+interval '5 days')
-            ON CONFLICT(analysis_id) DO NOTHING RETURNING analysis_id""",
-            (
-                safe.analysis_id,
-                safe.user_id,
-                safe.ticker,
-                safe.analysis_date,
-                safe.created_at,
-                Jsonb(safe.model_dump(mode="json")),
-                safe.analysis_date,
-            ),
-        ).fetchone()
-        if row:
-            return True
-        old = conn.execute(
-            "SELECT decision FROM analysis_backend.memory WHERE user_id=%s AND analysis_id=%s",
-            (safe.user_id, safe.analysis_id),
-        ).fetchone()
-        if not old or old["decision"] != safe.model_dump(mode="json"):
-            raise AnalysisServiceError("MEMORY_IDEMPOTENCY_CONFLICT")
-        return False

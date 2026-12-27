@@ -114,7 +114,7 @@ def test_real_graph_queue_and_replay(tmp_path, monkeypatch, offline):
     )
     monkeypatch.setattr(client, "_request", request)
     state, _ = graph.propagate("NVDA", TRADE_DATE)
-    assert state["past_context"] == "old" and not (tmp_path / "log.md").exists()
+    assert state["past_context"] == "old"
     assert len(client.pending()) == 1, client.note
     path = client.pending()[0]
     assert key not in path.read_text() and path.stat().st_mode & 0o077 == 0
@@ -168,12 +168,11 @@ def test_hosted_graph_uses_only_live_reports(monkeypatch, offline, live):
         assert memory.report is None
 
 
-def test_cli_isolated_run_skips_legacy_memory(tmp_path, monkeypatch, offline):
+def test_isolated_cli_does_not_request_context(tmp_path, monkeypatch, offline):
     graph = _graph(tmp_path, monkeypatch, ScriptedModel(), cli_memory_scope="isolated")
     graph.device_memory = None
-    monkeypatch.setattr(graph, "settle_all_pending", lambda **kw: pytest.fail("settlement"))
     state, _ = graph.propagate("NVDA", TRADE_DATE)
-    assert state["past_context"] == "" and not (tmp_path / "log.md").exists()
+    assert state["past_context"] == ""
 
 
 def test_key_is_generated_locally_and_device_rejects_redirects(monkeypatch, tmp_path):
@@ -277,3 +276,27 @@ def test_deferred_memory_rejects_yesterday_during_calendar_overlap():
         )
     assert context == Context()
     repository.transaction.assert_not_called()
+
+
+def test_central_budget_is_validated():
+    from finbotagents.service.models import ServiceSettings
+
+    tier = {"provider": "openai", "model": "gpt-5.6-sol"}
+    for budget in (500, 8000):
+        config = ServiceSettings(quick=tier, deep=tier, memory_context_chars=budget)
+        assert config.memory_context_chars == budget
+    for budget in (499, 8001):
+        with pytest.raises(ValidationError):
+            ServiceSettings(quick=tier, deep=tier, memory_context_chars=budget)
+
+
+def test_current_report_contract_rejects_unknown_ratings_and_statuses():
+    from pydantic import TypeAdapter
+
+    from finbotagents.memory.central import Status
+
+    record = example().model_dump(mode="json")
+    with pytest.raises(ValidationError):
+        LiveReport.model_validate(record | {"research_rating": "Unsupported"})
+    with pytest.raises(ValidationError):
+        TypeAdapter(Status).validate_python("UNKNOWN")

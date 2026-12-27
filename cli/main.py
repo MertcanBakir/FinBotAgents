@@ -104,7 +104,7 @@ def analyze(
         None, "--analysts", help="Comma-separated analysts, e.g. market,news; skips the prompt"
     ),
     save: bool | None = typer.Option(
-        None, "--save/--no-save", help="Save the report under results_dir without asking"
+        None, "--save/--no-save", help="Save the final report without prompting. --no-save still allows working logs."
     ),
     show: bool | None = typer.Option(
         None, "--show/--no-show", help="Show the full report at the end without asking"
@@ -265,7 +265,7 @@ def backtest(
     ),
     asset_type: str = typer.Option("stock", "--asset-type", help="stock or crypto"),
     run_id: str = typer.Option(
-        None, "--run-id", help="Continue an earlier sweep: its cells are skipped and its log reused"
+        None, "--run-id", help="Continue an earlier sweep: reuse scores and retry pending outcomes"
     ),
 ):
     """Score past decisions over a grid of tickers and dates."""
@@ -300,7 +300,7 @@ def backtest(
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from None
     console.print(summarize(result).render())
-    console.print(f"\nRan {result.cells_run} cells, skipped {result.skipped}. Log: {result.log_path}")
+    console.print(f"\nRan {result.cells_run} cells, skipped {result.skipped}. Scores: {result.log_path}")
     console.print(f"Continue or settle this sweep: --horizon {analysis_horizon} --run-id {result.run_id}")
     for ticker, date, reason in result.failures:
         console.print(f"[yellow]failed:[/yellow] {ticker} {date}: {reason}")

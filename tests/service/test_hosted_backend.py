@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -16,13 +16,11 @@ from pydantic import ValidationError
 
 from finbotagents.market_clock import application_day
 from finbotagents.service.backend.api import create_app
-from finbotagents.service.backend.evaluation import evaluation_sessions, make_outcome
 from finbotagents.service.backend.providers import ProviderProbe, endpoint
 from finbotagents.service.backend.security import SecretVault, SupabaseAuthenticator
 from finbotagents.service.backend.storage import ReportStorage
 from finbotagents.service.backend.worker import Worker
 from finbotagents.service.errors import AnalysisServiceError
-from finbotagents.service.memory import MemoryDecision
 from tests.support.backend_settings import settings
 from tests.support.service_results import worker_result as worker_result
 
@@ -279,45 +277,6 @@ def test_provider_probe_no_completion_or_custom_url(provider):
         ProviderProbe(client).verify(provider, "private-key")
     with pytest.raises(AnalysisServiceError):
         endpoint("openai_compatible")
-
-
-def decision():
-    return MemoryDecision(
-        analysis_id=uuid4(),
-        user_id=uuid4(),
-        ticker="NVDA",
-        analysis_date=date(2026, 1, 1),
-        rating="Overweight",
-        decision="Evidence",
-        created_at=datetime(2026, 1, 1, 12, tzinfo=UTC),
-        evaluation_trading_days=5,
-        benchmark="SPY",
-    )
-
-
-def test_calendar_excludes_holiday_weekend_and_incomplete_close():
-    d = decision()
-    assert evaluation_sessions(d, datetime(2026, 1, 9, 20, tzinfo=UTC)) == []
-    sessions = evaluation_sessions(d, datetime(2026, 1, 12, 23, tzinfo=UTC))
-    assert len(sessions) == 6
-    assert sessions[0] == date(2026, 1, 2) and sessions[-1] == date(2026, 1, 9)
-    assert all(day.weekday() < 5 for day in sessions)
-
-
-def test_outcome_is_factual_no_missing_price_fallback():
-    d = decision()
-    sessions = evaluation_sessions(d, datetime(2026, 1, 12, 23, tzinfo=UTC))
-    prices = dict.fromkeys(sessions, 100.0)
-    prices[sessions[-1]] = 110
-    result = make_outcome(
-        d, sessions, prices, dict.fromkeys(sessions, 100.0), datetime(2026, 1, 12, 23, tzinfo=UTC)
-    )
-    assert result.raw_return == pytest.approx(0.1)
-    assert result.benchmark_return == 0
-    assert "not proof" in result.reflection
-    prices.pop(sessions[1])
-    with pytest.raises(AnalysisServiceError, match="EVALUATION_PRICES_MISSING"):
-        make_outcome(d, sessions, prices, prices, datetime(2026, 1, 12, 23, tzinfo=UTC))
 
 
 def test_storage_refuses_foreign_owner_and_traversal():

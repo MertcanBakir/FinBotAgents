@@ -32,7 +32,8 @@ class MessageBuffer:
         "final_trade_decision": (None, "Trader"),
     }
 
-    def __init__(self, max_length=100):
+    def __init__(self, max_length=100, *, writer=None):
+        self.writer = writer
         self.messages = deque(maxlen=max_length)
         self.tool_calls = deque(maxlen=max_length)
         self.current_report = None
@@ -94,10 +95,14 @@ class MessageBuffer:
     def add_message(self, message_type, content):
         timestamp = datetime.datetime.now().strftime("%H:%M:%S")
         self.messages.append((timestamp, message_type, content))
+        if self.writer is not None:
+            self.writer.message(timestamp, message_type, content)
 
     def add_tool_call(self, tool_name, args):
         timestamp = datetime.datetime.now().strftime("%H:%M:%S")
         self.tool_calls.append((timestamp, tool_name, args))
+        if self.writer is not None:
+            self.writer.tool(timestamp, tool_name, args)
 
     def update_agent_status(self, agent, status):
         if agent in self.agent_status:
@@ -107,6 +112,8 @@ class MessageBuffer:
         if section_name in self.report_sections:
             self.report_sections[section_name] = content
             self._update_current_report()
+            if self.writer is not None and content:
+                self.writer.section(section_name, content)
 
     def _update_current_report(self):
         # For the panel display, only show the most recently updated section

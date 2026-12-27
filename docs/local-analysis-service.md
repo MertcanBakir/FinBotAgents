@@ -1,9 +1,7 @@
 # Local analysis service
 
 The local headless adapter validates an analysis request and can run the shared
-FinBotAgents graph without interactive prompts. It uses a trusted local user ID
-and an optional SQLite memory database. It is a command-line adapter, not an
-HTTP server or an authentication mechanism. For the authenticated API and
+FinBotAgents graph without interactive prompts. It takes a trusted local user ID and runs without memory. For the authenticated API and
 hosted worker, see [hosted-backend.md](hosted-backend.md).
 
 ## Validate a request
@@ -17,8 +15,8 @@ finbotagents-analyze \
 
 The UUID is a placeholder for trusted local context. Without `--execute`, the
 command validates the files and prints the effective configuration with
-`execution_started: false`. It does not instantiate the graph, call model
-providers or create a memory database. Request and settings files must each be
+`execution_started: false`. It does not instantiate the graph or call model
+providers. Request and settings files must each be
 at most 256 KiB; unexpected properties are rejected.
 
 ## Run an analysis
@@ -31,15 +29,13 @@ finbotagents-analyze \
   --request examples/service-request.json \
   --settings examples/service-settings.json \
   --user-id 11111111-1111-4111-8111-111111111111 \
-  --memory-db local-data/memory.sqlite3 \
   --output local-data/report.json \
   --execute
 ```
 
-Execution contacts data and model providers and may incur charges. The SQLite
-file is required when executing. Output goes to stdout unless `--output` names a
+Execution contacts data and model providers and may incur charges. Output goes to stdout unless `--output` names a
 new file; an existing file is never overwritten. A supplied `--analysis-id` can
-identify a memory decision. A repeated analysis ID is not a substitute for API
+identify a report. A repeated analysis ID is not a substitute for API
 job admission or a guarantee that the graph will not run twice.
 
 Requests include a ticker, analysis date, horizon, profile, language and
@@ -59,8 +55,7 @@ service uses the configured research-round count, bounded to 1–5. The research
 The local adapter disables graph checkpoints, filesystem memory and global
 configuration mutation for its run. Provider retries use the trusted retry
 setting; the adapter does not automatically retry the entire graph or promise a
-hard execution deadline. A local SQLite write and a local report-file write are
-not a distributed transaction.
+hard execution deadline.
 
 ## Result contract
 
@@ -78,10 +73,8 @@ manager's plan. Provenance identifies configured sources and does not certify
 that their freshness was independently verified. Treat generated Markdown as
 untrusted input.
 
-Only complete decisions are eligible for pending memory. Memory context is
-scoped to the local user, ticker and cutoff; a failed memory operation is
-reported through warnings. SQLite files can contain sensitive decisions, so keep
-them private. The hosted backend has its own PostgreSQL memory and evaluator.
+The standalone command always returns `memory_saved=false`. To use evaluated
+lessons for live runs, use the [CLI or hosted worker](central-memory.md).
 
 ## Testing and containers
 

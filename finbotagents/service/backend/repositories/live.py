@@ -10,7 +10,8 @@ from psycopg.types.json import Jsonb
 
 from finbotagents.default_config import DEFAULT_CONFIG
 from finbotagents.memory.central import Context, LiveReport
-from finbotagents.memory.settlement import resolve_benchmark
+from finbotagents.memory.limits import MAX_CENTRAL_CONTEXT_CHARS
+from finbotagents.returns import resolve_benchmark
 from finbotagents.service.errors import AnalysisServiceError, redact_text
 
 
@@ -82,7 +83,7 @@ def save_report(conn, user_id: UUID, report: LiveReport, *, mobile=False):
 
 
 def read_context(
-    repository, *, user_id, ticker, horizon, asset_type, sector, as_of: datetime, max_chars=8000
+    repository, *, user_id, ticker, horizon, asset_type, sector, as_of: datetime, max_chars=MAX_CENTRAL_CONTEXT_CHARS
 ):
     """Deduplicate each ticker/day before applying independent 5/2/1 limits."""
     with repository.transaction() as conn:
@@ -132,7 +133,7 @@ def read_context(
             f"Prior evidence: {field('evidence')[:340]}\nObservation: {field('evaluation_summary')[:350]}"
         )
         blocks.append(redact_text(text)[:980])
-    budget = min(max_chars, 8000)
+    budget = min(max_chars, MAX_CENTRAL_CONTEXT_CHARS)
     text = "\n\n".join(blocks)[:budget]
     return Context(
         text=text,

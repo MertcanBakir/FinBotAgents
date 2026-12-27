@@ -1,9 +1,8 @@
-"""Phase-1 acceptance: fake graph boundaries, real SQLite, no provider calls."""
+"""Headless analysis boundaries without provider calls."""
 
 from __future__ import annotations
 
 import json
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import UTC, date, datetime
@@ -18,12 +17,6 @@ from finbotagents.service.cli import main
 from finbotagents.service.config import build_graph_config
 from finbotagents.service.engine import AnalysisEngine
 from finbotagents.service.errors import AnalysisServiceError, classify_error
-from finbotagents.service.memory import (
-    BoundMemory,
-    MemoryDecision,
-    MemoryOutcome,
-    SQLiteMemoryRepository,
-)
 from finbotagents.service.models import AnalysisRequest, LLMChoice, ServiceSettings
 from finbotagents.service.normalize import normalize_result
 from tests.support.service_state import state as state
@@ -45,34 +38,6 @@ def settings():
     )
 
 
-
-
-def decision(user=USER_A, ticker="NVDA", **changes):
-    data = {
-        "analysis_id": uuid4(),
-        "user_id": user,
-        "ticker": ticker,
-        "analysis_date": date(2026, 1, 1),
-        "rating": "Overweight",
-        "decision": f"Evidence for {ticker}",
-        "created_at": datetime(2026, 1, 1, 12, tzinfo=UTC),
-        "evaluation_trading_days": 5,
-        "benchmark": "SPY",
-    }
-    return MemoryDecision(**(data | changes))
-
-
-def outcome(**changes):
-    data = {
-        "raw_return": 0.04,
-        "benchmark_return": 0.01,
-        "entry_date": date(2026, 1, 2),
-        "exit_date": date(2026, 1, 9),
-        "observed_trading_days": 5,
-        "reflection": "LESSON_A: short windows do not prove long theses.",
-        "resolved_at": datetime(2026, 1, 10, tzinfo=UTC),
-    }
-    return MemoryOutcome(**(data | changes))
 
 
 def normalize(state, request_data, settings):
@@ -126,7 +91,6 @@ def test_server_config_is_bounded_and_deeply_isolated(
     from finbotagents.default_config import DEFAULT_CONFIG
 
     monkeypatch.setitem(DEFAULT_CONFIG, "max_debate_rounds", 5)
-    monkeypatch.setitem(DEFAULT_CONFIG, "memory_log_path", "/private/user-memory.md")
     monkeypatch.setitem(DEFAULT_CONFIG, "backend_url", "https://password:secret@example.com")
     before = deepcopy(DEFAULT_CONFIG)
     a = build_graph_config(AnalysisRequest(**request_data), settings, tmp_path / "a")
@@ -137,7 +101,7 @@ def test_server_config_is_bounded_and_deeply_isolated(
     assert before == DEFAULT_CONFIG
     assert a["max_debate_rounds"] == 1
     assert "max_risk_discuss_rounds" not in a
-    assert a["backend_url"] is a["memory_log_path"] is None
+    assert a["backend_url"] is None
     assert a["checkpoint_enabled"] is False
     assert a["results_dir"] != b["results_dir"]
     assert a["data_cache_dir"] != b["data_cache_dir"]
@@ -160,7 +124,7 @@ def test_server_settings_reject_removed_tool_rounds_setting(settings):
 def test_twelve_cards_rating_action_and_summary_are_distinct(state, request_data, settings):
     result = normalize(state, request_data, settings)
     assert len(result.sections) == len({s.code for s in result.sections}) == 12
-    assert result.final_rating == "Overweight" and result.trade_action == "Buy"
+    assert result.final_rating == "Hold" and result.trade_action == "Buy"
     assert result.quality == "complete"
     assert result.sections[0].content_markdown == "Staged entry."
     assert result.sections[8].parts == {}
@@ -184,7 +148,7 @@ def test_unselected_analyst_is_not_invented_or_required(state, request_data, set
 
 
 def test_missing_summary_is_not_fabricated(state, request_data, settings):
-    state["final_trade_decision"] = "**Rating**: Overweight\nNo structured summary."
+    state["final_trade_decision"] = "**Rating**: Hold\nNo structured summary."
     result = normalize(state, request_data, settings)
     assert result.sections[0].content_markdown is None and result.quality == "partial"
 
@@ -220,114 +184,9 @@ def test_report_text_redacts_secrets(state, request_data, settings, monkeypatch)
     assert "private-test" not in text and "bob:pw" not in text and "abc.123" not in text
 
 
-def test_memory_is_durable_user_scoped_and_pending_is_not_a_lesson(tmp_path):
-    path = tmp_path / "memory.sqlite3"
-    repo = SQLiteMemoryRepository(path)
-    item = decision()
-    assert repo.save_decision(item)
-    assert not repo.save_decision(item)
-    assert repo.get_context(user_id=USER_A, ticker="NVDA", as_of=datetime.now(UTC)) == ""
-    assert not repo.resolve(user_id=USER_B, analysis_id=item.analysis_id, outcome=outcome())
-    assert repo.resolve(user_id=USER_A, analysis_id=item.analysis_id, outcome=outcome())
-    assert not repo.resolve(user_id=USER_A, analysis_id=item.analysis_id, outcome=outcome())
-    reopened = SQLiteMemoryRepository(path)
-    context = reopened.get_context(user_id=USER_A, ticker="NVDA", as_of=datetime.now(UTC))
-    assert "LESSON_A" in context and "+3.00%" in context
-    assert reopened.get_context(user_id=USER_B, ticker="NVDA", as_of=datetime.now(UTC)) == ""
-    assert path.stat().st_mode & 0o777 == 0o600
-
-
-def test_memory_point_in_time_and_bounded_same_cross_retrieval(tmp_path):
-    repo = SQLiteMemoryRepository(tmp_path / "m.sqlite3")
-    for ticker in ["NVDA"] * 8 + ["AAPL"] * 6:
-        item = decision(ticker=ticker)
-        repo.save_decision(item)
-        repo.resolve(user_id=USER_A, analysis_id=item.analysis_id, outcome=outcome())
-    assert (
-        repo.get_context(user_id=USER_A, ticker="NVDA", as_of=datetime(2026, 1, 9, tzinfo=UTC))
-        == ""
-    )
-    context = repo.get_context(
-        user_id=USER_A, ticker="NVDA", as_of=datetime.now(UTC), max_chars=16000
-    )
-    assert context.count("NVDA |") == 5 and context.count("AAPL |") == 3
-    assert (
-        len(repo.get_context(user_id=USER_A, ticker="NVDA", as_of=datetime.now(UTC), max_chars=500))
-        <= 500
-    )
-
-
-def test_memory_conflict_is_not_overwritten(tmp_path):
-    repo = SQLiteMemoryRepository(tmp_path / "m.sqlite3")
-    item = decision()
-    repo.save_decision(item)
-    with pytest.raises(AnalysisServiceError, match="MEMORY_IDEMPOTENCY_CONFLICT"):
-        repo.save_decision(item.model_copy(update={"user_id": USER_B}))
-    repo.resolve(user_id=USER_A, analysis_id=item.analysis_id, outcome=outcome())
-    with pytest.raises(AnalysisServiceError, match="MEMORY_OUTCOME_CONFLICT"):
-        repo.resolve(user_id=USER_A, analysis_id=item.analysis_id, outcome=outcome(raw_return=0.5))
-
-
-@pytest.mark.parametrize(
-    "changes", [{"observed_trading_days": 3}, {"entry_date": date(2025, 12, 31)}]
-)
-def test_memory_rejects_wrong_evaluation_window(tmp_path, changes):
-    repo = SQLiteMemoryRepository(tmp_path / "m.sqlite3")
-    item = decision()
-    repo.save_decision(item)
-    with pytest.raises(AnalysisServiceError, match="INVALID_MEMORY_EVALUATION_WINDOW"):
-        repo.resolve(user_id=USER_A, analysis_id=item.analysis_id, outcome=outcome(**changes))
-
-
-def test_parallel_memory_writes_and_resolution_are_idempotent(tmp_path):
-    repo = SQLiteMemoryRepository(tmp_path / "m.sqlite3")
-    item = decision()
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        assert sorted(pool.map(repo.save_decision, [item] * 3)) == [False, False, True]
-        results = list(
-            pool.map(
-                lambda _: repo.resolve(
-                    user_id=USER_A, analysis_id=item.analysis_id, outcome=outcome()
-                ),
-                range(3),
-            )
-        )
-    assert sorted(results) == [False, False, True]
-    with sqlite3.connect(repo.path) as conn:
-        assert conn.execute("SELECT count(*) FROM analysis_memory").fetchone()[0] == 1
-
-
-def test_bound_memory_cannot_change_ticker(tmp_path):
-    bound = BoundMemory(
-        SQLiteMemoryRepository(tmp_path / "m.sqlite3"), USER_A, "NVDA", datetime.now(UTC), 8000
-    )
-    with pytest.raises(AnalysisServiceError, match="MEMORY_SCOPE_MISMATCH"):
-        bound.get_past_context("AAPL")
-
-
-def test_headless_graph_reads_memory_without_settlement_or_disk_writes(tmp_path):
-    from finbotagents.service.graph import HeadlessTradingGraph
-
-    graph = HeadlessTradingGraph.__new__(HeadlessTradingGraph)
-    repo = SQLiteMemoryRepository(tmp_path / "m.sqlite3")
-    item = decision()
-    repo.save_decision(item)
-    repo.resolve(user_id=USER_A, analysis_id=item.analysis_id, outcome=outcome())
-    graph.memory_log = BoundMemory(repo, USER_A, "NVDA", datetime.now(UTC), 8000)
-    graph.settle_all_pending = lambda **_: pytest.fail("Analysis must not settle old decisions")
-    assert "LESSON_A" in graph._memory_step({"company_of_interest": "NVDA"})["past_context"]
-    assert graph.record_decision("NVDA", "2026-10-17", {}) is None
-
-
-def test_three_parallel_runs_have_separate_paths_and_no_user_memory_leak(
-    state, request_data, settings, tmp_path
-):
-    repo = SQLiteMemoryRepository(tmp_path / "m.sqlite3")
-    item = decision()
-    repo.save_decision(item)
-    repo.resolve(user_id=USER_A, analysis_id=item.analysis_id, outcome=outcome())
+def test_parallel_standalone_runs_have_separate_paths(state, request_data, settings):
     barrier = Barrier(3)
-    paths, contexts = [], []
+    paths = []
 
     def factory(**kwargs):
         config, memory = kwargs["config"], kwargs["memory"]
@@ -335,22 +194,21 @@ def test_three_parallel_runs_have_separate_paths_and_no_user_memory_leak(
 
         class Graph:
             def propagate(self, ticker, trade_date):
-                contexts.append((memory.user_id, memory.get_past_context(ticker)))
+                assert memory is None
                 barrier.wait(timeout=10)
-                return deepcopy(state), "Overweight"
+                return deepcopy(state), "Hold"
 
         return Graph()
 
-    engine = AnalysisEngine(settings=settings, memory=repo, graph_factory=factory)
+    engine = AnalysisEngine(settings=settings, graph_factory=factory)
     with ThreadPoolExecutor(max_workers=3) as pool:
         futures = [
             pool.submit(engine.run, AnalysisRequest(**request_data), user_id=user)
             for user in (USER_A, USER_B, USER_B)
         ]
         results = [f.result() for f in futures]
-    assert all(r.memory_saved and r.quality == "complete" for r in results)
+    assert all(not r.memory_saved and r.quality == "complete" for r in results)
     assert len(set(paths)) == 3 and all(not p.exists() for p in paths)
-    assert all(("LESSON_A" in text) == (user == USER_A) for user, text in contexts)
 
 
 def test_engine_calls_business_once_cleans_up_and_hides_exception(
@@ -370,7 +228,6 @@ def test_engine_calls_business_once_cleans_up_and_hides_exception(
 
     engine = AnalysisEngine(
         settings=settings,
-        memory=SQLiteMemoryRepository(tmp_path / "m.sqlite3"),
         graph_factory=factory,
     )
     with pytest.raises(AnalysisServiceError, match="ANALYSIS_EXECUTION_FAILED") as caught:
@@ -384,15 +241,12 @@ def test_partial_results_do_not_enter_memory(state, request_data, settings, tmp_
 
     class Graph:
         def propagate(self, *args):
-            return state, "Overweight"
+            return state, "Hold"
 
-    repo = SQLiteMemoryRepository(tmp_path / "m.sqlite3")
-    result = AnalysisEngine(settings=settings, memory=repo, graph_factory=lambda **_: Graph()).run(
+    result = AnalysisEngine(settings=settings, graph_factory=lambda **_: Graph()).run(
         AnalysisRequest(**request_data), user_id=USER_A
     )
     assert result.quality == "partial" and not result.memory_saved
-    with sqlite3.connect(repo.path) as conn:
-        assert conn.execute("SELECT count(*) FROM analysis_memory").fetchone()[0] == 0
 
 
 def test_billing_exhaustion_is_not_classified_as_retryable():
@@ -421,7 +275,6 @@ def test_cli_defaults_to_validation_without_graph_or_memory(
     monkeypatch.setattr(AnalysisEngine, "run", lambda *a, **k: pytest.fail("Must not call models"))
     assert main(cli_files(tmp_path, request_data, settings)) == 0
     assert json.loads(capsys.readouterr().out)["execution_started"] is False
-    assert not list(tmp_path.glob("*.sqlite3"))
 
 
 def test_cli_refuses_overwrite_before_execution(
@@ -444,68 +297,31 @@ def test_cli_input_error_never_echoes_secret(tmp_path, request_data, settings, c
     assert json.loads(captured.err)["error"]["code"] == "INVALID_INPUT"
 
 
-def test_memory_save_failure_is_an_explicit_warning(state, request_data, settings):
-    class BrokenMemory:
-        def save_decision(self, *args):
-            raise OSError("private database location")
+def test_memory_scope_and_unavailable_context():
+    from unittest.mock import MagicMock
 
-    class Graph:
-        def propagate(self, *args):
-            return state, "Overweight"
-
-    result = AnalysisEngine(
-        settings=settings, memory=BrokenMemory(), graph_factory=lambda **_: Graph()
-    ).run(AnalysisRequest(**request_data), user_id=USER_A)
-    assert result.quality == "complete" and not result.memory_saved
-    assert result.warning_codes == ("MEMORY_SAVE_FAILED",)
-
-
-def test_memory_read_failure_is_safe_and_does_not_settle():
     from finbotagents.service.graph import HeadlessTradingGraph
+    from finbotagents.service.memory import BoundMemory
 
-    class BrokenMemory:
-        def get_past_context(self, *args):
-            raise OSError("postgresql://user:private@host/db")
-
-    graph = HeadlessTradingGraph.__new__(HeadlessTradingGraph)
-    graph.memory_log = BrokenMemory()
-    result = graph._memory_step({"company_of_interest": "NVDA"})
-    assert result == {"past_context": "", "memory_note": "MEMORY_READ_UNAVAILABLE"}
-    assert graph.memory_read_failed
-
-
-def test_cli_requires_explicit_memory_before_execution(
-    tmp_path, request_data, settings, monkeypatch, capsys
-):
-    monkeypatch.setattr(AnalysisEngine, "run", lambda *a, **k: pytest.fail("Must not call models"))
-    assert main(cli_files(tmp_path, request_data, settings) + ["--execute"]) == 1
-    assert "MEMORY_DATABASE_REQUIRED" in capsys.readouterr().err
+    reader = MagicMock()
+    reader.read_live.side_effect = OSError("private")
+    graph = object.__new__(HeadlessTradingGraph)
+    graph.live_memory = BoundMemory(reader, USER_A, "NVDA", datetime.now(UTC), 8000)
+    for ticker in ("AMD", "NVDA"):
+        assert graph._memory_step({"company_of_interest":ticker}) == {
+            "past_context":"", "memory_note":"MEMORY_READ_UNAVAILABLE"
+        }
+        assert graph.memory_read_failed
+    reader.read_live.assert_called_once()
 
 
 def test_trusted_identity_is_required(request_data, settings, tmp_path):
     engine = AnalysisEngine(
         settings=settings,
-        memory=SQLiteMemoryRepository(tmp_path / "m.sqlite3"),
         graph_factory=lambda **_: pytest.fail("Must fail before construction"),
     )
     with pytest.raises(AnalysisServiceError, match="INVALID_TRUSTED_IDENTITY"):
         engine.run(AnalysisRequest(**request_data), user_id="unverified-user")
-
-
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"raw_return": float("nan")},
-        {"benchmark_return": float("inf")},
-        {"reflection": "   "},
-        {"resolved_at": datetime(2039, 1, 1, tzinfo=UTC)},
-        {"resolved_at": datetime(2026, 1, 10)},
-        {"exit_date": date(2026, 1, 2)},
-    ],
-)
-def test_malformed_outcomes_are_rejected(changes):
-    with pytest.raises(ValidationError):
-        outcome(**changes)
 
 
 def test_cli_json_output_is_private(tmp_path, request_data, settings, capsys):
@@ -565,13 +381,13 @@ def test_queued_analysis_at_istanbul_midnight(monkeypatch, state, settings, requ
             return cls(2025, 12, 24, 21, tzinfo=UTC)
 
     monkeypatch.setattr("finbotagents.service.engine.datetime", Clock)
-    memory = MagicMock(central=True)
+    memory = MagicMock()
     memory.read_live.return_value.text = ""
     memory.read_live.return_value.count = 0
 
     class Graph:
         def __init__(self, memory, **kwargs):
-            self.memory_log = memory
+            self.live_memory = memory
 
         def propagate(self, ticker, trade_date):
             assert trade_date == today().isoformat() == "2025-12-24"
@@ -634,10 +450,7 @@ def test_report_statistics_match_cli_and_survive_storage(state, request_data, se
         assert f'{entry["label"]} {start:.2f}–{end:.2f}s' in html
 
 
-def test_statistics_partial_and_legacy_reports(state, request_data, settings):
-    result = normalize(state | {"agent_stats": []}, request_data, settings)
-    legacy = result.model_dump_json(exclude={"statistics"})
-    assert type(result).model_validate_json(legacy).statistics is None
+def test_statistics_partial_fields(state, request_data, settings):
     sources = {"one": {"http_requests": 2, "fallback": False}, "two": {}}
     state["agent_stats"] = [{"agent": "Trader", "usage_missing": 1, "tokens_in": 4,
                              "runs": [{"start_seconds": 1, "analyst_performance": {"sources": sources}}]}]

@@ -41,7 +41,7 @@ def test_unsupported_structured_output_fails_explicitly():
 
 def test_research_rejects_portfolio_rating():
     with pytest.raises(ValidationError):
-        ResearchPlan(recommendation="Overweight", decisive_evidence="e", strongest_counterargument="c", missing_or_unreliable_evidence="m", invalidation_condition="i")
+        ResearchPlan(recommendation="Unsupported", decisive_evidence="e", strongest_counterargument="c", missing_or_unreliable_evidence="m", invalidation_condition="i")
 
 
 def test_memory_reaches_research_but_not_trader():

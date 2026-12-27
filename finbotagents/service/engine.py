@@ -1,19 +1,19 @@
-"""One-shot, non-interactive engine shared by a future API and container worker."""
+"""One-shot engine for standalone analysis and the hosted worker."""
 
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime
 from tempfile import TemporaryDirectory
 from time import monotonic
 from uuid import UUID, uuid4
 
-from finbotagents.market_clock import ISTANBUL, analysis_market_day, application_day, market_clock
+from finbotagents.market_clock import analysis_market_day, application_day, market_clock
 from finbotagents.memory.central import build_report
 
 from .config import build_graph_config
-from .errors import AnalysisServiceError, classify_error, redact_text
-from .memory import BoundMemory, MemoryDecision, MemoryRepository
+from .errors import AnalysisServiceError, classify_error
+from .memory import BoundMemory, LiveMemory
 from .models import AnalysisRequest, AnalysisResult, ServiceSettings
 from .normalize import normalize_result
 
@@ -27,7 +27,9 @@ def _graph_factory(**kwargs):
 
 
 class AnalysisEngine:
-    def __init__(self, *, settings: ServiceSettings, memory: MemoryRepository, graph_factory=None):
+    def __init__(
+        self, *, settings: ServiceSettings, memory: LiveMemory | None = None, graph_factory=None
+    ):
         self.settings = settings
         self.memory = memory
         self.graph_factory = graph_factory or _graph_factory
@@ -46,17 +48,22 @@ class AnalysisEngine:
         started_clock = monotonic()
         live = request.analysis_date == application_day(started_at)
         trade_date = analysis_market_day(request.analysis_date, started_at)
-        cutoff = min(started_at, datetime.combine(request.analysis_date, time.max, ISTANBUL).astimezone(UTC))
-        central = getattr(self.memory, "central", False) is True
-        if central:
+        bound = None
+        if self.memory is not None:
             self.memory.report = None
-            cutoff = started_at
-
-        bound = BoundMemory(
-            self.memory, user_id, request.ticker, cutoff, self.settings.memory_context_chars
-        )
+            if live:
+                bound = BoundMemory(
+                    self.memory,
+                    user_id,
+                    request.ticker,
+                    started_at,
+                    self.settings.memory_context_chars,
+                )
         try:
-            with market_clock("stock", started_at, requested=request.analysis_date), TemporaryDirectory(prefix=f"ta-analysis-{analysis_id}-") as directory:
+            with (
+                market_clock("stock", started_at, requested=request.analysis_date),
+                TemporaryDirectory(prefix=f"ta-analysis-{analysis_id}-") as directory,
+            ):
                 from pathlib import Path
 
                 config = build_graph_config(request, self.settings, Path(directory))
@@ -81,34 +88,11 @@ class AnalysisEngine:
                             "warning_codes": result.warning_codes + ("MEMORY_READ_UNAVAILABLE",)
                         }
                     )
-            if central:
-                if live:
-                    self.memory.report = build_report(
-                        state, config, analysis_id, started_at, result=result
-                    )
-                    result = result.model_copy(update={"memory_saved": True})
-            elif result.quality == "complete":
-                decision = MemoryDecision(
-                    analysis_id=analysis_id,
-                    user_id=user_id,
-                    ticker=request.ticker,
-                    analysis_date=trade_date,
-                    rating=result.final_rating,
-                    decision=redact_text(state["final_trade_decision"].strip()),
-                    created_at=result.started_at,
-                    evaluation_trading_days=self.settings.evaluation_trading_days,
-                    benchmark=self.settings.benchmark,
+            if bound is not None:
+                self.memory.report = build_report(
+                    state, config, analysis_id, started_at, result=result
                 )
-                try:
-                    # False means this exact memory was already persisted.
-                    self.memory.save_decision(decision)
-                    result = result.model_copy(update={"memory_saved": True})
-                except AnalysisServiceError as exc:
-                    if exc.code == "MEMORY_IDEMPOTENCY_CONFLICT":
-                        raise
-                    result = self._memory_warning(result)
-                except Exception:
-                    result = self._memory_warning(result)
+                result = result.model_copy(update={"memory_saved": True})
             logger.info(
                 "analysis_finished analysis_id=%s quality=%s duration=%.2f",
                 analysis_id,
@@ -123,9 +107,3 @@ class AnalysisEngine:
                 "analysis_failed analysis_id=%s error_type=%s", analysis_id, type(exc).__name__
             )
             raise classify_error(exc) from None
-
-    @staticmethod
-    def _memory_warning(result: AnalysisResult) -> AnalysisResult:
-        return result.model_copy(
-            update={"warning_codes": result.warning_codes + ("MEMORY_SAVE_FAILED",)}
-        )

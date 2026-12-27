@@ -90,7 +90,7 @@ create table analysis_backend.memory (
     target_trading_days smallint,
     finbotagents_version text,
     source text,
-    status text NOT NULL DEFAULT 'LEGACY',
+    status text NOT NULL,
     report_quality text,
     research_rating text,
     reference_price numeric,
@@ -118,15 +118,16 @@ create table analysis_backend.memory (
     UNIQUE(job_id),
     FOREIGN KEY(user_id,job_id) REFERENCES analysis_backend.jobs(user_id,id) ON DELETE CASCADE,
     FOREIGN KEY(user_id) REFERENCES auth.users(id) ON DELETE CASCADE,
-    CHECK (status IN ('PENDING','EVALUATING','EVALUATED','RETRY','FAILED','EXCLUDED','LEGACY')),
-    CHECK (status='LEGACY' OR (
+    CHECK (status IN ('PENDING','EVALUATING','EVALUATED','RETRY','FAILED','EXCLUDED')),
+    CHECK (research_rating IS NOT NULL AND research_rating IN ('Buy','Hold','Sell','REVIEW')),
+    CHECK (
         source IS NOT NULL AND ((source='mobile' AND job_id IS NOT NULL AND job_id=analysis_id)
         OR (source='cli' AND job_id IS NULL))
         AND finbotagents_version IS NOT NULL AND target_trading_days IS NOT NULL
         AND analysis_horizon IS NOT NULL AND (analysis_horizon,target_trading_days) IN
         (('short_1m',21),('medium_3m',63),('long_12m',252))
         AND (status='EVALUATED')=(resolved_at IS NOT NULL)
-    ))
+    )
 );
 
 create index analysis_memory_context on analysis_backend.memory(user_id, ticker, resolved_at desc, analysis_id desc);

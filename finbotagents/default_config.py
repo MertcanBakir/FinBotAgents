@@ -88,11 +88,6 @@ def build_default_config() -> dict:
     return _apply_env_overrides({
         "results_dir": brand_env("RESULTS_DIR") or os.path.join(_FINBOTAGENTS_HOME, "logs"),
         "data_cache_dir": brand_env("CACHE_DIR") or os.path.join(_FINBOTAGENTS_HOME, "cache"),
-        "memory_log_path": brand_env("MEMORY_LOG_PATH") or os.path.join(_FINBOTAGENTS_HOME, "memory", "trading_memory.md"),
-        # Optional cap on the number of resolved memory log entries. When set,
-        # the oldest resolved entries are pruned once this limit is exceeded.
-        # Pending entries are never pruned. None disables rotation entirely.
-        "memory_log_max_entries": None,
         # LLM settings
         "llm_provider": "openai",
         "deep_think_llm": "gpt-6-sol",
@@ -174,15 +169,7 @@ def build_default_config() -> dict:
             "get_company_pe_history": "yfinance",
             # Example: "get_stock_data": "alpha_vantage",  # Override category default
         },
-        # Benchmark for alpha calculation in the reflection layer.
-        # ``benchmark_ticker`` (when set) overrides the suffix map for all
-        # tickers; leave it None to use ``benchmark_map`` for auto-detection
-        # based on the ticker's exchange suffix. SPY remains the US default
-        # so the reflection label keeps reading "Alpha vs SPY" for US tickers
-        # while non-US tickers get their regional index automatically.
-        # Trading days from the first close after the analysis date over which a
-        # decision's outcome is measured, for reflection and for the backtest figures.
-        "holding_period_days": 30,
+        # Regional benchmarks for central memory and backtest scoring.
         "benchmark_ticker": None,
         "benchmark_map": {
             ".NS":  "^NSEI",       # NSE India (Nifty 50)

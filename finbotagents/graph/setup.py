@@ -54,7 +54,7 @@ class GraphSetup:
                 - "macro": Sentiment analyst
                 - "news": News analyst
                 - "fundamentals": Fundamentals analyst
-            memory_node: Node that settles past decisions and returns the run's
+            memory_node: Node that reads evaluated central memory into
                 ``past_context``. It runs alongside the analysts.
         """
         plan = build_analyst_execution_plan(selected_analysts)
@@ -82,12 +82,11 @@ class GraphSetup:
         workflow.add_node("Trader", trader_node)
 
         # The analysts work at the same time; the research debate starts once
-        # every one of them has filed its report. The memory log settles past
-        # decisions alongside them: the Research Manager reads its lessons.
+        # every one of them has filed its report. Central memory loads in parallel.
         first_steps = [spec.agent_node for spec in plan.specs]
         if memory_node is not None:
-            workflow.add_node("Memory Log", memory_node)
-            first_steps.append("Memory Log")
+            workflow.add_node("Central Memory", memory_node)
+            first_steps.append("Central Memory")
         for node in first_steps:
             workflow.add_edge(START, node)
         phases = (("initial", "Bull Researcher", "Bear Researcher"),

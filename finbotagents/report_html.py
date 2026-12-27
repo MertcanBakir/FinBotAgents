@@ -18,7 +18,7 @@ from finbotagents.agents.rating import run_rating
 from finbotagents.reporting import analyst_names, report_models, report_vendors
 
 # Ratings by direction, so the page can show which way the call leans.
-_TONE = {"Buy": "up", "Overweight": "up", "Hold": "level", "Underweight": "down", "Sell": "down"}
+_TONE = {"Buy": "up", "Hold": "level", "Sell": "down"}
 
 try:
     _logo_file = files("finbotagents_assets").joinpath("finbotagents.png")
@@ -293,7 +293,7 @@ def _run_details(final_state: dict, settings: dict | None) -> list[tuple[str, st
                 _group(_CATEGORY.get(k, k), _chain(v)) for k, v in vendors.items()
             )))
     if final_state.get("memory_note"):
-        details.append(("Memory log", escape(final_state["memory_note"])))
+        details.append(("Central memory", escape(final_state["memory_note"])))
     return details
 
 
@@ -312,7 +312,7 @@ def render_report(ticker: str, final_state: dict, settings: dict | None, parts) 
     if rating:
         title += f' <span class="rating {tone}">{escape(rating)}</span>'
     details = "".join(
-        f'<div class="{"note" if label == "Memory log" else "detail"}">'
+        f'<div class="{"note" if label == "Central memory" else "detail"}">'
         f"<dt>{escape(label)}</dt><dd>{value}</dd></div>"
         for label, value in _run_details(final_state, settings)
     )

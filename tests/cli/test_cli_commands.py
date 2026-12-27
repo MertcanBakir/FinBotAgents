@@ -67,7 +67,7 @@ def test_help_lists_the_backtest_command(runner):
 class _Result:
     def __init__(self, tmp_path):
         self.run_id = "20260916_000000"
-        self.log_path = tmp_path / "trading_memory.md"
+        self.log_path = tmp_path / "scores.json"
         self.cells_run = 2
         self.skipped = 0
         self.failures = []

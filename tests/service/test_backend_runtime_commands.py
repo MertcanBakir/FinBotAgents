@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from finbotagents.service.backend import evaluation, maintenance, personal, runtime, worker
+from finbotagents.service.backend import maintenance, personal, runtime, worker
 from finbotagents.service.errors import AnalysisServiceError
 from tests.support.backend_settings import settings as backend_settings
 
@@ -24,18 +24,10 @@ def test_reap_reports_expired_jobs(runtime_context, capsys):
     assert json.loads(capsys.readouterr().out) == {"expired_count": 2}
 
 
-@pytest.mark.parametrize("failed", [0, 2])
-def test_evaluate_returns_failure_when_any_evaluation_failed(runtime_context, monkeypatch, capsys, failed):
-    class Job:
-        def __init__(self, repo):
-            self.repo = repo
-
-        def run(self):
-            return {"failed": failed}
-
-    monkeypatch.setattr(evaluation, "EvaluationJob", Job)
-    assert runtime.main(["evaluate"]) == (1 if failed else 0)
-    assert json.loads(capsys.readouterr().out) == {"failed": failed}
+def test_retired_evaluator_is_not_a_runtime_command():
+    with pytest.raises(SystemExit) as exc:
+        runtime.main(["evaluate"])
+    assert exc.value.code == 2
 
 
 @pytest.mark.parametrize("failed", [0, 1])

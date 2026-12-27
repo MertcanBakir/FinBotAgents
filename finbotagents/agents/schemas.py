@@ -13,7 +13,7 @@ so that:
   the prompt body to focus on context and the rating-scale guidance
 - A render helper turns the parsed Pydantic instance back into the same
   markdown shape the rest of the system already consumes, so display,
-  memory log, and saved reports keep working unchanged
+  central memory, and saved reports keep working unchanged
 """
 
 from __future__ import annotations

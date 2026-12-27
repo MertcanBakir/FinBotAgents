@@ -28,7 +28,7 @@ Interactive model and provider selection live in `cli/model_selection.py` and
 | Models | `FINBOTAGENTS_LLM_PROVIDER`, `FINBOTAGENTS_QUICK_THINK_LLM`, `FINBOTAGENTS_DEEP_THINK_LLM`; tier-specific provider and endpoint overrides are also supported. |
 | Model behavior | `FINBOTAGENTS_TEMPERATURE`, `FINBOTAGENTS_MAX_TOKENS`, `FINBOTAGENTS_LLM_MAX_RETRIES` and provider-specific reasoning settings. |
 | Analysis | `FINBOTAGENTS_MAX_DEBATE_ROUNDS`, `FINBOTAGENTS_OUTPUT_LANGUAGE`, `FINBOTAGENTS_BENCHMARK_TICKER`. The horizon is chosen by the request or CLI. |
-| Persistence | `FINBOTAGENTS_CHECKPOINT_ENABLED`, `FINBOTAGENTS_RESULTS_DIR`, `FINBOTAGENTS_CACHE_DIR`, `FINBOTAGENTS_MEMORY_LOG_PATH`. |
+| Persistence | `FINBOTAGENTS_CHECKPOINT_ENABLED`, `FINBOTAGENTS_RESULTS_DIR`, `FINBOTAGENTS_CACHE_DIR`. |
 | Data routing | `data_vendors` sets category chains and `tool_vendors` overrides individual tools in the graph configuration. |
 
 The default configuration also includes news limits, recursion limit, holding period and benchmark mapping. Consult `build_default_config()` for their current values and `_ENV_OVERRIDES` for the exact environment-to-key mapping; not every dictionary setting has an environment override. Environment values are coerced against the type of the default and invalid values raise an error. Provider API keys and hosted backend settings have separate configuration paths, documented in `.env.example` and the deployment guides.

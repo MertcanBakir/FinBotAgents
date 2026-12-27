@@ -22,19 +22,26 @@ For analyst responsibilities see [analyst architecture](analyst-architecture.md)
 
 ## Analysis lifecycle
 
-The CLI constructs a `FinBotAgentsGraph` directly. The service validates a request and invokes the graph through its adapter. The graph resolves the instrument and analysis date, prepares state and an execution plan, and runs the selected analyst subgraphs. Each selected analyst publishes its report and structured key findings. An optional memory node runs alongside the analysts. The research debate starts after those initial nodes finish.
+The CLI constructs a `FinBotAgentsGraph` directly. Each invocation owns its
+`MessageBuffer` and a `RunWriter` for intermediate files. The writer filters
+tool arguments and redacts log text before writing. The terminal keeps the
+original in-memory values. After streaming ends, `cli/reports.py` handles
+export prompts and browser previews. The CLI and programmatic graph share the
+default export path and report writer in `finbotagents/reporting.py`.
+
+The service validates a request and invokes the graph through its adapter. The graph resolves the instrument and analysis date, prepares state and an execution plan, and runs the selected analyst subgraphs. Each selected analyst publishes its report and structured key findings. An optional memory node runs alongside the analysts. The research debate starts after those initial nodes finish.
 
 `AgentState` in `finbotagents/agents/state.py` defines the graph's shared fields, including the instrument, date, reports, findings, debate state and decision outputs. Each analyst subgraph publishes only its report and findings to the parent graph; its internal messages remain private. Graph topology and state keys are also part of checkpoint compatibility.
 
 Bull and bear researchers write initial theses in parallel, then each round runs response and update pairs with merge nodes between stages. The configured debate depth controls the number of rounds. The research manager receives rendered analyst findings, debate and memory context. The renderer filters allowed evidence fields, checks metadata, and handles absent or mismatched evidence before constructing the context. These boundaries matter because the text is sent to the model.
 
-The research manager produces a research plan; the trader produces a proposal. The final decision renderer combines those structured outputs deterministically. The research rating (Buy, Hold or Sell, with Overweight and Underweight supported for historical records) and the trader's buy/hold/sell action are separate, and missing or unreliable decisions can be marked for review.
+The research manager produces a research plan; the trader produces a proposal. The final decision renderer combines those structured outputs deterministically. The research rating (Buy, Hold or Sell) and the trader's buy/hold/sell action are separate, and missing or unreliable decisions can be marked for review.
 
 ## Providers and recovery
 
 The dataflow router uses category defaults and any tool-specific vendor configuration. A configured chain is tried in order; it does not silently add vendors outside that chain. Date filtering and source-specific availability rules remain in the dataflow layer. LLM clients resolve provider-specific settings and credentials separately for the quick and deep tiers.
 
-When enabled, graph checkpoints persist execution state for compatible resumes. The graph's run signature and checkpoint lifecycle determine whether a stored run is suitable for recovery. Live runs load only evaluated lessons available at the start of the run. Backtests settle their own isolated local log.
+When enabled, graph checkpoints persist execution state for compatible resumes. The graph's run signature and checkpoint lifecycle determine whether a stored run is suitable for recovery. Live runs load only evaluated lessons available at the start of the run. Backtests keep only per-cell scoring data in `scores.json`. The standalone headless command runs without memory.
 
 ## Hosted jobs
 

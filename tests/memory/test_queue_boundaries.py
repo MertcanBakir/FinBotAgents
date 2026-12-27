@@ -8,7 +8,6 @@ import typer
 from cli.main import _memory_status
 from finbotagents.memory import device
 from tests.support.live_report import example
-from tests.support.memory_cases import make_log
 
 
 @pytest.fixture
@@ -71,38 +70,3 @@ def test_wrong_owner_or_ack_preserves_outbox(client, monkeypatch):
     reply.return_value = {"analysis_id": str(report.analysis_id)}
     client.publish(state | {"live_owner": owner}, {})
     assert not path.exists() and "synced" in client.note
-
-
-@pytest.mark.parametrize("raw", ["", "text", "[broken]"])
-def test_malformed_memory_blocks(tmp_path, raw):
-    assert make_log(tmp_path)._parse_entry(raw) is None
-
-
-def test_batch_update_keeps_unmatched_and_legacy_blocks(tmp_path):
-    log = make_log(tmp_path)
-    log.batch_update_with_outcomes([])
-    log._log_path.write_text(
-        "corrupt"
-        + log._SEPARATOR
-        + "[2024-01-01 | ABC | Hold | +1% | +1% | 5d | legacy]\nDECISION:\nOlder"
-        + log._SEPARATOR
-    )
-    log.store_decision("NVDA", "2025-01-01", "Rating: Buy")
-    log.store_decision("AMD", "2025-01-01", "Rating: Sell")
-    log.batch_update_with_outcomes(
-        [
-            {
-                "ticker": "NVDA",
-                "trade_date": "2025-01-01",
-                "raw_return": 0.2,
-                "alpha_return": 0.1,
-                "holding_days": 5,
-                "reflection": "done",
-            }
-        ]
-    )
-    assert [e["ticker"] for e in log.get_pending_entries()] == ["AMD"]
-    assert log.get_past_context("ABC", n_same=0, n_cross=0) == ""
-    assert "Older" in log.get_past_context("ABC")
-    assert "Older" in log.get_past_context("NVDA")
-    assert "corrupt" in log._log_path.read_text()

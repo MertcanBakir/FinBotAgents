@@ -1,16 +1,11 @@
-"""Settling past decisions: once a decision's holding window has traded, score
-it against its benchmark and record a reflection on it in the memory log."""
+"""Benchmark selection and realized returns for isolated backtest cells."""
 
-import logging
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 import pandas as pd
 
 from finbotagents.dataflows.symbols import normalize_symbol
 from finbotagents.dataflows.vendors.yahoo.market import get_closes
-
-logger = logging.getLogger(__name__)
 
 
 def resolve_benchmark(ticker: str, config: dict) -> str:
@@ -58,7 +53,9 @@ def _by_day(closes):
 
 
 def fetch_returns(
-    ticker: str, trade_date: str, holding_days: int = 5,
+    ticker: str,
+    trade_date: str,
+    holding_days: int,
     benchmark: str = "SPY",
 ) -> tuple[float | None, float | None, int | None, str | None]:
     """Fetch raw and alpha return for ticker over holding_days after trade_date.
@@ -91,10 +88,16 @@ def fetch_returns(
         # Closes for the instrument the analysis priced (XAUUSD -> GC=F, #984),
         # from the first session after the decision date.
         stock = _by_day(get_closes(ticker, trade_date, until.strftime("%Y-%m-%d")))
-        return stock[stock.index > start], _by_day(get_closes(benchmark, bench_start, until.strftime("%Y-%m-%d")))
+        return stock[stock.index > start], _by_day(
+            get_closes(benchmark, bench_start, until.strftime("%Y-%m-%d"))
+        )
 
     def traded(stock, bench):
-        return len(stock) > holding_days and not bench.empty and bench.index[-1] >= stock.index[holding_days]
+        return (
+            len(stock) > holding_days
+            and not bench.empty
+            and bench.index[-1] >= stock.index[holding_days]
+        )
 
     stock, bench = closes(end)
     # A window that has passed without trading through spans a closure longer than
@@ -119,78 +122,5 @@ def fetch_returns(
     bench_entry, bench_exit = bench.asof(entry), bench.asof(exit_)
     bench_ret = float((bench_exit - bench_entry) / bench_entry)
     alpha = raw - bench_ret
-    # Every close used is known by the exit: the point-in-time cutoff for
-    # injecting the lesson (#1251).
     resolution_date = exit_.strftime("%Y-%m-%d")
     return raw, alpha, holding_days, resolution_date
-
-
-@dataclass
-class Settlement:
-    """What a settlement pass did: the decisions it settled and those it could not."""
-
-    settled: list[tuple[str, str]] = field(default_factory=list)        # (ticker, date)
-    failed: list[tuple[str, str, str]] = field(default_factory=list)    # (ticker, date, reason)
-
-
-def settle_pending(ticker: str, memory_log, reflector, config: dict, wait: bool = True) -> Settlement:
-    """Settle ``ticker``'s pending decisions whose holding window has traded.
-
-    One pass at a time per log (``memory_log.settling()``), so runs sharing a log
-    never pay for the same reflection twice. Each outcome is written as soon as
-    its reflection is done, so an interrupted pass keeps what it finished.
-    Entries whose window has not traded yet are skipped; an entry whose prices
-    or reflection could not be had stays pending and is reported as failed.
-    With ``wait=False`` a pass already running elsewhere is left to do the work.
-    """
-    result = Settlement()
-    with memory_log.settling(wait=wait) as held:
-        if not held:
-            return result
-        pending = [e for e in memory_log.get_pending_entries() if e["ticker"] == ticker]
-        if not pending:
-            return result
-        benchmark = resolve_benchmark(ticker, config)
-        for entry in pending:
-            try:
-                raw, alpha, days, resolution_date = fetch_returns(
-                    ticker, entry["date"], config.get("holding_period_days", 5), benchmark=benchmark,
-                )
-            except Exception as exc:
-                logger.warning("Prices for settling %s on %s were unavailable: %s", ticker, entry["date"], exc)
-                result.failed.append((ticker, entry["date"], f"prices unavailable: {exc}"))
-                continue
-            if raw is None:
-                continue  # the holding window has not traded yet: try again next run
-            try:
-                reflection = reflector.reflect_on_final_decision(
-                    final_decision=entry.get("decision", ""),
-                    raw_return=raw,
-                    alpha_return=alpha,
-                    benchmark_name=benchmark,
-                    holding_days=days,
-                )
-            except Exception as exc:
-                # Reflection calls a provider: a transient failure leaves the entry
-                # pending for the next pass rather than stopping the analysis.
-                logger.warning("Reflection failed for %s on %s: %s", ticker, entry["date"], exc)
-                result.failed.append((ticker, entry["date"], f"reflection failed: {exc}"))
-                continue
-            if memory_log.update_with_outcome(ticker, entry["date"], raw, alpha, days, reflection,
-                                              resolution_date=resolution_date):
-                result.settled.append((ticker, entry["date"]))
-    return result
-
-
-def settle_all_pending(memory_log, reflector, config: dict, wait: bool = True) -> Settlement:
-    """Settle every ticker's pending decisions whose holding window has traded (#1445).
-
-    A run settles its own ticker; a ticker no longer analysed would otherwise
-    keep its decisions pending, and their lessons out of later runs.
-    """
-    result = Settlement()
-    for ticker in dict.fromkeys(e["ticker"] for e in memory_log.get_pending_entries()):
-        done = settle_pending(ticker, memory_log, reflector, config, wait=wait)
-        result.settled.extend(done.settled)
-        result.failed.extend(done.failed)
-    return result

@@ -8,21 +8,14 @@ the wiring: a restructure that drops a node, a tool or an edge fails here.
 from __future__ import annotations
 
 import copy
-import time
-from threading import Barrier, Event, Lock
+from threading import Barrier, Lock
 
-import pandas as pd
 import pytest
-from langchain_core.outputs import ChatResult
-from langchain_core.runnables import RunnableLambda
-from pydantic import Field
 
-from finbotagents.agents import schemas
 from finbotagents.dataflows.vendors.yahoo import snapshot
 from finbotagents.default_config import DEFAULT_CONFIG
 from finbotagents.graph import trading_graph
 from tests.support.offline_graph import (
-    STRUCTURED,
     TEXT,
     TRADE_DATE,
     ScriptedModel,
@@ -37,49 +30,22 @@ from tests.support.offline_graph import (
     (("market",), "complete"),
     (("market", "macro", "news", "fundamentals"), "partial"),
 ])
-def test_headless_service_real_graph_injects_user_memory_without_cli_side_effects(tmp_path, monkeypatch, offline, analysts, quality):
-    from datetime import UTC, date, datetime
-    from pathlib import Path
+def test_standalone_service_runs_without_memory_or_cli_side_effects(tmp_path, monkeypatch, offline, analysts, quality):
     from uuid import uuid4
 
     from finbotagents.dataflows import config as data_config
-    from finbotagents.memory import settlement
     from finbotagents.service.engine import AnalysisEngine
-    from finbotagents.service.memory import MemoryDecision, MemoryOutcome, SQLiteMemoryRepository
     from finbotagents.service.models import AnalysisRequest, LLMChoice, ServiceSettings
 
     user = uuid4()
-    memory = SQLiteMemoryRepository(tmp_path / "private.sqlite3")
-    old = MemoryDecision(analysis_id=uuid4(), user_id=user, ticker="NVDA",
-                         analysis_date=date(2025, 12, 1), rating="Buy", decision="Prior decision",
-                         created_at=datetime(2025, 12, 1, tzinfo=UTC),
-                         evaluation_trading_days=5, benchmark="SPY")
-    memory.save_decision(old)
-    memory.resolve(user_id=user, analysis_id=old.analysis_id, outcome=MemoryOutcome(
-        raw_return=.02, benchmark_return=.01, entry_date=date(2025, 12, 2), exit_date=date(2025, 12, 9),
-        observed_trading_days=5, reflection="HEADLESS_MEMORY_LESSON",
-        resolved_at=datetime(2025, 12, 10, tzinfo=UTC)))
-    captured = []
-    original_structured = ScriptedModel.with_structured_output
-
-    def capture_pm(self, schema, **kwargs):
-        if schema is schemas.ResearchPlan:
-            return RunnableLambda(lambda messages: captured.append(str(messages)) or STRUCTURED[schema])
-        return original_structured(self, schema, **kwargs)
-
-    monkeypatch.setattr(ScriptedModel, "with_structured_output", capture_pm)
     monkeypatch.setattr(trading_graph, "create_tier_client", lambda *a, **k: _Client(ScriptedModel(structured=True)))
-    monkeypatch.setattr(settlement, "settle_all_pending", lambda *a, **k: pytest.fail("No settlement in request"))
-    cli_memory = Path(DEFAULT_CONFIG["memory_log_path"])
-    cli_memory.parent.mkdir(parents=True, exist_ok=True)
-    cli_memory.write_text("CLI_MEMORY_UNCHANGED")
     before = copy.deepcopy(data_config._config)
     settings = ServiceSettings(quick=LLMChoice(provider="chatgpt", model="gpt-5.6-sol"),
                                deep=LLMChoice(provider="chatgpt", model="gpt-5.6-sol"))
-    result = AnalysisEngine(settings=settings, memory=memory).run(
+    result = AnalysisEngine(settings=settings).run(
         AnalysisRequest(ticker="NVDA", analysis_date=TRADE_DATE, analysis_horizon="long_12m", analysts=analysts), user_id=user)
     assert result.quality == quality, result.warning_codes
-    assert result.memory_saved == (quality == "complete")
+    assert not result.memory_saved
     if quality == "partial":
         assert any(code.startswith("UNAVAILABLE_EVIDENCE_") for code in result.warning_codes)
     assert result.final_rating == "Buy" and result.trade_action == "Buy"
@@ -88,9 +54,7 @@ def test_headless_service_real_graph_injects_user_memory_without_cli_side_effect
     assert "**Time Horizon**: Long (12 months)" in decision
     assert "Agent Çalışma İstatistikleri" not in decision
     assert "Market Analyst" not in decision
-    assert any("HEADLESS_MEMORY_LESSON" in prompt for prompt in captured)
     assert before == data_config._config
-    assert cli_memory.read_text() == "CLI_MEMORY_UNCHANGED"
 
 
 @pytest.mark.unit
@@ -111,10 +75,7 @@ def test_a_full_run_reaches_a_logged_decision(tmp_path, monkeypatch, offline):
                     "get_company_guidance", "get_analyst_price_targets", "get_industry_pe",
                     "get_company_pe_history", "ohlcv"}
     assert offline == tool_methods
-    entry, = graph.memory_log.load_entries()
-    assert entry["rating"] == signal
-    assert entry["ticker"] == "NVDA" and entry["date"] == TRADE_DATE
-    assert entry["pending"] is True
+    assert state["past_context"] == ""
 
 
 @pytest.mark.unit
@@ -248,167 +209,6 @@ def test_a_streamed_run_reads_its_own_graph_config(tmp_path, monkeypatch, offlin
     assert set(between) == {"German"}
 
 
-class TimedModel(ScriptedModel):
-    """ScriptedModel that records each call's graph step, prompt and timing."""
-
-    memory: Event = Field(default_factory=Event)
-    analyst: Event = Field(default_factory=Event)
-    seen: list = Field(default_factory=list)    # shared across bound copies
-
-    def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
-        step = (run_manager.metadata or {}).get("langgraph_node") if run_manager else None
-        started = time.monotonic()
-        if step == "agent":
-            self.analyst.set()
-            assert self.memory.wait(10)
-        elif step == "Memory Log":
-            self.memory.set()
-            assert self.analyst.wait(10)
-        result = super()._generate(messages, stop, run_manager, **kwargs)
-        prompt = "\n".join(str(m.content) for m in messages)
-        self.seen.append((step, prompt, started, time.monotonic()))
-        return result
-
-
-@pytest.fixture(params=[None, 5, 30], ids=["configured-default", "5-days", "30-days"])
-def settlement_window(request, monkeypatch):
-    """Generate an entry plus the configured number of later session closes.
-
-    The outcome becomes known on TRADE_DATE for every horizon. Freeze the clock
-    and filter requested ranges so neither wall time nor unused future bars can
-    make an incomplete window appear complete.
-    """
-    from finbotagents.memory import settlement
-
-    config = {} if request.param is None else {"holding_period_days": request.param}
-    days = config.get("holding_period_days", DEFAULT_CONFIG["holding_period_days"])
-    dates = pd.bdate_range(end=TRADE_DATE, periods=days + 1)
-    closes = pd.Series([100.0 + i for i in range(len(dates))], index=dates)
-    decision_date = (dates[0] - pd.offsets.BDay(1)).strftime("%Y-%m-%d")
-
-    def get_closes(ticker, start, end):
-        return closes[(closes.index >= pd.Timestamp(start)) & (closes.index < pd.Timestamp(end))]
-
-    monkeypatch.setattr(settlement, "get_closes", get_closes)
-    monkeypatch.setattr(settlement, "_now", lambda: pd.Timestamp("2026-01-21", tz="UTC"))
-    return config, decision_date, closes
-
-
-@pytest.mark.unit
-def test_past_decisions_settle_alongside_the_analysts(tmp_path, monkeypatch, offline, settlement_window):
-    config, decision_date, _ = settlement_window
-    model = TimedModel()
-    graph = _graph(tmp_path, monkeypatch, model, **config)
-    graph.memory_log.store_decision("NVDA", decision_date, "Rating: Buy\n\nBuy NVDA.")
-
-    state, _ = graph.propagate("NVDA", TRADE_DATE)
-
-    reflections = [c for c in model.seen if c[0] == "Memory Log"]
-    assert len(reflections) == 1                # settled once, inside the run
-    analyst_turns = [c for c in model.seen if c[0] == "agent"]
-    start, end = reflections[0][2:]
-    assert any(start < finish and begin < end for _, _, begin, finish in analyst_turns)
-    settled = next(e for e in graph.memory_log.load_entries() if e["date"] == decision_date)
-    assert not settled["pending"]
-    assert settled["holding"] == f"{graph.config['holding_period_days']}d"
-    assert settled["resolved"] == TRADE_DATE
-    lessons = graph.memory_log.get_past_context("NVDA", as_of=TRADE_DATE)
-    assert settled["reflection"] and settled["reflection"] in lessons
-    assert state["past_context"] == lessons
-
-
-@pytest.mark.unit
-def test_a_settlement_failure_is_noted_and_the_run_goes_on(tmp_path, monkeypatch, offline):
-    """The analysts have spent their tokens by the time the join waits on settlement."""
-    from finbotagents.reporting import write_report_tree
-
-    graph = _graph(tmp_path, monkeypatch, ScriptedModel(structured=True))
-
-    def locked():
-        raise OSError("memory log is locked")
-
-    monkeypatch.setattr(graph, "settle_all_pending", locked)
-    final_state, rating = graph.propagate("NVDA", TRADE_DATE)
-
-    assert rating == "Buy"
-    assert "could not be settled" in final_state["memory_note"]
-    report = write_report_tree(final_state, "NVDA", tmp_path / "report").read_text()
-    assert "Memory log: Past decisions could not be settled" in report
-
-
-@pytest.mark.unit
-def test_the_run_settles_other_tickers_due_decisions_too(tmp_path, monkeypatch, offline, settlement_window):
-    """A ticker a scheduler stopped analysing still gets its decisions settled (#1445)."""
-    config, decision_date, _ = settlement_window
-    graph = _graph(tmp_path, monkeypatch, ScriptedModel(structured=True), **config)
-    graph.memory_log.store_decision("MSFT", decision_date, "Rating: Buy\n\nBuy MSFT.")
-
-    graph.propagate("NVDA", TRADE_DATE)
-
-    msft = next(e for e in graph.memory_log.load_entries() if e["ticker"] == "MSFT")
-    assert not msft["pending"]
-
-
-@pytest.mark.unit
-def test_the_memory_step_reads_lessons_as_of_the_trade_date_and_settles_once(tmp_path, monkeypatch, offline, settlement_window):
-    """A past-dated run reads only lessons known by its date (#1251); a resumed run
-    that re-runs the step settles nothing twice."""
-    config, decision_date, _ = settlement_window
-    graph = _graph(tmp_path, monkeypatch, ScriptedModel(structured=True), **config)
-    graph.memory_log.store_decision("NVDA", decision_date, "Rating: Buy\n\nBuy NVDA.")
-    asked = []
-    real = graph.memory_log.get_past_context
-    monkeypatch.setattr(graph.memory_log, "get_past_context",
-                        lambda ticker, as_of=None, **k: asked.append(as_of) or real(ticker, as_of=as_of, **k))
-    state = {"company_of_interest": "NVDA", "trade_date": "2026-01-20"}
-
-    graph._memory_step(state)
-    assert not graph.memory_log.load_entries()[0]["pending"]
-    log_after_first = (tmp_path / "log.md").read_text()
-    graph._memory_step(state)
-
-    assert asked == ["2026-01-20", "2026-01-20"]
-    assert (tmp_path / "log.md").read_text() == log_after_first
-
-
-@pytest.mark.unit
-def test_decision_waits_for_the_full_configured_window(tmp_path, monkeypatch, settlement_window):
-    from finbotagents.memory import settlement
-
-    config, decision_date, closes = settlement_window
-    graph = _graph(tmp_path, monkeypatch, ScriptedModel(), **config)
-    graph.memory_log.store_decision("NVDA", decision_date, "Rating: Buy\n\nBuy NVDA.")
-    complete_prices = settlement.get_closes
-    # One close short: 30 intervals need 31 closes, including the entry.
-    monkeypatch.setattr(settlement, "get_closes", lambda *a, **k: closes.iloc[:-1])
-    result = graph.settle_all_pending()
-    assert not result.settled and not result.failed
-    assert graph.memory_log.load_entries()[0]["pending"]
-
-    monkeypatch.setattr(settlement, "get_closes", complete_prices)
-    result = graph.settle_all_pending()
-    assert result.settled == [("NVDA", decision_date)] and not result.failed
-    entry = graph.memory_log.load_entries()[0]
-    assert not entry["pending"]
-    assert entry["holding"] == f"{graph.config['holding_period_days']}d"
-    assert entry["resolved"] == TRADE_DATE
-    assert float(entry["raw"].rstrip("%")) == pytest.approx(graph.config["holding_period_days"])
-
-
-@pytest.mark.unit
-def test_configured_window_lessons_are_hidden_until_the_exit_date(tmp_path, monkeypatch, settlement_window):
-    config, decision_date, _ = settlement_window
-    graph = _graph(tmp_path, monkeypatch, ScriptedModel(), **config)
-    graph.memory_log.store_decision("NVDA", decision_date, "Rating: Buy\n\nBuy NVDA.")
-    before_exit = (pd.Timestamp(TRADE_DATE) - pd.offsets.BDay(1)).strftime("%Y-%m-%d")
-
-    earlier = graph._memory_step({"company_of_interest": "NVDA", "trade_date": before_exit})
-    assert earlier["past_context"] == ""
-    assert not graph.memory_log.load_entries()[0]["pending"]
-    on_exit = graph._memory_step({"company_of_interest": "NVDA", "trade_date": TRADE_DATE})
-    assert on_exit["past_context"]
-
-
 @pytest.mark.parametrize("debug", [False, True])
 def test_agent_stats_cover_parallel_nodes_tools_and_reset(tmp_path, monkeypatch, offline, debug):
     graph = _graph(tmp_path, monkeypatch, ScriptedModel(), debug=debug)
@@ -417,7 +217,7 @@ def test_agent_stats_cover_parallel_nodes_tools_and_reset(tmp_path, monkeypatch,
     assert set(rows) == {
         "Market Analyst", "Macro Analyst", "News Analyst", "Fundamentals Analyst",
         "Bull Researcher", "Bear Researcher", "Research Manager", "Trader",
-        "Memory Log",
+        "Central Memory",
     }
     for row in rows.values():
         assert row["status"] == "completed"

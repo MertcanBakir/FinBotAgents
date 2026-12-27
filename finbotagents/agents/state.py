@@ -73,4 +73,4 @@ class AgentState(MessagesState):
     live_started_at: str
     live_owner: str
     past_context: Annotated[str, "Evaluated historical lessons for the Research Manager"]
-    memory_note: Annotated[str, "What the Memory Log step could not settle or read this run, for the report; empty when all went well"]
+    memory_note: Annotated[str, "Optional central memory availability message"]

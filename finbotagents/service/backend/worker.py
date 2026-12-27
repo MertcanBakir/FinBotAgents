@@ -42,7 +42,6 @@ _CHILD_ERRORS = frozenset({
 class DeferredMemory:
     """Read real lessons; defer the new decision to the result transaction."""
 
-    central = True
 
     def __init__(self, repository):
         self.repository = repository

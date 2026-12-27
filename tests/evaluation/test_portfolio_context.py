@@ -101,16 +101,13 @@ def test_load_reads_a_valid_file(tmp_path):
 def _bare_graph(tmp_path):
     from finbotagents.graph.propagation import Propagator
     from finbotagents.graph.trading_graph import FinBotAgentsGraph
-    from finbotagents.memory import TradingMemoryLog
 
     graph = object.__new__(FinBotAgentsGraph)
-    graph.config = {"analysis_horizon": "medium_3m", "memory_log_path": str(tmp_path / "m.md"), "max_debate_rounds": 1}
-    graph.memory_log = TradingMemoryLog(graph.config)
+    graph.config = {"analysis_horizon": "medium_3m", "max_debate_rounds": 1}
+    graph.device_memory = None
     graph.propagator = Propagator()
     graph.selected_analysts = ["market"]
-    graph.settle_pending = lambda t: None
     graph.resolve_instrument_context = lambda t, a="stock", d=None: ""
-    graph._memory_as_of = lambda d: None
     return graph
 
 

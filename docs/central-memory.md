@@ -6,15 +6,17 @@ Europe/Istanbul day at execution start. The internal memory report and context
 endpoint keep analysis_date in America/New_York for stocks and UTC for crypto
 so settlement and existing records share the same market calendar. Historical CLI and mobile
 analyses skip both memory operations. Mobile jobs and private reports still work.
-Backtests keep their own local log. Existing Markdown logs stay on disk and
-are never imported. The standalone SQLite adapter remains local.
+Standalone analysis and backtests neither read nor write central memory.
+Backtest scores never become research context.
 
 ## Database prerequisites
 
 Use the FinBot repository's Supabase migration chain to provision provider
 bindings and central memory. The hosted deployment [checks the required
 columns](../deploy/personal/MIGRATIONS.md#backend-compatibility) before
-restarting services. Existing historical records keep their `LEGACY` status.
+restarting services. The `20261227210206_require_central_memory_contract` migration
+requires an explicit status, a matching source and job, a horizon and its
+session count, and a research rating of `Buy`, `Hold`, `Sell` or `REVIEW`.
 Verify that historical jobs return `memory_saved=false` and live jobs have a
 matching stats row.
 
@@ -75,8 +77,7 @@ unknown. Reported totals can be lower bounds for interrupted or resumed runs.
 Eligible rows start as `PENDING`. The separate evaluation project owns the
 market calendar, due date and `next_evaluation_at` (initially null), claims,
 retries and scoring. Evaluate once after 21, 63 or 252 sessions for short,
-medium or long horizons. The old periodic evaluator is disabled. Until the
-external evaluator is active, new records remain pending.
+medium or long horizons. Until the external evaluator is active, new eligible records remain pending.
 
 The external writer should claim due rows as `EVALUATING`, use `RETRY` or
 `FAILED` for failures and atomically set `EVALUATED`, `outcome` JSON,
@@ -88,5 +89,5 @@ benchmark leaves relative metrics unknown.
 Only complete, evaluated rows for the same owner and asset type, known at run
 start, can reach the Research Manager. Deduplicate by ticker and analysis date.
 Prefer up to five same-ticker same-horizon reports, two same-ticker other-horizon
-reports and one other ticker in the same sector and horizon. The combined
-context is capped at 8,000 characters. No matching rows yields empty context.
+reports and one other ticker in the same sector and horizon. Hosted analyses accept 500 to 8,000
+context characters and default to 8,000. No matching rows yields empty context.
