@@ -35,13 +35,13 @@ The service validates a request and invokes the graph through its adapter. The g
 
 Bull and bear researchers write initial theses in parallel, then each round runs response and update pairs with merge nodes between stages. The configured debate depth controls the number of rounds. The research manager receives rendered analyst findings, debate and memory context. The renderer filters allowed evidence fields, checks metadata, and handles absent or mismatched evidence before constructing the context. These boundaries matter because the text is sent to the model.
 
-The research manager produces a research plan; the trader produces a proposal. The final decision renderer combines those structured outputs deterministically. The research rating (Buy, Hold or Sell, with Overweight and Underweight supported for historical records) and the trader's buy/hold/sell action are separate, and missing or unreliable decisions can be marked for review.
+The research manager produces a research plan; the trader produces a proposal. The final decision renderer combines those structured outputs deterministically. The research rating (Buy, Hold or Sell) and the trader's buy/hold/sell action are separate, and missing or unreliable decisions can be marked for review.
 
 ## Providers and recovery
 
 The dataflow router uses category defaults and any tool-specific vendor configuration. A configured chain is tried in order; it does not silently add vendors outside that chain. Date filtering and source-specific availability rules remain in the dataflow layer. LLM clients resolve provider-specific settings and credentials separately for the quick and deep tiers.
 
-When enabled, graph checkpoints persist execution state for compatible resumes. The graph's run signature and checkpoint lifecycle determine whether a stored run is suitable for recovery. Live runs load only evaluated lessons available at the start of the run. Backtests settle their own isolated local log.
+When enabled, graph checkpoints persist execution state for compatible resumes. The graph's run signature and checkpoint lifecycle determine whether a stored run is suitable for recovery. Live runs load only evaluated lessons available at the start of the run. Backtests keep only per-cell scoring data in `scores.json`. The standalone headless command runs without memory.
 
 ## Hosted jobs
 

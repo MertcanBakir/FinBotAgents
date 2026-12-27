@@ -8,7 +8,7 @@ from datetime import datetime
 from uuid import UUID
 
 from finbotagents import __version__
-from finbotagents.agents.rating import RATINGS_5_TIER, parse_rating
+from finbotagents.agents.rating import RATINGS, parse_rating
 from finbotagents.agents.schemas import TradePlan
 from finbotagents.market_clock import analysis_market_day
 from finbotagents.report_quality import evidence_statuses, report_quality
@@ -92,12 +92,12 @@ def normalize_result(
         raise AnalysisServiceError("RESULT_IDENTITY_MISMATCH")
     explicit = state.get("final_rating")
     parsed = parse_rating(decision)
-    rating = explicit if explicit in RATINGS_5_TIER else parsed
+    rating = explicit if explicit in RATINGS else parsed
     warnings = []
-    if explicit not in (None, "REVIEW", *RATINGS_5_TIER):
+    if explicit not in (None, "REVIEW", *RATINGS):
         warnings.append("INVALID_EXPLICIT_RATING")
         rating = "REVIEW"
-    if explicit == "REVIEW" or (explicit in RATINGS_5_TIER and parsed not in (explicit, "REVIEW")):
+    if explicit == "REVIEW" or (explicit in RATINGS and parsed not in (explicit, "REVIEW")):
         rating = "REVIEW"
         warnings.append("RATING_REQUIRES_REVIEW")
     trade = _text(state.get("trader_investment_plan"))

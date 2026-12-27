@@ -15,12 +15,12 @@ from finbotagents.horizons import AnalysisHorizon
 from finbotagents.market_clock import application_day
 from finbotagents.memory.limits import (
     DEFAULT_CONTEXT_CHARS,
-    MAX_LOCAL_CONTEXT_CHARS,
+    MAX_CENTRAL_CONTEXT_CHARS,
     MIN_CONTEXT_CHARS,
 )
 
 Analyst = Literal["market", "macro", "news", "fundamentals"]
-Rating = Literal["Buy", "Overweight", "Hold", "Underweight", "Sell", "REVIEW"]
+Rating = Literal["Buy", "Hold", "Sell", "REVIEW"]
 Provider = Literal[
     "chatgpt", "openai", "anthropic", "google", "xai", "deepseek", "openrouter",
 ]
@@ -93,12 +93,8 @@ class ServiceSettings(Contract):
     max_debate_rounds: int = Field(default=1, ge=1, le=5, strict=True)
     llm_max_retries: int = Field(default=1, ge=0, le=2, strict=True)
     memory_context_chars: int = Field(
-        default=DEFAULT_CONTEXT_CHARS, ge=MIN_CONTEXT_CHARS, le=MAX_LOCAL_CONTEXT_CHARS, strict=True
+        default=DEFAULT_CONTEXT_CHARS, ge=MIN_CONTEXT_CHARS, le=MAX_CENTRAL_CONTEXT_CHARS, strict=True
     )
-    evaluation_trading_days: int = Field(default=5, ge=1, le=252, strict=True)
-    benchmark: str = "SPY"
-
-    _benchmark = field_validator("benchmark")(validate_ticker)
 
 
 class EffectiveConfig(Contract):

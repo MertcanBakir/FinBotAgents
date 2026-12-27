@@ -1,6 +1,6 @@
 """Symbol normalization must apply on every yfinance path, not just price fetch.
 
-Regression tests for #983 (instrument identity), #984 (reflection returns), and
+Regression tests for #983 (instrument identity), #984 (benchmark returns), and
 the news path: a broker symbol like XAUUSD must resolve to the same Yahoo symbol
 (GC=F) that the price path uses, so identity, realized-return, and news lookups
 hit the right instrument instead of failing/mismatching.
@@ -10,7 +10,7 @@ import pandas as pd
 import finbotagents.agents.context as au
 import finbotagents.dataflows.vendors.yahoo.market as yahoo_market
 import finbotagents.dataflows.vendors.yahoo.news as ynews
-from finbotagents.memory import settlement
+from finbotagents import returns
 
 
 def test_identity_lookup_normalizes_symbol(monkeypatch):
@@ -47,7 +47,7 @@ def test_fetch_returns_normalizes_symbol(monkeypatch):
 
     monkeypatch.setattr(yahoo_market.yf, "Ticker", FakeTicker)
 
-    raw, alpha, days, resolved = settlement.fetch_returns(
+    raw, alpha, days, resolved = returns.fetch_returns(
         "XAUUSD", "2025-01-02", holding_days=5, benchmark="SPY"
     )
 

@@ -16,14 +16,12 @@ from finbotagents.agents.context import (
 )
 from finbotagents.agents.rating import run_rating
 from finbotagents.dataflows.config import run_config, run_config_context, set_config
-from finbotagents.dataflows.date_window import get_current_date, is_historical
+from finbotagents.dataflows.date_window import get_current_date
 from finbotagents.dataflows.symbols import safe_ticker_component
 from finbotagents.default_config import DEFAULT_CONFIG
 from finbotagents.horizons import parse_analysis_horizon
 from finbotagents.llm_clients import create_tier_client, tier_provider
 from finbotagents.market_clock import market_clock
-from finbotagents.memory import TradingMemoryLog, settlement
-from finbotagents.memory.reflection import Reflector
 from finbotagents.reporting import default_report_path, write_report_tree
 
 from .checkpointer import checkpoint_step, clear_checkpoint, get_checkpointer, thread_id
@@ -50,7 +48,7 @@ def _validate_trade_date(trade_date) -> str:
 # Config keys that do not change what a run writes: where it keeps its files,
 # whether it checkpoints, and how often it retries a provider.
 _NOT_IN_SIGNATURE = frozenset({
-    "results_dir", "data_cache_dir", "memory_log_path", "checkpoint_enabled", "llm_max_retries",
+    "results_dir", "data_cache_dir", "checkpoint_enabled", "llm_max_retries",
 })
 
 
@@ -97,7 +95,6 @@ class FinBotAgentsGraph:
         self.quick_thinking_llm = create_tier_client(self.config, "quick", **extra).get_llm()
 
         self.device_memory = None
-        self.memory_log = TradingMemoryLog(self.config)
 
         self.graph_setup = GraphSetup(
             self.quick_thinking_llm,
@@ -108,7 +105,6 @@ class FinBotAgentsGraph:
         self.propagator = Propagator(
             max_recur_limit=self.config["max_recur_limit"],
         )
-        self.reflector = Reflector(self.quick_thinking_llm)
 
         # Graph-shape-affecting run choices, kept for the checkpoint signature.
         self.selected_analysts = tuple(selected_analysts)
@@ -135,16 +131,6 @@ class FinBotAgentsGraph:
         identity = resolve_instrument_identity(ticker)
         return InstrumentContext(build_instrument_context(ticker, asset_type, identity, trade_date), identity)
 
-    def _memory_as_of(self, trade_date) -> str | None:
-        """Point-in-time cutoff for past-context lessons (#1251).
-
-        A historical/backtest run (trade date before today) filters lessons to
-        those already resolved by the trade date. A current-date run returns
-        None, disabling the filter so live behavior and pre-migration entries
-        (which have no stored resolution date) are unaffected.
-        """
-        return str(trade_date) if is_historical(trade_date) else None
-
     def _run_signature(self, asset_type: str) -> str:
         """Run inputs that must invalidate a checkpoint if changed.
 
@@ -164,11 +150,11 @@ class FinBotAgentsGraph:
             f"asset={asset_type}",
             # The layout itself: a checkpoint saved when analysts ran one after
             # another has pending nodes this graph no longer has, and one saved
-            # before the Memory Log step would resume without the lessons.
+            # before the Central Memory step would resume without the lessons.
             "analysts=parallel",
             "news=prefetched",
             "market_clock=v1",
-            "memory=parallel",
+            "memory=central-v1",
             f"settings={digest}",
         ])
 
@@ -183,7 +169,7 @@ class FinBotAgentsGraph:
         successful node on a subsequent invocation with the same ticker+date.
 
         Returns ``(final_state, signal)`` where current ratings are Buy, Hold or Sell.
-        Historical ratings may include Overweight and Underweight. Guard
+        Guard
         against unreadable decisions with ``is_review``.
         """
         with market_clock(asset_type):
@@ -298,9 +284,7 @@ class FinBotAgentsGraph:
     def create_run_state(self, company_name, trade_date, asset_type: str = "stock"):
         """Build a run's initial state; propagate() and the CLI both start here.
 
-        Injects the resolved instrument identity for every agent (#814). The
-        memory log's lessons are not here: the graph's Memory Log step settles
-        and loads them alongside the analysts (see ``_memory_step``).
+        The central memory step runs alongside the analysts.
         """
         from time import monotonic
 
@@ -351,80 +335,22 @@ class FinBotAgentsGraph:
         return pre
 
     def _memory_step(self, state):
-        """The graph's Memory Log step, alongside the analysts (#1428): settle every
-        ticker's due decisions (#1445), then return the lessons known by the
-        trade date for the Research Manager (#1251).
-
-        Settling fetches prices and asks the model for a reflection per decision,
-        so it runs beside the analysts instead of before them. A failure here
-        does not end the run: the analysts' work is kept, the lessons already in
-        the log are used, and the report says what could not be settled.
-        """
-        if "cli_memory_scope" in self.config:
-            if self.device_memory:
-                return self.device_memory.context(state)
-            return {"past_context": "", "memory_note": ""}
-        note = ""
-        try:
-            # Another run settling the same log does the work; this one goes on.
-            done = self.settle_all_pending(wait=False)
-            if done.failed:
-                note = (f"{len(done.failed)} past decision(s) could not be settled this run "
-                        "and stay pending.")
-        except Exception as exc:
-            logger.warning("Settling past decisions failed: %s", exc)
-            note = f"Past decisions could not be settled this run ({type(exc).__name__}); they stay pending."
-        try:
-            past_context = self.memory_log.get_past_context(
-                state["company_of_interest"], as_of=self._memory_as_of(state["trade_date"]))
-        except Exception as exc:
-            logger.warning("Reading the memory log failed: %s", exc)
-            past_context = ""
-            note = note or f"The memory log could not be read this run ({type(exc).__name__})."
-        return {"past_context": past_context, "memory_note": note}
-
-    def settle_pending(self, company_name) -> settlement.Settlement:
-        """Settle this ticker's decisions whose holding window has now traded.
-
-        A run settles every due decision alongside its analysts, so its own
-        decision stays pending until a later run. A caller that is done
-        analyzing a ticker (a backtest sweep, a scheduled job) calls this to
-        settle it now. Returns what was settled and what failed.
-        """
-        with run_config(self.config):
-            return settlement.settle_pending(company_name, self.memory_log, self.reflector, self.config)
-
-    def settle_all_pending(self, wait: bool = True) -> settlement.Settlement:
-        """Settle every ticker's decisions whose holding window has now traded (#1445).
-
-        For a scheduler whose tickers rotate: a ticker it stops analysing would
-        otherwise keep its decisions pending, and their lessons out of later runs.
-        With ``wait=False`` a pass already running on the same log is not waited for.
-        """
-        with run_config(self.config):
-            return settlement.settle_all_pending(self.memory_log, self.reflector, self.config, wait=wait)
+        """Only a configured live CLI client may read evaluated lessons."""
+        if self.device_memory is not None:
+            return self.device_memory.context(state)
+        return {"past_context": "", "memory_records_used": 0, "memory_note": ""}
 
     def record_decision(self, company_name, trade_date, final_state):
-        """Record a finished run: its state log, and its decision in the memory log
-        for reflection on the next same-ticker run. propagate() and the CLI both end here."""
+        """Keep the run state and publish only when live memory is enabled."""
+        if self.config.get("backtest_run"):
+            return
         self._log_state(trade_date, final_state)
-        decision = final_state.get("final_trade_decision")
-        if not decision:
-            logger.warning("No final decision for %s on %s; nothing added to the memory log",
-                           company_name, trade_date)
-            return
-        if "cli_memory_scope" in self.config:
-            if self.device_memory:
-                self.device_memory.publish(final_state, self.config)
-            return
-        self.memory_log.store_decision(
-            ticker=company_name, trade_date=trade_date, final_trade_decision=decision,
-            rating=run_rating(final_state),
-        )
+        if self.device_memory is not None and final_state.get("final_trade_decision"):
+            self.device_memory.publish(final_state, self.config)
 
     def _run_graph(self, company_name, trade_date, asset_type: str = "stock",
                    checkpoint_thread_id: str | None = None):
-        """Execute the graph and write the resulting state to disk and memory log."""
+        """Execute the graph and write the resulting state to disk and optional central memory."""
         init_agent_state = self.create_run_state(company_name, trade_date, asset_type)
         self.agent_stats.reset()
         args = self.propagator.get_graph_args(callbacks=[self.agent_stats])

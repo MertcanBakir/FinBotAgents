@@ -11,7 +11,7 @@ from tests.support.paths import PROJECT_ROOT
 MODULES = [
     'cli.main', 'cli.prompts', 'cli.model_selection', 'cli.provider_selection',
     'cli.validation', 'cli.display', 'cli.display_buffer', 'cli.styles',
-    'cli.selection_helpers', 'cli.run_writer', 'cli.reports', 'finbotagents.memory.limits',
+    'cli.selection_helpers', 'cli.run_writer', 'cli.reports', 'finbotagents.memory.limits', 'finbotagents.returns',
     'finbotagents.agents.managers.research_debate_context',
     'finbotagents.agents.managers.research_context',
     'finbotagents.agents.analyst_support.research_formatting',
@@ -62,7 +62,7 @@ for name in sys.argv[1:]:
 def test_independent_imports(modules, tmp_path):
     env = os.environ.copy()
     env.update(HOME=str(tmp_path), PYTHONDONTWRITEBYTECODE='1', FINBOTAGENTS_RESULTS_DIR=str(tmp_path / 'results'),
-               FINBOTAGENTS_CACHE_DIR=str(tmp_path / 'cache'), FINBOTAGENTS_MEMORY_LOG_PATH=str(tmp_path / 'memory'))
+               FINBOTAGENTS_CACHE_DIR=str(tmp_path / 'cache'))
     result = subprocess.run([sys.executable, '-c', GUARD, *modules], cwd=PROJECT_ROOT,
                             env=env, text=True, capture_output=True, timeout=30)
     assert result.returncode == 0, f'{modules}: exit {result.returncode}: {result.stderr}'

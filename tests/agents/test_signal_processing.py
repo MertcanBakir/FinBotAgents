@@ -1,8 +1,8 @@
-"""Parse ratings in current and historical decisions without a model call."""
+"""Parse ratings in research decisions without a model call."""
 
 import pytest
 
-from finbotagents.agents.rating import RATING_REVIEW, RATINGS_5_TIER, extract_rating, parse_rating
+from finbotagents.agents.rating import RATING_REVIEW, RATINGS, extract_rating, parse_rating
 
 # ---------------------------------------------------------------------------
 # Heuristic parser
@@ -14,18 +14,14 @@ class TestParseRating:
     def test_explicit_label_buy(self):
         assert parse_rating("Rating: Buy\nReasoning here.") == "Buy"
 
-    def test_explicit_label_overweight(self):
-        assert parse_rating("Rating: Overweight\nDetails.") == "Overweight"
-
     def test_explicit_label_with_markdown_bold_value(self):
         # Regression: Rating: **Sell** — markdown around the value.
         assert parse_rating("Rating: **Sell**\nExit immediately.") == "Sell"
 
     def test_explicit_label_with_markdown_bold_label(self):
-        assert parse_rating("**Rating**: Underweight\nTrim exposure.") == "Underweight"
+        assert parse_rating("**Rating**: Sell\nTrim exposure.") == "Sell"
 
-    def test_historical_markdown_rating(self):
-        # Historical labeled decisions must continue to parse.
+    def test_markdown_rating(self):
         text = (
             "**Rating**: Buy\n\n"
             "**Executive Summary**: Enter at $189-192, 6% portfolio cap.\n\n"
@@ -45,16 +41,14 @@ class TestParseRating:
         # A decision nobody can read is not a Hold; recording one invents a call.
         assert parse_rating("No clear directional signal at this time.") == RATING_REVIEW
 
-    def test_no_rating_custom_default(self):
-        assert parse_rating("Plain prose.", default="Underweight") == "Underweight"
-
-    def test_all_five_tiers_recognised(self):
-        for r in RATINGS_5_TIER:
+    def test_all_research_ratings_recognised(self):
+        assert RATINGS == ("Buy", "Hold", "Sell")
+        for r in RATINGS:
             assert parse_rating(f"Rating: {r}") == r
 
     def test_fullwidth_colon_is_parsed_not_reviewed(self):
-        # `Rating：Overweight` (fullwidth colon) is read, not sent to review (#1170).
-        assert parse_rating("Rating：Overweight\n理由はこちら。") == "Overweight"
+        # `Rating：Buy` (fullwidth colon) is read, not sent to review (#1170).
+        assert parse_rating("Rating：Buy\n理由はこちら。") == "Buy"
 
 
 @pytest.mark.unit
@@ -68,6 +62,4 @@ class TestExtractRating:
         assert extract_rating("The buyer was holding shares.") is None
 
     def test_parse_rating_defaults_to_review(self):
-        # The memory log tags an unreadable decision REVIEW, never a tradeable rating.
         assert parse_rating("No rating here.") == RATING_REVIEW
-        assert parse_rating("No rating here.", default="Underweight") == "Underweight"

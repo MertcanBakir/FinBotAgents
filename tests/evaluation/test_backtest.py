@@ -1,25 +1,22 @@
-"""Backtesting: many single-shot decisions, scored by the memory log.
+"""Offline backtest scoring, resumption and isolation."""
 
-A run already records its rating and later settles it with realized and alpha
-return against the regional benchmark. A backtest is that machinery over a grid
-of tickers and dates, aggregated. It evaluates decision quality; it does not
-simulate a portfolio, so there is no execution, no fees and no equity curve.
-"""
-
-from __future__ import annotations
+import json
 
 import pytest
 
+from finbotagents.agents.rating import parse_rating
 from finbotagents.backtest import iter_grid, run_backtest, summarize
-from finbotagents.memory import TradingMemoryLog
-from finbotagents.memory.settlement import Settlement
 
 DECISION = "Rating: Buy\n\nbuy it"
 
 
 @pytest.mark.unit
 def test_grid_spacing_and_canonical_dates():
-    assert iter_grid("2026-01-05", "2026-01-20", every_n_days=7) == ["2026-01-05", "2026-01-12", "2026-01-19"]
+    assert iter_grid("2026-01-05", "2026-01-20", every_n_days=7) == [
+        "2026-01-05",
+        "2026-01-12",
+        "2026-01-19",
+    ]
 
 
 @pytest.mark.unit
@@ -37,7 +34,7 @@ def test_grid_rejects_a_non_canonical_date():
 
 
 class _FakeGraph:
-    """Stands in for FinBotAgentsGraph, writing to the log the harness gave it."""
+    """Stands in for FinBotAgentsGraph, returning a single research signal."""
 
     instances: list = []
     fail_on: set = set()
@@ -45,21 +42,14 @@ class _FakeGraph:
     def __init__(self, selected_analysts=None, config=None, **kw):
         self.analysts = list(selected_analysts) if selected_analysts else None
         self.config = config
-        self.memory_log = TradingMemoryLog(config)
         self.calls = []
-        self.settled = []
         _FakeGraph.instances.append(self)
 
     def propagate(self, ticker, trade_date, asset_type="stock"):
         self.calls.append((ticker, trade_date))
         if (ticker, trade_date) in _FakeGraph.fail_on:
             raise RuntimeError("vendor exploded")
-        self.memory_log.store_decision(ticker, trade_date, DECISION)
         return {"final_trade_decision": DECISION}, "Buy"
-
-    def settle_pending(self, ticker):
-        self.settled.append(ticker)
-        return Settlement()
 
 
 @pytest.fixture(autouse=True)
@@ -69,21 +59,33 @@ def _fake_graph(monkeypatch, tmp_path):
     _FakeGraph.instances = []
     _FakeGraph.fail_on = set()
     monkeypatch.setattr(bt, "FinBotAgentsGraph", _FakeGraph)
+    monkeypatch.setattr(bt, "fetch_returns", lambda *args: (None,) * 4)
     return _FakeGraph
 
 
 def _config(tmp_path):
-    return {"results_dir": str(tmp_path / "results"), "analysis_horizon": "medium_3m",
-            "memory_log_path": str(tmp_path / "live_trading_memory.md")}
+    return {"results_dir": str(tmp_path / "results"), "analysis_horizon": "medium_3m"}
 
 
 @pytest.mark.unit
-def test_the_live_memory_log_is_never_written(tmp_path):
-    config = _config(tmp_path)
-    result = run_backtest(["NVDA"], ["2026-01-05", "2026-01-12"], config)
-
-    assert not (tmp_path / "live_trading_memory.md").exists()
-    assert result.log_path.exists() and result.cells_run == 2
+def test_backtest_keeps_only_scores_and_retries_pending_without_models(tmp_path, monkeypatch):
+    result = run_backtest(["NVDA"], ["2026-01-05"], _config(tmp_path))
+    assert summarize(result).pending == 1
+    assert json.loads(result.log_path.read_text()) == [
+        {
+            "ticker": "NVDA",
+            "date": "2026-01-05",
+            "rating": "Buy",
+            "days": 63,
+            "benchmark": "SPY",
+            "alpha": None,
+        }
+    ]
+    monkeypatch.setattr(
+        "finbotagents.backtest.fetch_returns", lambda *a: (0.1, 0.04, 63, "2026-04-10")
+    )
+    again = run_backtest(["NVDA"], ["2026-01-05"], _config(tmp_path), run_id=result.run_id)
+    assert summarize(again).resolved == 1 and len(_FakeGraph.instances) == 1
 
 
 @pytest.mark.unit
@@ -98,14 +100,6 @@ def test_a_cell_already_in_the_log_is_not_run_again(tmp_path):
 
 
 @pytest.mark.unit
-def test_every_ticker_is_settled_after_the_grid(tmp_path):
-    """Settlement runs at the start of the next same-ticker run, so the last
-    date of each ticker would stay pending without an explicit pass."""
-    run_backtest(["NVDA", "AAPL"], ["2026-01-05", "2026-01-12"], _config(tmp_path))
-    assert sorted(_FakeGraph.instances[-1].settled) == ["AAPL", "NVDA"]
-
-
-@pytest.mark.unit
 def test_a_failed_cell_does_not_abort_the_sweep(tmp_path):
     _FakeGraph.fail_on = {("NVDA", "2026-01-05")}
     result = run_backtest(["NVDA"], ["2026-01-05", "2026-01-12"], _config(tmp_path))
@@ -116,22 +110,36 @@ def test_a_failed_cell_does_not_abort_the_sweep(tmp_path):
 
 # --- reading the result ------------------------------------------------------
 
-def _log_with(tmp_path, rows):
-    log = TradingMemoryLog({"memory_log_path": str(tmp_path / "m.md")})
-    for ticker, date, decision, outcome in rows:
-        log.store_decision(ticker, date, decision)
-        if outcome is not None:
-            log.update_with_outcome(ticker, date, outcome[0], outcome[1], 5, "note", "2026-02-01")
-    return tmp_path / "m.md"
+
+def _log_with(tmp_path, rows, days=5):
+    path = tmp_path / "scores.json"
+    path.write_text(
+        json.dumps(
+            [
+                {
+                    "ticker": ticker,
+                    "date": date,
+                    "rating": parse_rating(decision),
+                    "days": days,
+                    "alpha": outcome[1] if outcome else None,
+                }
+                for ticker, date, decision, outcome in rows
+            ]
+        )
+    )
+    return path
 
 
 @pytest.mark.unit
 def test_summary_scores_resolved_cells_and_keeps_pending_out_of_the_average(tmp_path):
-    log = _log_with(tmp_path, [
-        ("NVDA", "2026-01-05", "Rating: Buy\n\nx", (0.10, 0.04)),
-        ("NVDA", "2026-01-12", "Rating: Buy\n\nx", (-0.02, -0.02)),
-        ("AAPL", "2026-01-05", "Rating: Sell\n\nx", None),
-    ])
+    log = _log_with(
+        tmp_path,
+        [
+            ("NVDA", "2026-01-05", "Rating: Buy\n\nx", (0.10, 0.04)),
+            ("NVDA", "2026-01-12", "Rating: Buy\n\nx", (-0.02, -0.02)),
+            ("AAPL", "2026-01-05", "Rating: Sell\n\nx", None),
+        ],
+    )
 
     summary = summarize(log)
 
@@ -182,73 +190,37 @@ def test_a_run_id_cannot_escape_the_results_directory(tmp_path):
 
 
 @pytest.mark.unit
-def test_a_failed_settlement_does_not_lose_the_remaining_tickers(tmp_path, monkeypatch):
-    """Settlement reflects with an LLM, so it can fail; the sweep still returns
-    its result and every other ticker still gets settled."""
-    settled = []
-
-    def _settle(self, ticker):
+def test_price_failure_does_not_lose_the_remaining_tickers(tmp_path, monkeypatch):
+    def prices(ticker, *args):
         if ticker == "NVDA":
-            raise RuntimeError("reflector timed out")
-        settled.append(ticker)
-        return Settlement()
+            raise RuntimeError("unavailable")
+        return 0.1, 0.04, 63, "2026-04-10"
 
-    monkeypatch.setattr(_FakeGraph, "settle_pending", _settle, raising=False)
+    monkeypatch.setattr("finbotagents.backtest.fetch_returns", prices)
     result = run_backtest(["NVDA", "AAPL"], ["2026-01-05"], _config(tmp_path))
-
-    assert result.cells_run == 2
-    assert settled == ["AAPL"]
-    assert result.settlement_failures == [("NVDA", "reflector timed out")]
+    assert result.settlement_failures == [("NVDA", "2026-01-05: unavailable")]
+    assert summarize(result).resolved == summarize(result).pending == 1
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize("failure", ["prices", "reflection"])
-def test_handled_settlement_failures_reach_the_backtest_result(tmp_path, monkeypatch, failure):
-    from types import SimpleNamespace
-
-    from finbotagents.memory import settlement
-
-    def returns(ticker, *args, **kwargs):
-        if ticker == "AAPL":
-            return None, None, None, None  # an incomplete window is not a failure
-        if failure == "prices":
-            raise RuntimeError("vendor unavailable")
-        return 0.1, 0.02, 5, "2026-02-01"
-
-    def reflect(**kwargs):
-        raise RuntimeError("reflector timed out")
-
-    def settle(self, ticker):
-        self.settled.append(ticker)
-        return settlement.settle_pending(
-            ticker, self.memory_log, SimpleNamespace(reflect_on_final_decision=reflect), self.config,
-        )
-
-    monkeypatch.setattr(settlement, "fetch_returns", returns)
-    monkeypatch.setattr(_FakeGraph, "settle_pending", settle)
-    result = run_backtest(
-        ["NVDA", "AAPL"], ["2026-01-05", "2026-01-12"], _config(tmp_path),
-    )
-
-    reason = ("prices unavailable: vendor unavailable" if failure == "prices"
-              else "reflection failed: reflector timed out")
-    assert result.settlement_failures == [
-        ("NVDA", f"2026-01-05: {reason}"),
-        ("NVDA", f"2026-01-12: {reason}"),
-    ]
-    assert _FakeGraph.instances[-1].settled == ["NVDA", "AAPL"]
-    assert result.cells_run == 4 and not result.failures
-    assert len(_FakeGraph.instances[-1].memory_log.get_pending_entries()) == 4
+def test_review_has_no_direction(tmp_path):
+    summary = summarize(_log_with(tmp_path, [("NVDA", "2026-01-05", "Unreadable", None)]))
+    assert summary.unscored == 1 and summary.resolved == summary.pending == 0
 
 
 @pytest.mark.unit
 def test_pending_note_appears_only_when_something_is_pending(tmp_path):
     settled = [("NVDA", "2026-01-05", DECISION, (0.1, 0.05))]
     assert "Pending" not in summarize(_log_with(tmp_path, settled)).render()
-    assert "Pending" in summarize(_log_with(tmp_path, settled + [("AAPL", "2026-01-05", DECISION, None)])).render()
+    assert (
+        "Pending"
+        in summarize(
+            _log_with(tmp_path, settled + [("AAPL", "2026-01-05", DECISION, None)])
+        ).render()
+    )
 
 
 # --- scoring reads the direction the rating claimed ---------------------------
+
 
 def _scored(tmp_path, rows):
     log = _log_with(tmp_path, rows)
@@ -259,12 +231,14 @@ def _scored(tmp_path, rows):
 def test_a_bearish_call_that_fell_counts_as_right(tmp_path):
     """Alpha below the benchmark is the outcome a Sell predicted; scoring it as
     a miss reported the system as wrong exactly when it was right."""
-    scores = _scored(tmp_path, [
-        ("NVDA", "2026-01-05", "**Rating**: Sell\n\nx", (-0.08, -0.05)),
-        ("AAPL", "2026-01-05", "**Rating**: Underweight\n\nx", (-0.03, -0.02)),
-    ])
-    assert scores["Sell"].hit_rate == 1.0
-    assert scores["Underweight"].hit_rate == 1.0
+    scores = _scored(
+        tmp_path,
+        [
+            ("NVDA", "2026-01-05", "**Rating**: Sell\n\nx", (-0.08, -0.05)),
+            ("AAPL", "2026-01-05", "**Rating**: Sell\n\nx", (-0.03, -0.02)),
+        ],
+    )
+    assert scores["Sell"].hit_rate == 1.0 and scores["Sell"].count == 2
 
 
 @pytest.mark.unit
@@ -275,10 +249,13 @@ def test_a_bearish_call_that_rose_counts_as_wrong(tmp_path):
 
 @pytest.mark.unit
 def test_a_bullish_call_is_scored_the_same_way_as_before(tmp_path):
-    scores = _scored(tmp_path, [
-        ("NVDA", "2026-01-05", "**Rating**: Buy\n\nx", (0.10, 0.04)),
-        ("AAPL", "2026-01-05", "**Rating**: Buy\n\nx", (-0.02, -0.02)),
-    ])
+    scores = _scored(
+        tmp_path,
+        [
+            ("NVDA", "2026-01-05", "**Rating**: Buy\n\nx", (0.10, 0.04)),
+            ("AAPL", "2026-01-05", "**Rating**: Buy\n\nx", (-0.02, -0.02)),
+        ],
+    )
     assert scores["Buy"].hit_rate == 0.5
 
 
@@ -291,8 +268,9 @@ def test_hold_claims_no_direction_so_it_gets_no_hit_rate(tmp_path):
 
 @pytest.mark.unit
 def test_the_report_names_the_window_the_scores_cover(tmp_path):
-    text = summarize(_log_with(tmp_path, [
-        ("NVDA", "2026-01-05", "**Rating**: Buy\n\nx", (0.1, 0.05))])).render()
+    text = summarize(
+        _log_with(tmp_path, [("NVDA", "2026-01-05", "**Rating**: Buy\n\nx", (0.1, 0.05))])
+    ).render()
     assert "5" in text and "day" in text.lower()
     assert "Hold" not in text or "no direction" in text.lower()
 
@@ -301,11 +279,8 @@ def test_the_report_names_the_window_the_scores_cover(tmp_path):
 def test_the_window_reported_is_the_one_the_outcomes_used(tmp_path):
     """The log records the window each outcome was measured over; the summary
     must not claim a different one."""
-    log = TradingMemoryLog({"memory_log_path": str(tmp_path / "m.md")})
-    log.store_decision("NVDA", "2026-01-05", "**Rating**: Buy\n\nx")
-    log.update_with_outcome("NVDA", "2026-01-05", 0.1, 0.04, 21, "note", "2026-02-01")
-
-    assert "21 trading days" in summarize(tmp_path / "m.md").render()
+    path = _log_with(tmp_path, [("NVDA", "2026-01-05", DECISION, (0.1, 0.04))], days=21)
+    assert "21 trading days" in summarize(path).render()
 
 
 @pytest.mark.unit
@@ -320,7 +295,7 @@ def test_a_backtest_result_is_summarized_directly(tmp_path):
 
 @pytest.mark.unit
 def test_a_log_path_that_does_not_exist_is_an_error_not_an_empty_summary(tmp_path):
-    missing = tmp_path / "no-such-dir" / "m.md"
+    missing = tmp_path / "no-such-dir" / "missing.json"
 
     with pytest.raises(FileNotFoundError):
         summarize(missing)
@@ -331,7 +306,7 @@ def test_a_log_path_that_does_not_exist_is_an_error_not_an_empty_summary(tmp_pat
 def test_a_result_whose_cells_all_failed_summarizes_as_empty(tmp_path):
     from finbotagents.backtest import BacktestResult
 
-    result = BacktestResult(run_id="r", log_path=tmp_path / "never-written.md")
+    result = BacktestResult(run_id="r", log_path=tmp_path / "never-written.json")
 
     assert summarize(result).resolved == 0
 
@@ -340,11 +315,19 @@ def test_a_result_whose_cells_all_failed_summarizes_as_empty(tmp_path):
 def test_progress_is_reported_before_each_cell(tmp_path):
     seen = []
 
-    run_backtest(["NVDA", "AAPL"], ["2026-01-05", "2026-01-12"], _config(tmp_path),
-                 progress=lambda done, total, ticker, date: seen.append((done, total, ticker, date)))
+    run_backtest(
+        ["NVDA", "AAPL"],
+        ["2026-01-05", "2026-01-12"],
+        _config(tmp_path),
+        progress=lambda done, total, ticker, date: seen.append((done, total, ticker, date)),
+    )
 
-    assert seen == [(1, 4, "NVDA", "2026-01-05"), (2, 4, "NVDA", "2026-01-12"),
-                    (3, 4, "AAPL", "2026-01-05"), (4, 4, "AAPL", "2026-01-12")]
+    assert seen == [
+        (1, 4, "NVDA", "2026-01-05"),
+        (2, 4, "NVDA", "2026-01-12"),
+        (3, 4, "AAPL", "2026-01-05"),
+        (4, 4, "AAPL", "2026-01-12"),
+    ]
 
 
 @pytest.mark.unit
@@ -352,8 +335,13 @@ def test_a_resumed_sweep_reports_only_the_cells_it_runs(tmp_path):
     first = run_backtest(["NVDA"], ["2026-01-05"], _config(tmp_path))
     seen = []
 
-    run_backtest(["NVDA"], ["2026-01-05", "2026-01-12"], _config(tmp_path), run_id=first.run_id,
-                 progress=lambda done, total, ticker, date: seen.append((done, total, date)))
+    run_backtest(
+        ["NVDA"],
+        ["2026-01-05", "2026-01-12"],
+        _config(tmp_path),
+        run_id=first.run_id,
+        progress=lambda done, total, ticker, date: seen.append((done, total, date)),
+    )
 
     assert seen == [(1, 1, "2026-01-12")]
 
@@ -363,7 +351,6 @@ def test_a_ticker_or_date_given_twice_runs_and_settles_once(tmp_path):
     run_backtest(["NVDA", "NVDA"], ["2026-01-05", "2026-01-05"], _config(tmp_path))
     graph = _FakeGraph.instances[-1]
     assert graph.calls == [("NVDA", "2026-01-05")]
-    assert graph.settled == ["NVDA"]
 
 
 @pytest.mark.unit
@@ -375,3 +362,18 @@ def test_backtest_refuses_missing_horizon_before_creating_a_sweep(tmp_path):
         run_backtest(["NVDA"], ["2026-01-05"], config)
 
     assert not (tmp_path / "results").exists()
+
+
+@pytest.mark.unit
+def test_review_is_never_scored_and_resume_requires_lock(tmp_path, monkeypatch):
+    from finbotagents.dataflows.files import locked
+
+    monkeypatch.setattr(_FakeGraph, "propagate", lambda *args: ({}, "REVIEW"))
+    monkeypatch.setattr("finbotagents.backtest.fetch_returns", lambda *args: pytest.fail("scored"))
+    args = (["NVDA"], ["2026-01-05"], _config(tmp_path))
+    result = run_backtest(*args)
+    with locked(result.log_path), pytest.raises(RuntimeError, match="already running"):
+        run_backtest(*args, run_id=result.run_id)
+    resumed = run_backtest(*args, run_id=result.run_id)
+    assert resumed.skipped == 1
+    assert summarize(resumed).unscored == 1

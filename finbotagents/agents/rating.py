@@ -1,28 +1,14 @@
-"""Rating parser for current decisions and historical five-tier memory entries.
-
-``extract_rating`` returns ``None`` when no rating can be found, and every
-caller turns that into ``REVIEW`` rather than a tradeable position: a decision
-nobody can read is not a Hold, and a Hold recorded in its place is quoted back to
-the next run as a call that was never made (#1170).
-"""
+"""Parse a three-way research decision. Unreadable output requires review."""
 
 from __future__ import annotations
 
 import re
 import unicodedata
 
-# Canonical, ordered 5-tier scale (most bullish to most bearish).
-RATINGS_5_TIER: tuple[str, ...] = (
-    "Buy", "Overweight", "Hold", "Underweight", "Sell",
-)
-
-# Signal emitted when the model's decision has no recognizable rating. It is not
-# a tradeable position: it flags output that needs a human/re-run rather than
-# silently degrading to Hold. Callers that map the signal onto the 5-tier enum
-# (e.g. a rating enum conversion) should guard with ``is_review`` first.
+RATINGS = ("Buy", "Hold", "Sell")
 RATING_REVIEW = "REVIEW"
 
-_RATING_SET = {r.lower() for r in RATINGS_5_TIER}
+_RATING_SET = {r.lower() for r in RATINGS}
 
 # Matches "Rating: X" / "rating - X" / "Rating — **X**" — tolerates markdown
 # bold wrappers and any dash or colon a model writes as the separator. "rating"
@@ -30,7 +16,7 @@ _RATING_SET = {r.lower() for r in RATINGS_5_TIER}
 _RATING_LABEL_RE = re.compile(r"(?<![a-z])rating\b[^:\-\u2010-\u2015]*[:\-\u2010-\u2015][\s*]*(\w+)",
                               re.IGNORECASE)
 
-# The decision's own rating line, including historical formats ("- **Rating**: X", "**Final Rating**: X", "## Our rating - X"): an
+# The decision's own rating line, including Markdown formats ("- **Rating**: X", "**Final Rating**: X", "## Our rating - X"): an
 # optional list marker, emphasis and heading marks, and only words naming the
 # decision itself before "rating". "Consensus rating: Buy" or "Trader's rating:
 # Buy" is someone else's rating.
@@ -45,10 +31,10 @@ _RATING_LINE_RE = re.compile(
 _RATING_SCALE_RE = re.compile(r"rating\s*(scale|options|legend)", re.IGNORECASE)
 
 def extract_rating(text: str) -> str | None:
-    """Extract a 5-tier rating from its label, or ``None`` if there is none.
+    """Extract a research rating from its label, or ``None`` if there is none.
 
     Reads an explicit "Rating: X" label (tolerant of markdown bold) in the
-    NFKC-normalized text, so fullwidth punctuation like ``Rating：Overweight``
+    NFKC-normalized text, so fullwidth punctuation like ``Rating：Buy``
     matches as ASCII does: the decision's opening rating line, else its own
     rating lines or, failing those, every label, when they agree.
     """
@@ -85,23 +71,17 @@ def extract_rating(text: str) -> str | None:
     return found[0] if found and len(set(found)) == 1 else None
 
 
-def parse_rating(text: str, default: str = RATING_REVIEW) -> str:
-    """Extract a 5-tier rating, or ``REVIEW`` when the decision has none.
-
-    For callers that need a string for every decision, such as the memory log's
-    entry tag. The default is the review sentinel, never a tradeable rating.
-    """
-    rating = extract_rating(text)
-    return rating if rating is not None else default
+def parse_rating(text: str) -> str:
+    """Keep missing or ambiguous decisions out of tradeable ratings."""
+    return extract_rating(text) or RATING_REVIEW
 
 
 def run_rating(final_state: dict) -> str:
-    """A finished run's research rating, else read from its decision.
-
-    The fallback serves a state without ``final_rating``, such as a run an older
-    version completed and a checkpoint hands back unchanged.
-    """
-    return final_state.get("final_rating") or parse_rating(final_state.get("final_trade_decision", ""))
+    """Reject unsupported explicit values even when prose contains a different call."""
+    rating = final_state.get("final_rating")
+    if rating is None:
+        return parse_rating(final_state.get("final_trade_decision", ""))
+    return rating if rating in RATINGS else RATING_REVIEW
 
 
 def is_review(signal: str) -> bool:

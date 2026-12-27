@@ -187,7 +187,6 @@ def _run_selected(selections, checkpoint, flags, started, requested):
     config["market_date"] = trade_date
     device = None
     config["cli_memory_scope"] = "isolated"
-    config["memory_log_path"] = None
     if not flags.get("no_memory") and requested == application_day(started):
         device = DeviceMemory(started=started)
         config["cli_memory_scope"] = device.scope

@@ -104,12 +104,10 @@ def test_empty_path_value_keeps_the_default_path(monkeypatch):
         monkeypatch,
         FINBOTAGENTS_RESULTS_DIR="",
         FINBOTAGENTS_CACHE_DIR="",
-        FINBOTAGENTS_MEMORY_LOG_PATH="",
     )
     home = default_config_module._FINBOTAGENTS_HOME
     assert config["results_dir"] == os.path.join(home, "logs")
     assert config["data_cache_dir"] == os.path.join(home, "cache")
-    assert config["memory_log_path"] == os.path.join(home, "memory", "trading_memory.md")
 
 
 def test_invalid_int_raises(monkeypatch):

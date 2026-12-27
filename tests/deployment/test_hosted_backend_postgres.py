@@ -315,6 +315,11 @@ def test_memory_and_result_commit_atomically(db, monkeypatch):
            WHERE m.user_id=%s AND m.job_id=%s""", (db.a, job["id"]),
     )
     assert rows == [{"status": "PENDING", "source": "mobile"}]
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.sql(
+            "UPDATE analysis_backend.memory SET research_rating='Invalid' WHERE job_id=%s",
+            (job["id"],),
+        )
 
 
 def test_revocation_scrubs_ciphertext_but_preserves_history(db):
@@ -385,10 +390,10 @@ def test_api_engine_worker_storage_roundtrip_and_user_b_denial(db, personal, tmp
             self.memory = kwargs["memory"]
 
         def propagate(self, ticker, day):
-            assert not self.memory.repository.read_live({"trade_date":day},user_id=db.a,as_of=self.memory.as_of,max_chars=8000).text
+            assert self.memory is None
             result = state.__wrapped__()
             result["trade_date"] = day
-            return result, "Overweight"
+            return result, result["final_rating"]
 
     def popen(args, **kwargs):
         job_id = __import__("uuid").UUID(args[-3])

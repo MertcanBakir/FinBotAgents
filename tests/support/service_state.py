@@ -8,6 +8,7 @@ def state():
     return {
         "company_of_interest": "NVDA",
         "trade_date": "2026-10-17",
+        **{f"{name}_key_findings": {"status": "available"} for name in ("market", "macro", "news", "fundamentals")},
         "market_report": "Technical evidence",
         "fundamentals_report": "Fundamental evidence",
         "news_report": "News evidence",
@@ -18,7 +19,7 @@ def state():
         },
         "investment_plan": "Research-manager rationale",
         "trader_investment_plan": "**Action**: Buy\n\n**Reasoning**: Measured entry.",
-        "final_trade_decision": "**Rating**: Overweight\n\n**Executive Summary**: Staged entry.\n\n**Investment Thesis**: Evidence, not certainty.",
-        "final_rating": "Overweight",
+        "final_trade_decision": "**Rating**: Hold\n\n**Executive Summary**: Staged entry.\n\n**Investment Thesis**: Evidence, not certainty.",
+        "final_rating": "Hold",
     }
 

@@ -17,7 +17,7 @@ from finbotagents.service.errors import redact_text
 from finbotagents.service.models import Analyst, Contract, Rating, validate_ticker
 
 Asset = Literal["stock", "crypto"]
-Status = Literal["PENDING", "EVALUATING", "EVALUATED", "RETRY", "FAILED", "EXCLUDED", "LEGACY"]
+Status = Literal["PENDING", "EVALUATING", "EVALUATED", "RETRY", "FAILED", "EXCLUDED"]
 
 
 class Context(Contract):

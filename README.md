@@ -18,8 +18,7 @@ CLI, a headless service and an authenticated API with an asynchronous worker.
 
 An analysis specifies a date and a horizon: `short_1m`, `medium_3m` or
 `long_12m`. Research depth is configurable from one to five rounds. The final
-rating is `Buy`, `Hold` or `Sell`. Older records may also contain `Overweight`
-or `Underweight`. The rating is `REVIEW`
+rating is `Buy`, `Hold` or `Sell`. The rating is `REVIEW`
 when a reliable rating cannot be determined. The trader's action is a separate
 field: `Buy`, `Hold`, `Sell` or `None` when no action is available.
 
@@ -29,7 +28,10 @@ sources. Defaults include Yahoo Finance, SEC EDGAR and FRED; source availability
 coverage and freshness vary. Quick and deep LLM tiers can be configured
 separately. Live CLI runs can share [central memory](docs/central-memory.md)
 with the hosted worker. Use `--no-memory` to skip it. Historical runs and
-backtests stay isolated.
+backtests stay isolated. Standalone `finbotagents-analyze` runs without memory.
+Backtests keep resumable scores in `backtest/<horizon>/<run_id>/scores.json`
+under the results directory. Scoring uses 21, 63 or 252 trading sessions for the
+selected horizon. Only evaluated central records can supply research context.
 
 ## Get started locally
 
@@ -144,7 +146,7 @@ has no separate analyst content; the research view includes counterarguments and
 
 | Documentation | Coverage |
 | --- | --- |
-| [Local analysis service](docs/local-analysis-service.md) | Headless validation, execution, memory and result contract |
+| [Local analysis service](docs/local-analysis-service.md) | Headless validation, execution and result contract |
 | [Hosted backend](docs/hosted-backend.md) | API, job lifecycle, workers, storage and operational boundaries |
 | [Provider connections API](docs/provider-connections-api.md) | Authentication modes, model bindings and connection lifecycle |
 | [Personal backend](docs/personal-backend.md) | Self-hosted configuration, ChatGPT session and deployment |
@@ -167,7 +169,7 @@ See the [documentation index](docs/README.md) for guides and operational referen
 | `finbotagents/dataflows/` | Data providers, routing, dates, symbols and caching |
 | `finbotagents/technical_analysis/` | Indicators and price-zone calculations |
 | `finbotagents/llm_clients/` | Model providers and credentials |
-| `finbotagents/memory/` | Shared live reports, CLI outbox and isolated backtest memory |
+| `finbotagents/memory/` | Live report contracts, central context limits and CLI outbox |
 | `finbotagents/service/` | Headless engine, contracts and hosted backend |
 | `finbotagents/service/backend/repositories/` | Provider, catalog and decision-memory persistence |
 | `finbotagents/backtest.py`, `finbotagents/portfolio.py` | Backtesting and portfolio context |

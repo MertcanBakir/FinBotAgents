@@ -11,7 +11,7 @@ from psycopg.types.json import Jsonb
 from finbotagents.default_config import DEFAULT_CONFIG
 from finbotagents.memory.central import Context, LiveReport
 from finbotagents.memory.limits import MAX_CENTRAL_CONTEXT_CHARS
-from finbotagents.memory.settlement import resolve_benchmark
+from finbotagents.returns import resolve_benchmark
 from finbotagents.service.errors import AnalysisServiceError, redact_text
 
 

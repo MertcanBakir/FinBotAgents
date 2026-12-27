@@ -1,11 +1,4 @@
-"""The CLI must use the memory log the same way propagate() does.
-
-The CLI streams the graph itself instead of calling propagate(), so memory steps
-that lived only in propagate() never ran on the primary entry point: pending
-decisions were not settled, the Research Manager got no past context, and the
-finished decision was not recorded. Both paths now build their initial state and
-record their decision through the same graph methods.
-"""
+"""Stream events, per-run output and checkpoint lifecycle for the CLI."""
 
 from __future__ import annotations
 
@@ -15,34 +8,7 @@ import pytest
 
 import cli.run as cli_run
 from finbotagents.graph.trading_graph import FinBotAgentsGraph
-from finbotagents.memory import TradingMemoryLog
 
-
-def _bare_graph(tmp_path):
-    """A graph without __init__ (no LLM clients), wired to a temp log."""
-    graph = object.__new__(FinBotAgentsGraph)
-    graph.config = {"memory_log_path": str(tmp_path / "trading_memory.md")}
-    graph.memory_log = TradingMemoryLog(graph.config)
-    graph._log_state = lambda *a: None   # these tests are about the memory log
-    return graph
-
-
-@pytest.mark.unit
-def test_record_decision_appends_a_pending_entry(tmp_path):
-    graph = _bare_graph(tmp_path)
-    graph.record_decision("NVDA", "2026-01-10", {"final_trade_decision": "Rating: Buy\n\nBuy NVDA."})
-    entries = graph.memory_log.load_entries()
-    assert [(e["ticker"], e["pending"], e["rating"]) for e in entries] == [("NVDA", True, "Buy")]
-
-
-@pytest.mark.unit
-def test_record_decision_skips_a_run_without_a_decision(tmp_path):
-    graph = _bare_graph(tmp_path)
-    graph.record_decision("NVDA", "2026-01-10", {})
-    assert graph.memory_log.load_entries() == []
-
-
-# --- the CLI path ----------------------------------------------------------------
 
 class _FakeGraph:
     """Records the lifecycle calls run_analysis makes."""
@@ -120,7 +86,7 @@ def _run_cli(monkeypatch, tmp_path, fake):
 
 
 @pytest.mark.unit
-def test_cli_run_uses_the_memory_log_like_propagate(tmp_path, monkeypatch):
+def test_cli_records_the_decision_before_clearing_the_checkpoint(tmp_path, monkeypatch):
     fake = _FakeGraph()
     _run_cli(monkeypatch, tmp_path, fake)
 
@@ -186,7 +152,7 @@ def test_recording_a_run_writes_its_state_log(tmp_path):
                     "quick_think_llm": "q", "max_debate_rounds": 1,
                     "output_language": "English", "data_vendors": {}, "tool_vendors": {}}
     graph.selected_analysts = ("market",)
-    graph.memory_log = TradingMemoryLog({"memory_log_path": str(tmp_path / "m.md")})
+    graph.device_memory = None
     state = {"company_of_interest": "NVDA", "trade_date": "2026-09-23", "analysis_horizon": "medium_3m", "market_report": "M",
              "macro_report": "", "news_report": "", "fundamentals_report": "",
              "investment_debate_state": {"bull_history": "", "bear_history": "", "history": "",

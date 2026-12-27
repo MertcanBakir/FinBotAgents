@@ -42,7 +42,6 @@ def build_graph_config(request: AnalysisRequest, settings: ServiceSettings, work
         google_thinking_level=None,
         anthropic_effort=None,
         checkpoint_enabled=False,
-        memory_log_path=None,
         results_dir=str(workdir / "results"),
         # FRED observations are public and independent of the user or ticker.
         # Keep them across jobs while the other caches stay in the job directory.

@@ -1,11 +1,4 @@
-"""A decision is recorded as the call that was made, or as needing review.
-
-Two readers used to disagree about the same text: the signal said REVIEW while
-the memory log wrote a fabricated Hold. Worse, prose that argued against a Buy
-before concluding Underweight was read as Buy, because the parser took the first
-rating word anywhere in the document. A wrong direction is worse than no
-direction, so an unclear decision is REVIEW everywhere.
-"""
+"""An unreadable call must never produce a tradeable rating."""
 
 from __future__ import annotations
 
@@ -16,20 +9,20 @@ from finbotagents.agents.rating import RATING_REVIEW, extract_rating, parse_rati
 
 INVERTED = ("The aggressive analyst pushed hard for a Buy on the AI backlog, but the "
             "conservative case on margin compression carried the debate. "
-            "Final rating — Underweight. Trim to half weight over the next two weeks.")
+            "Final rating — Sell. Trim to half weight over the next two weeks.")
 REFUSAL = "I'm sorry, I can't provide a rating for this security."
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("separator", [":", "-", "—", "–", "：", ": **"])
 def test_the_labelled_rating_wins_whatever_separates_it(separator):
-    text = f"Buy arguments were raised and rejected.\n\nRating{separator}Underweight\n\nTrim."
-    assert extract_rating(text) == "Underweight"
+    text = f"Buy arguments were raised and rejected.\n\nRating{separator}Sell\n\nTrim."
+    assert extract_rating(text) == "Sell"
 
 
 @pytest.mark.unit
 def test_a_rating_argued_against_is_not_read_as_the_decision():
-    assert extract_rating(INVERTED) == "Underweight"
+    assert extract_rating(INVERTED) == "Sell"
 
 
 @pytest.mark.unit
@@ -44,7 +37,7 @@ def test_prose_naming_several_ratings_without_a_label_needs_review():
 @pytest.mark.parametrize("prose", [
     "We would not Sell here; the dip is a chance to add.",
     "**评级**：买入\n\n不建议卖出 (Sell)。",   # a label in another language, and a negated Sell
-    "On balance we stay Underweight until margins recover.",
+    "On balance we stay Sell until margins recover.",
 ])
 def test_a_rating_word_without_a_label_is_not_read_as_the_call(prose):
     """A rating word in prose may be one the text argues against (#1435)."""
@@ -62,52 +55,15 @@ def test_a_refusal_has_no_rating_and_is_not_defaulted():
 def test_the_scale_quoted_in_a_prompt_does_not_become_the_rating():
     """A free-text answer that echoes the rating scale was read as the first
     tier listed in it."""
-    text = ("**Rating Scale**: Buy, Overweight, Hold, Underweight, Sell.\n\n"
+    text = ("**Rating Scale**: Buy, Hold, Sell.\n\n"
             "**Rating**: Sell\n\nExit the position.")
     assert extract_rating(text) == "Sell"
 
 
-# --- the readers agree ------------------------------------------------------
+def test_unknown_explicit_rating_cannot_be_overridden_by_prose():
+    from finbotagents.agents.rating import run_rating
 
-@pytest.mark.unit
-def test_the_memory_log_records_review_rather_than_a_tradeable_hold(tmp_path):
-    from finbotagents.memory import TradingMemoryLog
-
-    log = TradingMemoryLog({"memory_log_path": str(tmp_path / "m.md")})
-    log.store_decision("NVDA", "2026-01-05", REFUSAL)
-
-    entry = log.load_entries()[0]
-    assert entry["rating"] == RATING_REVIEW
-
-
-@pytest.mark.unit
-def test_the_signal_and_the_log_agree_on_the_same_decision(tmp_path):
-    from finbotagents.agents.rating import parse_rating
-    from finbotagents.memory import TradingMemoryLog
-
-    log = TradingMemoryLog({"memory_log_path": str(tmp_path / "m.md")})
-    for text in (INVERTED, REFUSAL, "**Rating**: Buy\n\nAccumulate."):
-        log.store_decision("NVDA", f"2026-01-0{len(log.load_entries()) + 1}", text)
-
-    signals = [parse_rating(text)
-               for text in (INVERTED, REFUSAL, "**Rating**: Buy\n\nAccumulate.")]
-    assert [e["rating"] for e in log.load_entries()] == signals
-
-
-@pytest.mark.unit
-def test_an_unscored_decision_is_left_out_of_the_backtest_figures(tmp_path):
-    """REVIEW has no direction, so it cannot count for or against the system."""
-    from finbotagents.backtest import summarize
-    from finbotagents.memory import TradingMemoryLog
-
-    log = TradingMemoryLog({"memory_log_path": str(tmp_path / "m.md")})
-    log.store_decision("NVDA", "2026-01-05", "**Rating**: Buy\n\nx")
-    log.update_with_outcome("NVDA", "2026-01-05", 0.1, 0.04, 5, "note", "2026-02-01")
-    log.store_decision("AAPL", "2026-01-05", REFUSAL)
-    log.update_with_outcome("AAPL", "2026-01-05", 0.1, 0.04, 5, "note", "2026-02-01")
-
-    summary = summarize(tmp_path / "m.md")
-    assert set(summary.by_rating) == {"Buy"}
+    assert run_rating({"final_rating":"Unknown","final_trade_decision":"Rating: Buy"}) == RATING_REVIEW
 
 
 @pytest.mark.unit
@@ -216,7 +172,7 @@ def test_a_quoted_rating_in_a_list_table_or_quote_is_not_the_decision(quoted):
 @pytest.mark.unit
 @pytest.mark.parametrize("text, expected", [
     ("Consensus rating: Buy\nRating: Sell", "Sell"),
-    ("Analyst rating: Overweight\n**Rating**: Underweight", "Underweight"),
+    ("Analyst rating: Buy\n**Rating**: Sell", "Sell"),
     ("Previous rating: Buy\n## Final Rating - Hold", "Hold"),
     ("Street rating: Sell\nOur rating: Buy", "Buy"),
     ("Credit rating: Sell\nRating: Buy", "Buy"),
@@ -224,7 +180,7 @@ def test_a_quoted_rating_in_a_list_table_or_quote_is_not_the_decision(quoted):
     # the decision opens with its rating, as the prompt asks
     ("- **Rating**: Sell\n\nConsensus rating: Buy", "Sell"),
     ("- **Rating**: Sell\n- **Investment Thesis**: consensus rating: Buy, we disagree.", "Sell"),
-    ("1. **Rating**: Underweight\n2. **Executive Summary**: Street rating: Buy.", "Underweight"),
+    ("1. **Rating**: Sell\n2. **Executive Summary**: Street rating: Buy.", "Sell"),
     ("\u2022 **Rating**: Sell\nConsensus rating: Buy", "Sell"),
     ("## Decision\n\n- **Rating**: Hold\n- Rating: Buy (Goldman Sachs)", "Hold"),
     ("Recommended rating: Buy\n\nConsensus rating: Sell", "Buy"),
@@ -245,17 +201,17 @@ def test_a_rating_someone_else_gave_does_not_become_the_decision(text, expected)
 @pytest.mark.unit
 @pytest.mark.parametrize("text", [
     "Trader's proposed rating: Buy\n\nPortfolio Manager's rating: Hold",
-    "Research Manager rating: Buy\nPortfolio rating: Underweight",
+    "Research Manager rating: Buy\nPortfolio rating: Sell",
     "Trader's rating: Buy\nRisk team rating: Sell\nPortfolio Manager's Final Rating: Hold",
     "Risk views:\n- Aggressive analyst rating: Buy\n- Conservative rating: Sell\n\nPM: Rating: Hold",
     "PM Rating: Sell\n- Rating: Buy (JPMorgan)",
-    "Position rating: Underweight\n* Rating: Overweight per Citi",
-    "Street views:\n- Goldman rating: Buy\n\nWeighing all of this, the Portfolio Manager's rating: Underweight.",
+    "Position rating: Sell\n* Rating: Buy per Citi",
+    "Street views:\n- Goldman rating: Buy\n\nWeighing all of this, the Portfolio Manager's rating: Sell.",
     "Analyst views:\n- Rating: Buy (Goldman)\n\nAfter the debate our final call is Sell (Rating: Sell).",
     "Lessons:\n- Rating: Buy was wrong last time\n\n- **Rating**: Hold",
     "Broker views:\n- Rating: Buy (MS)\n\n- **Rating**: Sell",
-    "Investment rating: Underweight\nStreet rating: Buy",
-    "## Street view\n1. Rating: Buy, target $250 (JPM)\n\n## Our call\n**Rating**: Underweight",
+    "Investment rating: Sell\nStreet rating: Buy",
+    "## Street view\n1. Rating: Buy, target $250 (JPM)\n\n## Our call\n**Rating**: Sell",
 ])
 def test_ratings_that_disagree_with_no_line_of_the_decisions_own_need_review(text):
     """When the text never states its own rating in the decision's shape and the

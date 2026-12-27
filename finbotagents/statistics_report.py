@@ -36,7 +36,7 @@ def counter(items, key):
     return sum(i[key] for i in items) if items and all(key in i for i in items) else None
 
 
-_PARALLEL = {'Market Analyst', 'Macro Analyst', 'News Analyst', 'Fundamentals Analyst', 'Memory Log'}
+_PARALLEL = {'Market Analyst', 'Macro Analyst', 'News Analyst', 'Fundamentals Analyst', 'Central Memory'}
 
 
 def _intervals(rows):

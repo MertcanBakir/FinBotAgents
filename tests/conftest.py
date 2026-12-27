@@ -50,7 +50,7 @@ _blank_settings_overlay()
 
 
 def _own_file_locations():
-    """Keep the suite's results, cache and memory log in a directory of its own.
+    """Keep the suite's results and cache in a directory of its own.
 
     Set before the package is imported, whose defaults put them in the user's
     home: a test reading the user's cache would see what their runs fetched.
@@ -59,7 +59,6 @@ def _own_file_locations():
     home = _test_home.name
     os.environ["FINBOTAGENTS_RESULTS_DIR"] = os.path.join(home, "logs")
     os.environ["FINBOTAGENTS_CACHE_DIR"] = os.path.join(home, "cache")
-    os.environ["FINBOTAGENTS_MEMORY_LOG_PATH"] = os.path.join(home, "memory", "trading_memory.md")
 
 
 _own_file_locations()

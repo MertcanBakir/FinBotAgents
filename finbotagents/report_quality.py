@@ -13,9 +13,8 @@ def report_quality(state, selected, *, review=False, warnings=()):
         return "needs_review"
     if warnings or any(not (state.get(name + "_report") or "").strip() for name in selected):
         return "partial"
-    # Legacy results can predate structured findings. Explicit failures always count.
     statuses = evidence_statuses(state, selected)
-    if any(name + "_key_findings" in state for name in selected) and any(
+    if any(
         status not in {"available", "partial"} for status in statuses.values()
     ):
         return "partial"

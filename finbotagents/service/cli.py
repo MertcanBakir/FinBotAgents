@@ -14,7 +14,6 @@ from pydantic import ValidationError
 from .config import effective_config
 from .engine import AnalysisEngine
 from .errors import AnalysisServiceError
-from .memory import SQLiteMemoryRepository
 from .models import AnalysisRequest, ServiceSettings
 
 
@@ -39,14 +38,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Trusted LOCAL identity, not remote authentication",
     )
     parser.add_argument("--analysis-id", type=UUID)
-    parser.add_argument("--memory-db", type=Path)
     parser.add_argument(
         "--output", type=Path, help="New JSON file; existing files are never overwritten"
     )
     parser.add_argument(
         "--execute",
         action="store_true",
-        help="Actually call providers and persist local pending memory",
+        help="Run providers without storing central memory",
     )
     args = parser.parse_args(argv)
     try:
@@ -62,11 +60,7 @@ def main(argv: list[str] | None = None) -> int:
                 "effective_config": effective_config(request, settings).model_dump(mode="json"),
             }
         else:
-            if args.memory_db is None:
-                raise AnalysisServiceError("MEMORY_DATABASE_REQUIRED")
-            engine = AnalysisEngine(
-                settings=settings, memory=SQLiteMemoryRepository(args.memory_db)
-            )
+            engine = AnalysisEngine(settings=settings)
             result = engine.run(request, user_id=args.user_id, analysis_id=args.analysis_id)
             payload = result.model_dump(mode="json")
         text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
