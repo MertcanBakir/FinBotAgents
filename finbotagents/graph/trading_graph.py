@@ -24,7 +24,7 @@ from finbotagents.llm_clients import create_tier_client, tier_provider
 from finbotagents.market_clock import market_clock
 from finbotagents.memory import TradingMemoryLog, settlement
 from finbotagents.memory.reflection import Reflector
-from finbotagents.reporting import write_report_tree
+from finbotagents.reporting import default_report_path, write_report_tree
 
 from .checkpointer import checkpoint_step, clear_checkpoint, get_checkpointer, thread_id
 from .propagation import Propagator, stream_into
@@ -293,8 +293,7 @@ class FinBotAgentsGraph:
 
     def default_report_path(self, ticker) -> Path:
         """Where a run's reports go unless told otherwise: under results_dir, stamped now."""
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        return Path(self.config["results_dir"]) / "reports" / f"{safe_ticker_component(ticker)}_{stamp}"
+        return default_report_path(Path(self.config["results_dir"]), ticker, datetime.now())
 
     def create_run_state(self, company_name, trade_date, asset_type: str = "stock"):
         """Build a run's initial state; propagate() and the CLI both start here.

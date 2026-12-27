@@ -1,9 +1,7 @@
 """Running one analysis from the CLI: build the graph, stream it into the live view, save the report."""
 
-import os
 import sys
 import time
-import webbrowser
 from pathlib import Path
 
 import typer
@@ -15,12 +13,12 @@ from cli.display import (
     classify_message_type,
     console,
     create_layout,
-    display_complete_report,
     update_analyst_statuses,
     update_display,
     update_research_team_status,
 )
 from cli.display_buffer import MessageBuffer
+from cli.reports import offer_reports
 from cli.run_writer import RunWriter
 from cli.selections import get_user_selections, unattended_gaps
 from cli.stats_handler import StatsCallbackHandler
@@ -51,9 +49,7 @@ def _announce_checkpoint_state(graph, message_buffer, ticker: str, trade_date: s
     view owns the screen, so a resume was invisible.
     """
     if getattr(graph, "_resuming", False):
-        message_buffer.add_message(
-            "System", f"Resuming the saved run for {ticker} on {trade_date}"
-        )
+        message_buffer.add_message("System", f"Resuming the saved run for {ticker} on {trade_date}")
     else:
         message_buffer.add_message("System", f"Starting fresh for {ticker} on {trade_date}")
 
@@ -67,7 +63,9 @@ def _build_run_config(selections: dict, checkpoint: bool | None) -> dict:
     config = DEFAULT_CONFIG.copy()
     # Explicit environment overrides continue to take precedence over the selection.
     if brand_env("FINBOTAGENTS_MAX_DEBATE_ROUNDS"):
-        console.print(f"max_debate_rounds from FINBOTAGENTS_MAX_DEBATE_ROUNDS: {config['max_debate_rounds']}")
+        console.print(
+            f"max_debate_rounds from FINBOTAGENTS_MAX_DEBATE_ROUNDS: {config['max_debate_rounds']}"
+        )
     else:
         config["max_debate_rounds"] = selections["research_depth"]
     config["quick_think_llm"] = selections["quick_think_llm"]
@@ -112,6 +110,74 @@ def run_analysis(checkpoint: bool | None = None, flags=None):
         return _run_selected(selections, checkpoint, flags, started, requested)
 
 
+def _update_progress(message_buffer, messages, chunk, tracker):
+    """Apply one stream event to this invocation's live view."""
+    for message in messages:
+        msg_id = getattr(message, "id", None)
+        if msg_id is not None:
+            if msg_id in message_buffer._processed_message_ids:
+                continue
+            message_buffer._processed_message_ids.add(msg_id)
+
+        msg_type, content = classify_message_type(message)
+        if content and content.strip():
+            message_buffer.add_message(msg_type, content)
+
+        if hasattr(message, "tool_calls") and message.tool_calls:
+            for tool_call in message.tool_calls:
+                if isinstance(tool_call, dict):
+                    message_buffer.add_tool_call(tool_call["name"], tool_call["args"])
+                else:
+                    message_buffer.add_tool_call(tool_call.name, tool_call.args)
+
+    if chunk is None:  # a step inside an analyst's graph: messages only
+        return
+
+    update_analyst_statuses(
+        message_buffer,
+        chunk,
+        wall_time_tracker=tracker,
+    )
+
+    # Research Team - Handle Investment Debate State
+    if chunk.get("investment_debate_state"):
+        debate_state = chunk["investment_debate_state"]
+        bull_hist = debate_state.get("bull_history", "").strip()
+        bear_hist = debate_state.get("bear_history", "").strip()
+        judge = (chunk.get("investment_plan") or "").strip()
+
+        # Only update status when there's actual content
+        if bull_hist or bear_hist:
+            update_research_team_status(message_buffer, "in_progress")
+        if bull_hist:
+            message_buffer.update_report_section(
+                "investment_plan", f"### Bull Researcher Analysis\n{bull_hist}"
+            )
+        if bear_hist:
+            message_buffer.update_report_section(
+                "investment_plan", f"### Bear Researcher Analysis\n{bear_hist}"
+            )
+        if judge:
+            message_buffer.update_report_section(
+                "investment_plan", f"### Research Manager Decision\n{judge}"
+            )
+            update_research_team_status(message_buffer, "completed")
+            message_buffer.update_agent_status("Trader", "in_progress")
+
+    # Trading Team
+    if chunk.get("trader_investment_plan"):
+        message_buffer.update_report_section(
+            "trader_investment_plan", chunk["trader_investment_plan"]
+        )
+        if message_buffer.agent_status.get("Trader") != "completed":
+            message_buffer.update_agent_status("Trader", "completed")
+
+    if chunk.get("final_trade_decision"):
+        message_buffer.update_report_section(
+            "final_trade_decision", f"### Final Decision\n{chunk['final_trade_decision']}"
+        )
+
+
 def _run_selected(selections, checkpoint, flags, started, requested):
     from finbotagents.market_clock import analysis_market_day, application_day
     from finbotagents.memory.device import DeviceMemory
@@ -151,145 +217,45 @@ def _run_selected(selections, checkpoint, flags, started, requested):
 
     layout = create_layout()
 
+    def refresh(spinner_text=None):
+        update_display(
+            layout, message_buffer, spinner_text, stats_handler=stats_handler, start_time=start_time
+        )
+
     # The alternate screen keeps a layout taller than the window from redrawing
     # by scrolling; the final report prints after this block, on the normal screen.
     with Live(layout, refresh_per_second=4, screen=True):
         # Initial display
-        update_display(layout, message_buffer, stats_handler=stats_handler, start_time=start_time)
+        refresh()
 
         message_buffer.add_message("System", f"Selected ticker: {selections['ticker']}")
         if selections["asset_type"] != "stock":
             message_buffer.add_message("System", f"Detected asset type: {selections['asset_type']}")
-        message_buffer.add_message(
-            "System", f"Analysis date: {selections['analysis_date']}"
-        )
+        message_buffer.add_message("System", f"Analysis date: {selections['analysis_date']}")
         message_buffer.add_message(
             "System",
             f"Selected analysts: {', '.join(analyst.value for analyst in selections['analysts'])}",
         )
-        update_display(layout, message_buffer, stats_handler=stats_handler, start_time=start_time)
+        refresh()
 
         # The analysts start together.
         for spec in analyst_execution_plan.specs:
             message_buffer.update_agent_status(spec.agent_node, "in_progress")
             analyst_wall_time_tracker.mark_started(spec.key)
-        update_display(layout, message_buffer, stats_handler=stats_handler, start_time=start_time)
+        refresh()
 
-        spinner_text = (
-            f"Analyzing {selections['ticker']} on {selections['analysis_date']}..."
+        spinner_text = f"Analyzing {selections['ticker']} on {selections['analysis_date']}..."
+        refresh(spinner_text)
+
+        final_state = _stream_analysis(
+            graph,
+            selections,
+            trade_date,
+            stats_handler,
+            message_buffer,
+            analyst_wall_time_tracker,
+            refresh,
         )
-        update_display(layout, message_buffer, spinner_text, stats_handler=stats_handler, start_time=start_time)
-
-        # The same initial state propagate() builds, with the resolved
-        # instrument identity; the graph's Memory Log step loads
-        # evaluated lessons alongside the analysts.
-        init_agent_state = graph.create_run_state(
-            selections["ticker"], trade_date, selections["asset_type"]
-        )
-        # Pass callbacks to graph config for tool execution tracking
-        # (LLM tracking is handled separately via LLM constructor)
-        args = graph.propagator.get_graph_args(callbacks=[stats_handler])
-
-        # Recompile with a checkpointer and inject the thread_id so --checkpoint
-        # actually saves and resumes on the CLI path (#1249); a no-op when
-        # checkpointing is disabled. Torn down in the finally below.
-        checkpoint_tid = graph.begin_checkpoint(
-            selections["ticker"], selections["analysis_date"], selections["asset_type"]
-        )
-        if checkpoint_tid is not None:
-            args.setdefault("config", {}).setdefault("configurable", {})["thread_id"] = checkpoint_tid
-            _announce_checkpoint_state(graph, message_buffer, selections["ticker"], selections["analysis_date"])
-
-        # Stream the analysis. On resume, feed None so LangGraph continues the
-        # interrupted run instead of re-appending the initial state (#1249); the
-        # try/finally tears the checkpointer down even if the stream raises.
-        final_state = {}
-        try:
-            for messages, chunk in stream_into(graph, graph.checkpoint_input(init_agent_state), final_state, **args):
-                for message in messages:
-                    msg_id = getattr(message, "id", None)
-                    if msg_id is not None:
-                        if msg_id in message_buffer._processed_message_ids:
-                            continue
-                        message_buffer._processed_message_ids.add(msg_id)
-
-                    msg_type, content = classify_message_type(message)
-                    if content and content.strip():
-                        message_buffer.add_message(msg_type, content)
-
-                    if hasattr(message, "tool_calls") and message.tool_calls:
-                        for tool_call in message.tool_calls:
-                            if isinstance(tool_call, dict):
-                                message_buffer.add_tool_call(tool_call["name"], tool_call["args"])
-                            else:
-                                message_buffer.add_tool_call(tool_call.name, tool_call.args)
-
-                if chunk is None:   # a step inside an analyst's graph: messages only
-                    update_display(layout, message_buffer, stats_handler=stats_handler, start_time=start_time)
-                    continue
-
-                update_analyst_statuses(
-                    message_buffer,
-                    chunk,
-                    wall_time_tracker=analyst_wall_time_tracker,
-                )
-
-                # Research Team - Handle Investment Debate State
-                if chunk.get("investment_debate_state"):
-                    debate_state = chunk["investment_debate_state"]
-                    bull_hist = debate_state.get("bull_history", "").strip()
-                    bear_hist = debate_state.get("bear_history", "").strip()
-                    judge = (chunk.get("investment_plan") or "").strip()
-
-                    # Only update status when there's actual content
-                    if bull_hist or bear_hist:
-                        update_research_team_status(message_buffer, "in_progress")
-                    if bull_hist:
-                        message_buffer.update_report_section(
-                            "investment_plan", f"### Bull Researcher Analysis\n{bull_hist}"
-                        )
-                    if bear_hist:
-                        message_buffer.update_report_section(
-                            "investment_plan", f"### Bear Researcher Analysis\n{bear_hist}"
-                        )
-                    if judge:
-                        message_buffer.update_report_section(
-                            "investment_plan", f"### Research Manager Decision\n{judge}"
-                        )
-                        update_research_team_status(message_buffer, "completed")
-                        message_buffer.update_agent_status("Trader", "in_progress")
-
-                # Trading Team
-                if chunk.get("trader_investment_plan"):
-                    message_buffer.update_report_section(
-                        "trader_investment_plan", chunk["trader_investment_plan"]
-                    )
-                    if message_buffer.agent_status.get("Trader") != "completed":
-                        message_buffer.update_agent_status("Trader", "completed")
-
-                if chunk.get("final_trade_decision"):
-                    message_buffer.update_report_section("final_trade_decision", f"### Final Decision\n{chunk['final_trade_decision']}")
-
-                update_display(layout, message_buffer, stats_handler=stats_handler, start_time=start_time)
-
-            final_state["analysis_horizon"] = config["analysis_horizon"]
-            final_state["agent_stats"] = graph.agent_stats.snapshot()
-            final_state["statistics_metadata"] = getattr(graph, "statistics_metadata", lambda: {})()
-
-            if device and getattr(graph, "_resuming", False):
-                final_state["statistics_metadata"]["resumed"] = True
-
-            # Clean run: log the decision, then drop this run's checkpoint so a
-            # later run starts fresh. A mid-stream failure skips both, keeping
-            # the checkpoint for resume.
-            graph.record_decision(selections["ticker"], trade_date, final_state)
-            final_state["analysis_date"] = requested.isoformat()
-            graph.clear_checkpoint_on_success(
-                selections["ticker"], selections["analysis_date"], selections["asset_type"]
-            )
-        finally:
-            # Always restore the plain uncheckpointed graph, even on failure.
-            graph.end_checkpoint()
 
         for agent in message_buffer.agent_status:
             message_buffer.update_agent_status(agent, "completed")
@@ -304,7 +270,7 @@ def _run_selected(selections, checkpoint, flags, started, requested):
                 content = final_state[section]
                 message_buffer.update_report_section(section, content)
 
-        update_display(layout, message_buffer, stats_handler=stats_handler, start_time=start_time)
+        refresh()
 
     # Post-analysis prompts (outside Live context for clean interaction)
     console.print("\n[bold cyan]Analysis Complete![/bold cyan]\n")
@@ -321,80 +287,60 @@ def _run_selected(selections, checkpoint, flags, started, requested):
 
     if device and device.note:
         console.print(device.note)
-    _offer_reports(final_state, graph, selections["ticker"],
-                   save=flags.get("save"), show=flags.get("show"), html=flags.get("html"))
+    offer_reports(
+        final_state,
+        graph,
+        selections["ticker"],
+        save=flags.get("save"),
+        show=flags.get("show"),
+        html=flags.get("html"),
+    )
 
 
-def _yes(question: str) -> bool:
-    return typer.prompt(question, default="Y").strip().upper() in ("Y", "YES", "")
-
-
-def _graphical_browser():
-    """A browser that opens a page in its own window on this machine, or None.
-
-    Over SSH the page sits on the remote machine, and a terminal browser (lynx,
-    w3m, elinks) would take over the terminal, so neither is offered.
-    """
-    if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
-        return None
+def _stream_analysis(
+    graph, selections, trade_date, stats_handler, message_buffer, tracker, refresh
+):
+    """Keep interrupted checkpoints and record each successful decision once."""
+    init_agent_state = graph.create_run_state(
+        selections["ticker"], trade_date, selections["asset_type"]
+    )
+    args = graph.propagator.get_graph_args(callbacks=[stats_handler])
+    # The public request date identifies the checkpoint even across market time zones.
+    final_state = {}
     try:
-        browser = webbrowser.get()
-    except webbrowser.Error:
-        return None
-    if type(browser) is webbrowser.GenericBrowser or isinstance(browser, webbrowser.Elinks):
-        return None
-    return browser
+        checkpoint_tid = graph.begin_checkpoint(
+            selections["ticker"], selections["analysis_date"], selections["asset_type"]
+        )
+        if checkpoint_tid is not None:
+            args.setdefault("config", {}).setdefault("configurable", {})["thread_id"] = (
+                checkpoint_tid
+            )
+            _announce_checkpoint_state(
+                graph, message_buffer, selections["ticker"], selections["analysis_date"]
+            )
 
+        for messages, chunk in stream_into(
+            graph, graph.checkpoint_input(init_agent_state), final_state, **args
+        ):
+            _update_progress(message_buffer, messages, chunk, tracker)
+            refresh()
 
-def _open_page(page: Path) -> None:
-    """Offer to open the saved page in a browser window, and say where it is if opening fails."""
-    browser = _graphical_browser()
-    if browser is None or not _yes("Open it in your browser?"):
-        return
-    try:
-        opened = browser.open(page.as_uri())
-    except (webbrowser.Error, OSError):
-        opened = False
-    if not opened:
-        console.print(f"  [dim]Could not open a browser; the page is at:[/dim] {page}")
+        final_state["analysis_horizon"] = selections["analysis_horizon"]
+        final_state["agent_stats"] = graph.agent_stats.snapshot()
+        final_state["statistics_metadata"] = getattr(graph, "statistics_metadata", lambda: {})()
 
+        if graph.device_memory and getattr(graph, "_resuming", False):
+            final_state["statistics_metadata"]["resumed"] = True
 
-def _offer_reports(final_state, graph, ticker, save=None, show=None, html=None):
-    """Save the report tree and show it; ``save``/``show``/``html`` answer the questions when given.
-
-    A saved report includes the HTML page unless ``html`` is False. Someone
-    answering the save question at the prompt is also asked about the page and
-    offered to open it; a run whose flags answer the save question asks neither.
-    """
-    asked = save is None
-    if asked:
-        save = typer.prompt("Save report?", default="Y").strip().upper() in ("Y", "YES", "")
-    if save:
-        # Under results_dir, not the working directory: in Docker the working
-        # directory is inside the container and the report goes with it, while
-        # results_dir is the mounted volume the rest of the run already writes to.
-        save_path = graph.default_report_path(ticker)
-        if asked:   # someone at the prompt may pick another folder
-            save_path = Path(typer.prompt(
-                "Save path (press Enter for default)", default=str(save_path)
-            ).strip())
-        if html is None:
-            html = _yes("Also save it as an HTML page?") if asked else True
-        try:
-            report_file = graph.save_reports(final_state, ticker, save_path, html=html)
-            console.print(f"\n[green]✓ Report saved to:[/green] {save_path.resolve()}")
-            console.print(f"  [dim]Complete report:[/dim] {report_file.name}")
-        except OSError:
-            typer.echo("Analysis completed, but the report could not be saved.", err=True)
-            raise typer.Exit(code=1) from None
-        if html:
-            page = (save_path / "complete_report.html").resolve()
-            console.print(f"  [dim]HTML report:[/dim] {page.name}")
-            if asked:
-                _open_page(page)
-
-    if show is None:
-        show = typer.prompt("\nDisplay full report on screen?", default="Y").strip().upper() in ("Y", "YES", "")
-    if show:
-        language = "tr" if graph.config.get("output_language") == "Turkish" else "en"
-        display_complete_report(final_state, language=language)
+        # Clean run: log the decision, then drop this run's checkpoint so a
+        # later run starts fresh. A mid-stream failure skips both, keeping
+        # the checkpoint for resume.
+        graph.record_decision(selections["ticker"], trade_date, final_state)
+        final_state["analysis_date"] = str(selections["analysis_date"])
+        graph.clear_checkpoint_on_success(
+            selections["ticker"], selections["analysis_date"], selections["asset_type"]
+        )
+    finally:
+        # Always restore the plain uncheckpointed graph, even on failure.
+        graph.end_checkpoint()
+    return final_state

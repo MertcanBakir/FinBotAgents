@@ -11,7 +11,7 @@ from tests.support.paths import PROJECT_ROOT
 MODULES = [
     'cli.main', 'cli.prompts', 'cli.model_selection', 'cli.provider_selection',
     'cli.validation', 'cli.display', 'cli.display_buffer', 'cli.styles',
-    'cli.selection_helpers',
+    'cli.selection_helpers', 'cli.run_writer', 'cli.reports', 'finbotagents.memory.limits',
     'finbotagents.agents.managers.research_debate_context',
     'finbotagents.agents.managers.research_context',
     'finbotagents.agents.analyst_support.research_formatting',
@@ -24,7 +24,7 @@ MODULES = [
     'finbotagents.service.backend.repositories',
     'finbotagents.service.backend.repositories.catalog',
     'finbotagents.service.backend.repositories.connections',
-    'finbotagents.service.backend.repositories.memory',
+    'finbotagents.service.backend.repositories.live',
     *('finbotagents.agents.analyst_support.' + name for name in (
         'fundamentals', 'fundamentals.evidence', 'fundamentals.findings',
         'fundamentals.data', 'fundamentals.cash_flow', 'fundamentals.growth',

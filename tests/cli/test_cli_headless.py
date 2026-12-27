@@ -6,7 +6,7 @@ import datetime
 import pytest
 import typer
 
-from cli import prompts, run, selections
+from cli import prompts, reports, run, selections
 from cli.models import AnalystType, AssetType
 
 UNATTENDED_ENV = {
@@ -100,10 +100,10 @@ def test_save_and_show_answer_the_questions_after_the_run(monkeypatch, tmp_path)
     def no_prompt(*a, **k):
         raise AssertionError("prompted although --save/--show answered")
 
-    monkeypatch.setattr(run.typer, "prompt", no_prompt)
-    monkeypatch.setattr(run, "_graphical_browser", lambda: _Browser())   # even at a desktop
+    monkeypatch.setattr(reports.typer, "prompt", no_prompt)
+    monkeypatch.setattr(reports, "_graphical_browser", lambda: _Browser())   # even at a desktop
     shown = []
-    monkeypatch.setattr(run, "display_complete_report", lambda state, **kwargs: shown.append(state))
+    monkeypatch.setattr(reports, "display_complete_report", lambda state, **kwargs: shown.append(state))
     from finbotagents.graph.trading_graph import FinBotAgentsGraph
 
     graph = object.__new__(FinBotAgentsGraph)
@@ -111,7 +111,7 @@ def test_save_and_show_answer_the_questions_after_the_run(monkeypatch, tmp_path)
     graph.run_settings = lambda: {}
     state = {"market_report": "M", "final_trade_decision": "**Rating**: Hold"}
 
-    run._offer_reports(state, graph, "NVDA", save=True, show=False)
+    reports.offer_reports(state, graph, "NVDA", save=True, show=False)
 
     assert list(tmp_path.glob("reports/NVDA_*/complete_report.md"))
     assert shown == []
@@ -227,10 +227,10 @@ STATE = {"market_report": "M", "final_trade_decision": "**Rating**: Hold"}
 
 @pytest.mark.unit
 def test_a_saved_report_includes_the_html_page_unless_declined(monkeypatch, tmp_path):
-    monkeypatch.setattr(run, "display_complete_report", lambda state, **kwargs: None)
+    monkeypatch.setattr(reports, "display_complete_report", lambda state, **kwargs: None)
 
-    run._offer_reports(STATE, _report_graph(tmp_path / "a"), "NVDA", save=True, show=False)
-    run._offer_reports(STATE, _report_graph(tmp_path / "b"), "NVDA", save=True, show=False, html=False)
+    reports.offer_reports(STATE, _report_graph(tmp_path / "a"), "NVDA", save=True, show=False)
+    reports.offer_reports(STATE, _report_graph(tmp_path / "b"), "NVDA", save=True, show=False, html=False)
 
     assert list((tmp_path / "a").glob("reports/NVDA_*/complete_report.html"))
     assert list((tmp_path / "b").glob("reports/NVDA_*/complete_report.md"))
@@ -247,8 +247,8 @@ def _answer(monkeypatch, answers):
                 return default if answer is None else answer
         raise AssertionError(f"unexpected question: {text}")
 
-    monkeypatch.setattr(run.typer, "prompt", prompt)
-    monkeypatch.setattr(run, "display_complete_report", lambda state, **kwargs: None)
+    monkeypatch.setattr(reports.typer, "prompt", prompt)
+    monkeypatch.setattr(reports, "display_complete_report", lambda state, **kwargs: None)
     return asked
 
 
@@ -257,10 +257,10 @@ def test_an_interactive_run_asks_for_the_html_page_and_opens_it(monkeypatch, tmp
     asked = _answer(monkeypatch, {"Save report": "Y", "Save path": "rel/out", "HTML": "Y",
                                   "browser": "Y", "Display full report": "N"})
     browser = _Browser()
-    monkeypatch.setattr(run, "_graphical_browser", lambda: browser)
+    monkeypatch.setattr(reports, "_graphical_browser", lambda: browser)
     monkeypatch.chdir(tmp_path)
 
-    run._offer_reports(STATE, _report_graph(tmp_path), "NVDA")
+    reports.offer_reports(STATE, _report_graph(tmp_path), "NVDA")
 
     page = tmp_path / "rel" / "out" / "complete_report.html"
     assert page.exists() and browser.opened == [page.resolve().as_uri()]
@@ -271,9 +271,9 @@ def test_an_interactive_run_asks_for_the_html_page_and_opens_it(monkeypatch, tmp
 def test_without_a_browser_window_the_page_is_not_offered_for_opening(monkeypatch, tmp_path):
     asked = _answer(monkeypatch, {"Save report": "Y", "Save path": None, "HTML": "Y",
                                   "Display full report": "N"})
-    monkeypatch.setattr(run, "_graphical_browser", lambda: None)
+    monkeypatch.setattr(reports, "_graphical_browser", lambda: None)
 
-    run._offer_reports(STATE, _report_graph(tmp_path), "NVDA")
+    reports.offer_reports(STATE, _report_graph(tmp_path), "NVDA")
 
     assert not [q for q in asked if "browser" in q]
     assert list(tmp_path.glob("reports/NVDA_*/complete_report.html"))
@@ -283,9 +283,9 @@ def test_without_a_browser_window_the_page_is_not_offered_for_opening(monkeypatc
 def test_declining_the_html_page_saves_only_the_markdown(monkeypatch, tmp_path):
     asked = _answer(monkeypatch, {"Save report": "Y", "Save path": None, "HTML": "N",
                                   "Display full report": "N"})
-    monkeypatch.setattr(run, "_graphical_browser", lambda: _Browser())
+    monkeypatch.setattr(reports, "_graphical_browser", lambda: _Browser())
 
-    run._offer_reports(STATE, _report_graph(tmp_path), "NVDA")
+    reports.offer_reports(STATE, _report_graph(tmp_path), "NVDA")
 
     assert not list(tmp_path.glob("reports/NVDA_*/complete_report.html"))
     assert not [q for q in asked if "browser" in q]
@@ -315,8 +315,8 @@ def test_a_page_is_opened_only_in_a_browser_window_on_this_machine(monkeypatch, 
                 "terminal": lambda: webbrowser.GenericBrowser("lynx"),
                 "elinks": lambda: webbrowser.Elinks("elinks")}[browser]()
 
-    monkeypatch.setattr(run.webbrowser, "get", get)
-    assert (run._graphical_browser() is not None) is offered
+    monkeypatch.setattr(reports.webbrowser, "get", get)
+    assert (reports._graphical_browser() is not None) is offered
 
 
 @pytest.mark.unit
@@ -354,10 +354,10 @@ def test_a_page_the_browser_cannot_open_is_pointed_to(monkeypatch, tmp_path, cap
 
     _answer(monkeypatch, {"Save report": "Y", "Save path": None, "HTML": "Y", "browser": "Y",
                           "Display full report": "N"})
-    monkeypatch.setattr(run, "_graphical_browser", lambda: Failing())
-    monkeypatch.setattr(run.console, "print", lambda *a, **k: print(*a))
+    monkeypatch.setattr(reports, "_graphical_browser", lambda: Failing())
+    monkeypatch.setattr(reports.console, "print", lambda *a, **k: print(*a))
 
-    run._offer_reports(STATE, _report_graph(tmp_path), "NVDA")
+    reports.offer_reports(STATE, _report_graph(tmp_path), "NVDA")
 
     assert "complete_report.html" in capsys.readouterr().out.split("the page is at:")[-1]
 
@@ -386,7 +386,17 @@ def test_requested_export_failure_exits_without_printing_raw_error(tmp_path, cap
 
     graph.save_reports = fail
     with pytest.raises(typer.Exit) as error:
-        run._offer_reports(STATE, graph, "NVDA", save=True, show=False)
+        reports.offer_reports(STATE, graph, "NVDA", save=True, show=False)
     assert error.value.exit_code == 1
     stderr = capsys.readouterr().err
     assert "could not be saved" in stderr and "private path" not in stderr
+
+
+def test_show_without_export_uses_selected_language(tmp_path, monkeypatch):
+    graph = _report_graph(tmp_path)
+    graph.config["output_language"] = "Turkish"
+    shown = []
+    monkeypatch.setattr(reports, "display_complete_report", lambda state, language: shown.append((state, language)))
+    reports.offer_reports(STATE, graph, "NVDA", save=False, show=True)
+    assert shown == [(STATE, "tr")]
+    assert not list(tmp_path.iterdir())

@@ -227,3 +227,29 @@ def test_working_files_filter_tool_fields_and_redact_messages(tmp_path, monkeypa
     assert "sensitive" not in log and "private-example" not in log
     assert (root / "reports/market_report.md").read_text() == "[REDACTED]"
     assert not (root / "ignored.md").exists()
+
+
+def test_failed_stream_closes_checkpoint_without_recording_or_clearing(monkeypatch, tmp_path):
+    class Interrupted(_FakeGraph):
+        def stream_run(self, graph_input, **kwargs):
+            yield [], {"market_report": "Partial"}
+            raise RuntimeError("interrupted")
+
+        def end_checkpoint(self):
+            self.calls.append(("end_checkpoint",))
+
+    graph = Interrupted(resuming=False)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        _run_cli(monkeypatch, tmp_path, graph)
+    assert graph.calls == [
+        ("create_run_state", "NVDA", "2026-01-10"),
+        ("end_checkpoint",),
+    ]
+
+
+def test_run_writer_rejects_non_section_paths(tmp_path):
+    writer = cli_run.RunWriter(tmp_path)
+    with pytest.raises(ValueError, match="Invalid report section"):
+        writer.section("../escape", "ignored")
+    writer.section("market_report", ["first", "second"])
+    assert (writer.directory / "reports/market_report.md").read_text() == "first\nsecond"

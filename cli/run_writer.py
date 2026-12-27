@@ -20,7 +20,8 @@ class RunWriter:
 
     def tool(self, timestamp, name, args):
         fields = ", ".join(
-            f"{key}={value}" for key, value in args.items()
+            f"{key}={value}"
+            for key, value in args.items()
             if key in _TOOL_FIELDS and isinstance(value, (str, int, float))
         )
         self.message(timestamp, "Tool Call", f"{name}({fields})")

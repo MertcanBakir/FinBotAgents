@@ -22,7 +22,14 @@ For analyst responsibilities see [analyst architecture](analyst-architecture.md)
 
 ## Analysis lifecycle
 
-The CLI constructs a `FinBotAgentsGraph` directly. The service validates a request and invokes the graph through its adapter. The graph resolves the instrument and analysis date, prepares state and an execution plan, and runs the selected analyst subgraphs. Each selected analyst publishes its report and structured key findings. An optional memory node runs alongside the analysts. The research debate starts after those initial nodes finish.
+The CLI constructs a `FinBotAgentsGraph` directly. Each invocation owns its
+`MessageBuffer` and a `RunWriter` for intermediate files. The writer filters
+tool arguments and redacts log text before writing. The terminal keeps the
+original in-memory values. After streaming ends, `cli/reports.py` handles
+export prompts and browser previews. The CLI and programmatic graph share the
+default export path and report writer in `finbotagents/reporting.py`.
+
+The service validates a request and invokes the graph through its adapter. The graph resolves the instrument and analysis date, prepares state and an execution plan, and runs the selected analyst subgraphs. Each selected analyst publishes its report and structured key findings. An optional memory node runs alongside the analysts. The research debate starts after those initial nodes finish.
 
 `AgentState` in `finbotagents/agents/state.py` defines the graph's shared fields, including the instrument, date, reports, findings, debate state and decision outputs. Each analyst subgraph publishes only its report and findings to the parent graph; its internal messages remain private. Graph topology and state keys are also part of checkpoint compatibility.
 

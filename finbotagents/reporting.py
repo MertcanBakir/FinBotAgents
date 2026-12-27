@@ -16,6 +16,12 @@ from finbotagents.horizons import HORIZON_CONFIG
 from finbotagents.statistics_report import render_markdown
 
 
+def default_report_path(results_dir: Path, ticker: str, created_at: datetime) -> Path:
+    """Build the default export location for CLI and programmatic callers."""
+    stamp = created_at.strftime("%Y%m%d_%H%M%S")
+    return results_dir / "reports" / f"{safe_ticker_component(ticker)}_{stamp}"
+
+
 def analyst_names(keys) -> list[str]:
     """Public names of the selected analysts."""
     return list(keys or [])
