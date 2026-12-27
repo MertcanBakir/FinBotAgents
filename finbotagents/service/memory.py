@@ -1,7 +1,7 @@
 """User-scoped memory port and a durable local SQLite adapter.
 
-No market or LLM calls happen here. A later Supabase implementation can implement
-the same port; settlement is explicit and never runs inside an analysis request.
+No market or LLM calls happen here. SQLite settlement is explicit.
+Hosted workers use the separate live report contract.
 """
 
 from __future__ import annotations
@@ -15,6 +15,12 @@ from typing import Protocol
 from uuid import UUID
 
 from pydantic import Field, field_validator, model_validator
+
+from finbotagents.memory.limits import (
+    DEFAULT_CONTEXT_CHARS,
+    MAX_LOCAL_CONTEXT_CHARS,
+    MIN_CONTEXT_CHARS,
+)
 
 from .errors import AnalysisServiceError, redact_text
 from .models import Contract, Rating, validate_ticker
@@ -95,7 +101,7 @@ class MemoryRepository(Protocol):
     def save_decision(self, decision: MemoryDecision) -> bool: ...
 
     def get_context(
-        self, *, user_id: UUID, ticker: str, as_of: datetime, max_chars: int = 8000
+        self, *, user_id: UUID, ticker: str, as_of: datetime, max_chars: int = DEFAULT_CONTEXT_CHARS
     ) -> str: ...
 
     def resolve(self, *, user_id: UUID, analysis_id: UUID, outcome: MemoryOutcome) -> bool: ...
@@ -207,9 +213,9 @@ class SQLiteMemoryRepository:
             return cursor.rowcount == 1
 
     def get_context(
-        self, *, user_id: UUID, ticker: str, as_of: datetime, max_chars: int = 8000
+        self, *, user_id: UUID, ticker: str, as_of: datetime, max_chars: int = DEFAULT_CONTEXT_CHARS
     ) -> str:
-        if not 500 <= max_chars <= 16000:
+        if not MIN_CONTEXT_CHARS <= max_chars <= MAX_LOCAL_CONTEXT_CHARS:
             raise ValueError("INVALID_MEMORY_CONTEXT_BUDGET")
         ticker = validate_ticker(ticker)
         cutoff = utc_stamp(as_of)

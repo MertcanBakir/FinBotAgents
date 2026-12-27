@@ -75,8 +75,10 @@ unknown. Reported totals can be lower bounds for interrupted or resumed runs.
 Eligible rows start as `PENDING`. The separate evaluation project owns the
 market calendar, due date and `next_evaluation_at` (initially null), claims,
 retries and scoring. Evaluate once after 21, 63 or 252 sessions for short,
-medium or long horizons. The old periodic evaluator is disabled. Until the
-external evaluator is active, new records remain pending.
+medium or long horizons. The backend no longer ships the legacy
+`evaluate` command or the five-session Supabase writer. Remove any external
+schedule invoking that command before upgrading. Existing rows stay intact.
+Until the external evaluator is active, new eligible records remain pending.
 
 The external writer should claim due rows as `EVALUATING`, use `RETRY` or
 `FAILED` for failures and atomically set `EVALUATED`, `outcome` JSON,
@@ -88,5 +90,6 @@ benchmark leaves relative metrics unknown.
 Only complete, evaluated rows for the same owner and asset type, known at run
 start, can reach the Research Manager. Deduplicate by ticker and analysis date.
 Prefer up to five same-ticker same-horizon reports, two same-ticker other-horizon
-reports and one other ticker in the same sector and horizon. The combined
-context is capped at 8,000 characters. No matching rows yields empty context.
+reports and one other ticker in the same sector and horizon. Hosted analyses accept 500 to 8,000
+context characters and default to 8,000. The standalone SQLite adapter can
+request up to 16,000 characters. No matching rows yields empty context.

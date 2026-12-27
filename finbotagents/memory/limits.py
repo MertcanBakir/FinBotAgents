@@ -1,0 +1,6 @@
+"""Character budgets for live reports and standalone SQLite lessons."""
+
+MIN_CONTEXT_CHARS = 500
+MAX_CENTRAL_CONTEXT_CHARS = 8_000
+MAX_LOCAL_CONTEXT_CHARS = 16_000
+DEFAULT_CONTEXT_CHARS = MAX_CENTRAL_CONTEXT_CHARS

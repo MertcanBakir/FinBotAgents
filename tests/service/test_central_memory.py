@@ -277,3 +277,23 @@ def test_deferred_memory_rejects_yesterday_during_calendar_overlap():
         )
     assert context == Context()
     repository.transaction.assert_not_called()
+
+
+def test_central_budget_is_validated_without_restricting_local_memory():
+    from finbotagents.service.backend.worker import DeferredMemory
+    from finbotagents.service.engine import AnalysisEngine
+    from finbotagents.service.models import ServiceSettings
+
+    tier = {"provider": "openai", "model": "gpt-5.6-sol"}
+    central = DeferredMemory(MagicMock())
+    for budget in (500, 8000):
+        config = ServiceSettings(quick=tier, deep=tier, memory_context_chars=budget)
+        AnalysisEngine(settings=config, memory=central)
+    for budget in (8001, 16000):
+        config = ServiceSettings(quick=tier, deep=tier, memory_context_chars=budget)
+        AnalysisEngine(settings=config, memory=MagicMock(central=False))
+        with pytest.raises(ValueError, match="INVALID_CENTRAL_MEMORY_BUDGET"):
+            AnalysisEngine(settings=config, memory=central)
+    for budget in (499, 16001):
+        with pytest.raises(ValidationError):
+            ServiceSettings(quick=tier, deep=tier, memory_context_chars=budget)

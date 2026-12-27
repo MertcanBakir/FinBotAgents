@@ -11,6 +11,7 @@ from finbotagents.agents.rating import run_rating
 from finbotagents.agents.schemas import ResearchPlan, TradePlan
 from finbotagents.horizons import HORIZON_CONFIG, AnalysisHorizon
 from finbotagents.market_clock import market_day as market_day
+from finbotagents.memory.limits import MAX_CENTRAL_CONTEXT_CHARS
 from finbotagents.report_quality import evidence_statuses, report_quality
 from finbotagents.service.errors import redact_text
 from finbotagents.service.models import Analyst, Contract, Rating, validate_ticker
@@ -20,7 +21,7 @@ Status = Literal["PENDING", "EVALUATING", "EVALUATED", "RETRY", "FAILED", "EXCLU
 
 
 class Context(Contract):
-    text: str = Field(default="", max_length=8000)
+    text: str = Field(default="", max_length=MAX_CENTRAL_CONTEXT_CHARS)
     count: int = Field(default=0, ge=0, le=8)
 
 
@@ -41,7 +42,7 @@ class Statistics(Contract):
     pre_analysis_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     graph_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     memory_records_used: int = Field(ge=0, le=8)
-    memory_context_chars: int = Field(ge=0, le=8000)
+    memory_context_chars: int = Field(ge=0, le=MAX_CENTRAL_CONTEXT_CHARS)
     agent_stats: dict[str, dict[str, int]]
     provider_stats: dict[str, ProviderCounters]
     resumed: bool = False

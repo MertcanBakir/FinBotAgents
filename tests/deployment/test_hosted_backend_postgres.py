@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
@@ -20,12 +20,11 @@ from psycopg.rows import dict_row
 
 from deploy.personal import migrate
 from finbotagents.service.backend.contracts import StartAnalysis
-from finbotagents.service.backend.evaluation import EvaluationJob
-from finbotagents.service.backend.repository import Repository, SupabaseMemoryRepository
+from finbotagents.service.backend.repository import Repository
 from finbotagents.service.errors import AnalysisServiceError
-from finbotagents.service.memory import MemoryDecision, MemoryOutcome
 from tests.support import postgres_fixtures as postgres
 from tests.support.backend_settings import settings
+from tests.support.live_report import example
 
 pytestmark = [pytest.mark.integration, pytest.mark.postgres]
 
@@ -160,31 +159,6 @@ class Fixture:
     def reserve(self, **changes):
         return self.repo.reserve(self.a, uuid4(), self.request(**changes))[0]
 
-    def memory(self):
-        job = self.reserve()
-        claim = self.repo.claim(job["id"])
-        d = MemoryDecision(
-            analysis_id=job["id"],
-            user_id=self.a,
-            ticker="NVDA",
-            analysis_date=date(2026, 1, 1),
-            rating="Overweight",
-            decision="A-private-decision",
-            created_at=datetime(2026, 1, 1, 12, tzinfo=UTC),
-            evaluation_trading_days=5,
-            benchmark="SPY",
-        )
-        self.repo.finish(
-            self.a,
-            job["id"],
-            claim["lease_token"],
-            status="success",
-            report_path="fixture",
-            digest="fixture",
-            decision=d,
-        )
-        return d
-
 
 @pytest.fixture
 def db(cluster):
@@ -301,140 +275,46 @@ def test_failed_job_releases_slot_but_replay_does_not_restart(db):
     assert db.repo.reserve(db.a, uuid4(), db.request())[1] is True
 
 
-def test_memory_and_result_commit_atomically(db):
+def test_memory_and_result_commit_atomically(db, monkeypatch):
+    from finbotagents.service.backend.repositories import live
+
     job = db.reserve()
     claim = db.repo.claim(job["id"])
-    wrong = MemoryDecision(
-        analysis_id=job["id"],
-        user_id=db.b,
-        ticker="NVDA",
-        analysis_date=date(2026, 1, 1),
-        rating="Buy",
-        decision="Wrong owner",
-        created_at=datetime.now(UTC),
-        evaluation_trading_days=5,
-        benchmark="SPY",
-    )
-    with pytest.raises(AnalysisServiceError, match="MEMORY_SCOPE_MISMATCH"):
+    def complete(report):
         db.repo.finish(
-            db.a,
-            job["id"],
-            claim["lease_token"],
-            status="success",
-            report_path="fixture",
-            digest="fixture",
-            decision=wrong,
+            db.a, job["id"], claim["lease_token"], status="success",
+            report_path="fixture", digest="fixture", report=report,
         )
+
+    report = example("medium_3m")
+    with pytest.raises(AnalysisServiceError, match="MEMORY_SCOPE_MISMATCH"):
+        complete(report)
     assert db.repo.job(db.a, job["id"])["status"] == "running"
-    assert (
-        db.sql("SELECT count(*) AS n FROM analysis_backend.memory WHERE user_id=%s", (db.a,))[0][
-            "n"
-        ]
-        == 0
+    assert not db.sql("SELECT 1 FROM analysis_backend.memory WHERE user_id=%s", (db.a,))
+
+    report = report.model_copy(update={"analysis_id": job["id"]})
+    save = live.save_report
+
+    def fail_after_insert(*args, **kwargs):
+        assert save(*args, **kwargs)
+        raise RuntimeError("interrupt transaction")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(live, "save_report", fail_after_insert)
+        with pytest.raises(RuntimeError, match="interrupt transaction"):
+            complete(report)
+    assert db.repo.job(db.a, job["id"])["status"] == "running"
+    assert not db.sql("SELECT 1 FROM analysis_backend.memory WHERE user_id=%s", (db.a,))
+
+    complete(report)
+    assert db.repo.job(db.a, job["id"])["status"] == "success"
+    rows = db.sql(
+        """SELECT m.status, m.source FROM analysis_backend.memory m
+           JOIN analysis_backend.analysis_stats USING (analysis_id, user_id)
+           JOIN analysis_backend.trader_evaluations USING (analysis_id, user_id)
+           WHERE m.user_id=%s AND m.job_id=%s""", (db.a, job["id"]),
     )
-
-
-def test_local_evaluator_skips_central_memory(db):
-    decision = db.memory()
-    db.sql("UPDATE analysis_backend.memory SET next_evaluation_at=now() WHERE analysis_id=%s",
-           (decision.analysis_id,))
-    assert EvaluationJob(db.repo, prices=object()).run() == {
-        "evaluated": 0, "deferred": 0, "failed": 0,
-    }
-
-
-@pytest.fixture
-def legacy_memory(db):
-    # The legacy reader and evaluator opt out when the row has a status key.
-    # Hide only that key for these compatibility tests, retaining all constraints.
-    db.sql("ALTER TABLE analysis_backend.memory RENAME COLUMN status TO hidden_status")
-    try:
-        yield
-    finally:
-        db.sql("ALTER TABLE analysis_backend.memory RENAME COLUMN hidden_status TO status")
-
-
-@pytest.mark.usefixtures("legacy_memory")
-def test_memory_resolution_user_scope_idempotency_and_asof(db):
-    d = db.memory()
-    memory = SupabaseMemoryRepository(db.repo)
-    now = datetime(2026, 1, 12, 23, tzinfo=UTC)
-    outcome = MemoryOutcome(
-        raw_return=0.1,
-        benchmark_return=0.02,
-        entry_date=date(2026, 1, 2),
-        exit_date=date(2026, 1, 9),
-        observed_trading_days=5,
-        reflection="A-private-lesson",
-        resolved_at=now,
-    )
-    assert memory.get_context(user_id=db.a, ticker="NVDA", as_of=now) == ""
-    assert memory.resolve(user_id=db.b, analysis_id=d.analysis_id, outcome=outcome) is False
-    assert memory.resolve(user_id=db.a, analysis_id=d.analysis_id, outcome=outcome) is True
-    assert memory.resolve(user_id=db.a, analysis_id=d.analysis_id, outcome=outcome) is False
-    assert "A-private-lesson" in memory.get_context(user_id=db.a, ticker="NVDA", as_of=now)
-    assert memory.get_context(user_id=db.b, ticker="NVDA", as_of=now) == ""
-    assert (
-        memory.get_context(user_id=db.a, ticker="NVDA", as_of=datetime(2026, 1, 10, tzinfo=UTC))
-        == ""
-    )
-
-
-@pytest.mark.usefixtures("legacy_memory")
-def test_evaluator_settles_only_once_and_missing_data_defers(db):
-    d = db.memory()
-    sessions = [date(2026, 1, day) for day in (2, 5, 6, 7, 8, 9)]
-    now = datetime(2026, 1, 12, 23, tzinfo=UTC)
-    db.sql(
-        "UPDATE analysis_backend.memory SET next_evaluation_at=%s WHERE analysis_id=%s",
-        (now, d.analysis_id),
-    )
-
-    class Prices:
-        def closes(self, *args):
-            return dict.fromkeys(sessions, 100.0)
-
-    job = EvaluationJob(db.repo, prices=Prices(), calendar=lambda d, n: sessions, now=lambda: now)
-    assert job.run()["evaluated"] == 1
-    assert job.run()["evaluated"] == 0
-    assert (
-        db.sql(
-            "SELECT evaluation_attempts FROM analysis_backend.memory WHERE analysis_id=%s",
-            (d.analysis_id,),
-        )[0]["evaluation_attempts"]
-        == 1
-    )
-
-
-@pytest.mark.usefixtures("legacy_memory")
-def test_evaluator_defers_missing_prices_without_fake_lesson(db):
-    d = db.memory()
-    now = datetime(2026, 1, 12, 23, tzinfo=UTC)
-    db.sql(
-        "UPDATE analysis_backend.memory SET next_evaluation_at=%s WHERE analysis_id=%s",
-        (now, d.analysis_id),
-    )
-
-    class Missing:
-        def closes(self, *args):
-            return {}
-
-    result = EvaluationJob(
-        db.repo,
-        prices=Missing(),
-        calendar=lambda d, n: [date(2026, 1, i) for i in (2, 5, 6, 7, 8, 9)],
-        now=lambda: now,
-    ).run()
-    assert result["deferred"] == 1
-    row = db.sql(
-        "SELECT outcome,last_evaluation_code,evaluation_token FROM analysis_backend.memory WHERE analysis_id=%s",
-        (d.analysis_id,),
-    )[0]
-    assert row == {
-        "outcome": None,
-        "last_evaluation_code": "EVALUATION_PRICES_MISSING",
-        "evaluation_token": None,
-    }
+    assert rows == [{"status": "PENDING", "source": "mobile"}]
 
 
 def test_revocation_scrubs_ciphertext_but_preserves_history(db):
@@ -576,7 +456,10 @@ def test_api_engine_worker_storage_roundtrip_and_user_b_denial(db, personal, tmp
 def test_orphan_metadata_query_excludes_referenced_fresh_and_other_buckets(db):
     from datetime import timedelta
 
-    db.memory()  # report_path='fixture' is committed and must be preserved
+    job = db.reserve()
+    claim = db.repo.claim(job["id"])
+    db.repo.finish(db.a, job["id"], claim["lease_token"], status="success",
+                   report_path="fixture", digest="fixture")
     old = datetime(2026, 1, 1, tzinfo=UTC)
     now = datetime.now(UTC)
     orphan = f"{db.a}/{uuid4()}/{uuid4()}.json"
@@ -614,7 +497,6 @@ def test_central_memory_and_scoped_context(db):
     from types import SimpleNamespace
 
     from finbotagents.service.backend.repositories.live import read_context, save_report
-    from tests.support.live_report import example
 
     with psycopg.connect(db.dsn, row_factory=dict_row) as conn:
         try:

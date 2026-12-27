@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 from finbotagents.market_clock import ISTANBUL, analysis_market_day, application_day, market_clock
 from finbotagents.memory.central import build_report
+from finbotagents.memory.limits import MAX_CENTRAL_CONTEXT_CHARS
 
 from .config import build_graph_config
 from .errors import AnalysisServiceError, classify_error, redact_text
@@ -28,6 +29,8 @@ def _graph_factory(**kwargs):
 
 class AnalysisEngine:
     def __init__(self, *, settings: ServiceSettings, memory: MemoryRepository, graph_factory=None):
+        if getattr(memory, "central", False) is True and settings.memory_context_chars > MAX_CENTRAL_CONTEXT_CHARS:
+            raise ValueError("INVALID_CENTRAL_MEMORY_BUDGET")
         self.settings = settings
         self.memory = memory
         self.graph_factory = graph_factory or _graph_factory

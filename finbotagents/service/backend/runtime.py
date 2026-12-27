@@ -158,7 +158,6 @@ def main(argv=None):
         choices=[
             "child",
             "reap",
-            "evaluate",
             "cleanup",
             "serve-worker",
             "session",
@@ -206,12 +205,6 @@ def main(argv=None):
                 )
                 print(json.dumps(result))
                 return 1 if result["delete_failed"] else 0
-            else:
-                from .evaluation import EvaluationJob
-
-                result = EvaluationJob(repo).run()
-                print(json.dumps(result))
-                return 1 if result["failed"] else 0
         return 0
     except Exception as exc:
         code = exc.code if isinstance(exc, AnalysisServiceError) else "BACKEND_EXECUTION_FAILED"

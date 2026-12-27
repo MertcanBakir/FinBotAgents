@@ -1,6 +1,6 @@
 """Exercise application decisions at the cursor boundary, without simulating SQL semantics."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -10,7 +10,6 @@ import pytest
 from finbotagents.service.backend import repository
 from finbotagents.service.backend.contracts import StartAnalysis
 from finbotagents.service.errors import AnalysisServiceError
-from finbotagents.service.memory import MemoryDecision, MemoryOutcome
 from tests.support.backend_settings import OWNER, personal_settings, settings
 
 JOB = uuid4()
@@ -20,28 +19,8 @@ ZERO = {"n": 0}
 PROVIDER = {"provider": "openai"}
 REQUEST = {"ticker": "NVDA", "analysis_date": "2026-01-01", "analysis_horizon": "medium_3m"}
 SELECTION = {"connection_id": JOB, "model": MODEL}
+AS_OF = datetime(2026, 2, 1, tzinfo=UTC)
 PAYLOAD = StartAnalysis(request=REQUEST, models={"quick": SELECTION, "deep": SELECTION})
-DECISION = MemoryDecision(
-    analysis_id=JOB,
-    user_id=OWNER,
-    ticker="NVDA",
-    analysis_date=date(2026, 1, 1),
-    rating="Buy",
-    decision="Previous thesis",
-    created_at=datetime(2026, 1, 1, tzinfo=UTC),
-    evaluation_trading_days=5,
-    benchmark="SPY",
-)
-OUTCOME = MemoryOutcome(
-    raw_return=0.1,
-    benchmark_return=0.02,
-    entry_date=date(2026, 1, 2),
-    exit_date=date(2026, 1, 9),
-    observed_trading_days=5,
-    reflection="Check liquidity",
-    resolved_at=datetime(2026, 1, 12, tzinfo=UTC),
-)
-LESSON = {"decision": DECISION.model_dump(mode="json"), "outcome": OUTCOME.model_dump(mode="json")}
 
 
 @pytest.fixture
@@ -56,7 +35,7 @@ def db(monkeypatch):
         conn.execute.return_value.fetchone.side_effect = rows
 
     return SimpleNamespace(
-        repo=repo, conn=conn, queue=queue, memory=repository.SupabaseMemoryRepository(repo)
+        repo=repo, conn=conn, queue=queue
     )
 
 
@@ -162,7 +141,7 @@ def test_job_lifecycle(db):
     assert (
         repo.execution_bindings(OWNER, JOB)
         == repo.reap()
-        == repo.orphan_reports(OUTCOME.resolved_at)
+        == repo.orphan_reports(AS_OF)
         == [ROW]
     )
 
@@ -184,113 +163,16 @@ def test_finish_checks_scope_and_lease(db, monkeypatch):
     db.conn.execute.return_value.fetchone.side_effect = None
     db.conn.execute.return_value.fetchone.return_value = ROW
     finish()
-    for kwargs in [
-        {"report": DECISION},
-        {"report": DECISION, "decision": DECISION, "status": "success"},
-        {"decision": DECISION},
-        {"decision": DECISION.model_copy(update={"user_id": uuid4()}), "status": "success"},
-    ]:
-        with pytest.raises(AnalysisServiceError, match="MEMORY_SCOPE_MISMATCH"):
-            finish(**kwargs)
+    from tests.support.live_report import example
+
+    report = example().model_copy(update={"analysis_id": JOB})
+    with pytest.raises(AnalysisServiceError, match="MEMORY_SCOPE_MISMATCH"):
+        finish(report=report)
+    with pytest.raises(AnalysisServiceError, match="MEMORY_SCOPE_MISMATCH"):
+        finish(status="success", report=example())
     save.assert_not_called()
-    finish(status="partial", report=DECISION)
-    save.assert_called_once_with(db.conn, OWNER, DECISION, mobile=True)
-    finish(status="success", decision=DECISION)
-    assert "INSERT INTO analysis_backend.memory" in db.conn.execute.call_args.args[0]
-
-
-def test_decision_replay(db):
-    db.queue(None, ROW, ROW, ROW, None, LESSON, ROW, None, None)
-    with pytest.raises(AnalysisServiceError, match="MEMORY_JOB_NOT_COMPLETED"):
-        db.memory.save_decision(DECISION)
-    assert db.memory.save_decision(DECISION)
-    assert not db.memory.save_decision(DECISION)
-    with pytest.raises(AnalysisServiceError, match="MEMORY_IDEMPOTENCY_CONFLICT"):
-        db.memory.save_decision(DECISION)
-
-
-def test_context_budget_and_other_symbols(db):
-    def context(**kwargs):
-        return db.memory.get_context(
-            user_id=OWNER, ticker="NVDA", as_of=OUTCOME.resolved_at, **kwargs
-        )
-
-    with pytest.raises(ValueError, match="BUDGET"):
-        context(max_chars=499)
-    db.conn.execute.return_value.fetchall.side_effect = [
-        [],
-        [],
-        [LESSON],
-        [LESSON | {"decision": LESSON["decision"] | {"ticker": "AMD"}}],
-    ]
-    assert context() == ""
-    result = context()
-    assert result.count("Previous thesis") == 1 and result.count("Check liquidity") == 2
-    assert "AMD" in result and "+8.00%" in result
-
-
-def test_resolution_fences(db):
-    pending = LESSON | {
-        "outcome": None,
-        "evaluation_token": JOB,
-        "evaluation_until": OUTCOME.resolved_at,
-    }
-    db.queue(None, {"status": "live"}, LESSON, LESSON, LESSON, LESSON, pending, pending, pending)
-
-    def resolve(outcome=OUTCOME, token=None):
-        return db.memory.resolve(
-            user_id=OWNER, analysis_id=JOB, outcome=outcome, evaluation_token=token
-        )
-
-    for _ in range(3):
-        assert resolve() is False
-    for change in [{"entry_date": DECISION.analysis_date}, {"observed_trading_days": 4}]:
-        with pytest.raises(AnalysisServiceError, match="INVALID_MEMORY_EVALUATION_WINDOW"):
-            resolve(OUTCOME.model_copy(update=change))
-    with pytest.raises(AnalysisServiceError, match="MEMORY_OUTCOME_CONFLICT"):
-        resolve(OUTCOME.model_copy(update={"reflection": "changed"}))
-    for token in (uuid4(), JOB):
-        with pytest.raises(AnalysisServiceError, match="EVALUATION_LEASE_LOST"):
-            resolve(token=token)
-    assert resolve()
-
-
-@pytest.mark.parametrize("mode", ["invalid", "empty", "not_due", "missing", "exception", "success"])
-def test_evaluation_claim_and_deferral(db, mode, monkeypatch):
-    from finbotagents.service.backend import evaluation
-
-    now = OUTCOME.resolved_at
-    sessions = evaluation.evaluation_sessions(DECISION, now)
-    assert len(sessions) == 6 and not evaluation.evaluation_sessions(DECISION, DECISION.created_at)
-    with pytest.raises(AnalysisServiceError, match="NOT_DUE"):
-        evaluation.make_outcome(DECISION, [], {}, {}, now)
-    prices = MagicMock()
-    prices.closes.return_value = {} if mode == "missing" else dict.fromkeys(sessions, 100)
-    if mode == "exception":
-        prices.closes.side_effect = OSError()
-    resolve = MagicMock()
-    monkeypatch.setattr(evaluation.SupabaseMemoryRepository, "resolve", resolve)
-    job = evaluation.EvaluationJob(
-        db.repo,
-        prices=prices,
-        now=lambda: now,
-        calendar=lambda *_: [] if mode == "not_due" else sessions,
-    )
-    if mode == "invalid":
-        with pytest.raises(ValueError, match="LIMIT"):
-            job.run(0)
-        return
-    db.queue(None if mode == "empty" else LESSON | {"user_id": OWNER, "analysis_id": JOB})
-    counts = job.run(1)
-    assert counts == {
-        "evaluated": int(mode == "success"),
-        "deferred": int(mode in ("not_due", "missing")),
-        "failed": int(mode == "exception"),
-    }
-    assert resolve.called == (mode == "success")
-    if resolve.called:
-        assert resolve.call_args.kwargs["user_id"] == OWNER
-        assert resolve.call_args.kwargs["outcome"].raw_return == 0
+    finish(status="partial", report=report)
+    save.assert_called_once_with(db.conn, OWNER, report, mobile=True)
 
 
 @pytest.mark.parametrize("has_plan", [True, False])
@@ -348,7 +230,7 @@ def test_context_row_limit_and_nulls(db):
             horizon="short_1m",
             asset_type="stock",
             sector=None,
-            as_of=OUTCOME.resolved_at,
+            as_of=AS_OF,
             max_chars=200,
         )
 
