@@ -70,6 +70,13 @@ Markdown and HTML. Local data defaults to `~/.finbotagents`; application
 settings use the `FINBOTAGENTS_` prefix. Running an analysis contacts providers
 and may incur charges.
 
+Each CLI invocation gets a private working directory under
+`<results_dir>/<ticker>/<date>/<horizon>/run-*/` for its message log and
+intermediate Markdown sections. These files can contain financial text.
+`--no-save` skips the final export only. Use `--no-memory` and `--no-checkpoint`
+to control those features independently. A requested export that fails exits
+with a nonzero status even if the analysis completed.
+
 For local ChatGPT plan access, use `finbotagents login chatgpt` and
 `finbotagents logout`. Other providers use their configured credentials. Never
 commit credentials, private settings, generated reports or user data.

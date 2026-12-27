@@ -376,3 +376,17 @@ def test_welcome_shows_current_workflow(monkeypatch):
     output = stream.getvalue()
     assert "Analyst Team → II. Research Team → III. Trader → IV. Final Decision" in output
     assert "Portfolio Management" not in output
+
+
+def test_requested_export_failure_exits_without_printing_raw_error(tmp_path, capsys):
+    graph = _report_graph(tmp_path)
+
+    def fail(*args, **kwargs):
+        raise OSError("private path")
+
+    graph.save_reports = fail
+    with pytest.raises(typer.Exit) as error:
+        run._offer_reports(STATE, graph, "NVDA", save=True, show=False)
+    assert error.value.exit_code == 1
+    stderr = capsys.readouterr().err
+    assert "could not be saved" in stderr and "private path" not in stderr

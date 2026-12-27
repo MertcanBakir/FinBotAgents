@@ -96,41 +96,15 @@ class _NullLive:
         return False
 
 
-class _FakeBuffer:
-    def __init__(self):
-        self.messages = []
-        self.tool_calls = []
-        self.report_sections = {}
-        self.agent_status = {}
-        self.selected_analysts = []
-        self._processed_message_ids = set()
-
-    def init_for_analysis(self, selected_analysts):
-        self.selected_analysts = [a.lower() for a in selected_analysts]
-
-    def add_message(self, kind, content):
-        self.messages.append((0.0, kind, content))
-
-    def add_tool_call(self, name, args):
-        self.tool_calls.append((0.0, name, args))
-
-    def update_report_section(self, *a):
-        pass
-
-    def update_agent_status(self, agent, status):
-        self.agent_status[agent] = status
-
-
 def _run_cli(monkeypatch, tmp_path, fake):
     """Drive run_analysis against ``fake``; returns the message buffer."""
     import cli.main as m
     from cli.models import AnalystType
 
-    buffer = _FakeBuffer()
+    buffers = []
     monkeypatch.setattr(cli_run, "FinBotAgentsGraph", lambda *a, **k: fake)
-    monkeypatch.setattr(cli_run, "message_buffer", buffer)
     monkeypatch.setattr(cli_run, "create_layout", lambda: None)
-    monkeypatch.setattr(cli_run, "update_display", lambda *a, **k: None)
+    monkeypatch.setattr(cli_run, "update_display", lambda layout, buffer, *a, **k: buffers.append(buffer))
     monkeypatch.setattr(cli_run, "Live", _NullLive)
     monkeypatch.setattr(cli_run, "get_user_selections", lambda flags=None: {
         "ticker": "NVDA", "analysis_date": "2026-01-10", "analysis_horizon": "medium_3m",
@@ -142,7 +116,7 @@ def _run_cli(monkeypatch, tmp_path, fake):
     })
     monkeypatch.setattr(m.typer, "prompt", lambda *a, **k: "N")
     cli_run.run_analysis()
-    return buffer
+    return buffers[-1]
 
 
 @pytest.mark.unit
@@ -227,3 +201,29 @@ def test_recording_a_run_writes_its_state_log(tmp_path):
     for key in ("company_of_interest", "trade_date", "analysis_horizon", "final_rating",
                 "trader_investment_plan", "final_trade_decision"):
         assert saved[key] == state[key]
+
+
+def test_two_cli_invocations_keep_working_files_separate(monkeypatch, tmp_path):
+    first = _run_cli(monkeypatch, tmp_path, _FakeGraph())
+    directory = first.writer.directory
+    before = {p: p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+    second = _run_cli(monkeypatch, tmp_path, _FakeGraph())
+    assert first is not second
+    assert directory != second.writer.directory
+    assert before and all(path.read_bytes() == data for path, data in before.items())
+
+
+def test_working_files_filter_tool_fields_and_redact_messages(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEST_API_KEY", "private-example")
+    buffer = cli_run.MessageBuffer(writer=cli_run.RunWriter(tmp_path))
+    buffer.init_for_analysis(["market"])
+    buffer.add_message("System", "private-example\nnext line")
+    buffer.add_tool_call("quote", {"ticker": "NVDA", "unknown": "sensitive", "date": ["sensitive"]})
+    buffer.update_report_section("market_report", "private-example")
+    buffer.update_report_section("../ignored", "sensitive")
+    root = buffer.writer.directory
+    log = (root / "message_tool.log").read_text()
+    assert "ticker=NVDA" in log and "[REDACTED] next line" in log
+    assert "sensitive" not in log and "private-example" not in log
+    assert (root / "reports/market_report.md").read_text() == "[REDACTED]"
+    assert not (root / "ignored.md").exists()

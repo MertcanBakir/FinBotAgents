@@ -24,10 +24,6 @@ console = Console()
 
 
 
-
-message_buffer = MessageBuffer()
-
-
 def create_layout():
     layout = Layout()
     layout.split_column(
@@ -51,7 +47,7 @@ def format_tokens(n):
     return str(n)
 
 
-def update_display(layout, spinner_text=None, stats_handler=None, start_time=None):
+def update_display(layout, message_buffer: MessageBuffer, spinner_text=None, stats_handler=None, start_time=None):
     # Header with welcome message
     layout["header"].update(
         Panel(
@@ -295,7 +291,7 @@ def display_complete_report(final_state, language="en"):
         console.print(Markdown(render_markdown(final_state["agent_stats"], final_state.get("statistics_metadata") or {}, language)))
 
 
-def update_research_team_status(status):
+def update_research_team_status(message_buffer: MessageBuffer, status):
     """Update status for research team members (not Trader)."""
     research_team = ["Bull Researcher", "Bear Researcher", "Research Manager"]
     for agent in research_team:

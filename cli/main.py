@@ -104,7 +104,7 @@ def analyze(
         None, "--analysts", help="Comma-separated analysts, e.g. market,news; skips the prompt"
     ),
     save: bool | None = typer.Option(
-        None, "--save/--no-save", help="Save the report under results_dir without asking"
+        None, "--save/--no-save", help="Save the final report without prompting. --no-save still allows working logs."
     ),
     show: bool | None = typer.Option(
         None, "--show/--no-show", help="Show the full report at the end without asking"

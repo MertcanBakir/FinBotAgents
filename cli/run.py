@@ -4,7 +4,6 @@ import os
 import sys
 import time
 import webbrowser
-from functools import wraps
 from pathlib import Path
 
 import typer
@@ -17,11 +16,12 @@ from cli.display import (
     console,
     create_layout,
     display_complete_report,
-    message_buffer,
     update_analyst_statuses,
     update_display,
     update_research_team_status,
 )
+from cli.display_buffer import MessageBuffer
+from cli.run_writer import RunWriter
 from cli.selections import get_user_selections, unattended_gaps
 from cli.stats_handler import StatsCallbackHandler
 from finbotagents.agents.rating import is_review, run_rating
@@ -44,7 +44,7 @@ def _run_directory(config: dict, ticker: str, trade_date: str) -> Path:
     return directory / config["analysis_horizon"]
 
 
-def _announce_checkpoint_state(graph, ticker: str, trade_date: str) -> None:
+def _announce_checkpoint_state(graph, message_buffer, ticker: str, trade_date: str) -> None:
     """Say whether this run resumed a saved one, where the user can see it.
 
     The graph logs this, but nothing in the CLI configures logging and the live
@@ -142,60 +142,12 @@ def _run_selected(selections, checkpoint, flags, started, requested):
     )
 
     graph.device_memory = device
+    directory = _run_directory(config, selections["ticker"], selections["analysis_date"])
+    message_buffer = MessageBuffer(writer=RunWriter(directory))
     message_buffer.init_for_analysis(selected_analyst_keys)
 
     # Track start time for elapsed display
     start_time = time.time()
-
-    results_dir = _run_directory(config, selections["ticker"], selections["analysis_date"])
-    results_dir.mkdir(parents=True, exist_ok=True)
-    report_dir = results_dir / "reports"
-    report_dir.mkdir(parents=True, exist_ok=True)
-    log_file = results_dir / "message_tool.log"
-    log_file.touch(exist_ok=True)
-
-    def save_message_decorator(obj, func_name):
-        func = getattr(obj, func_name)
-
-        @wraps(func)
-        def wrapper(*args, **kwargs):
-            func(*args, **kwargs)
-            timestamp, message_type, content = obj.messages[-1]
-            content = content.replace("\n", " ")  # Replace newlines with spaces
-            with open(log_file, "a", encoding="utf-8") as f:
-                f.write(f"{timestamp} [{message_type}] {content}\n")
-        return wrapper
-
-    def save_tool_call_decorator(obj, func_name):
-        func = getattr(obj, func_name)
-
-        @wraps(func)
-        def wrapper(*args, **kwargs):
-            func(*args, **kwargs)
-            timestamp, tool_name, args = obj.tool_calls[-1]
-            args_str = ", ".join(f"{k}={v}" for k, v in args.items())
-            with open(log_file, "a", encoding="utf-8") as f:
-                f.write(f"{timestamp} [Tool Call] {tool_name}({args_str})\n")
-        return wrapper
-
-    def save_report_section_decorator(obj, func_name):
-        func = getattr(obj, func_name)
-
-        @wraps(func)
-        def wrapper(section_name, content):
-            func(section_name, content)
-            if section_name in obj.report_sections and obj.report_sections[section_name] is not None:
-                content = obj.report_sections[section_name]
-                if content:
-                    file_name = f"{section_name}.md"
-                    text = "\n".join(str(item) for item in content) if isinstance(content, list) else content
-                    with open(report_dir / file_name, "w", encoding="utf-8") as f:
-                        f.write(text)
-        return wrapper
-
-    message_buffer.add_message = save_message_decorator(message_buffer, "add_message")
-    message_buffer.add_tool_call = save_tool_call_decorator(message_buffer, "add_tool_call")
-    message_buffer.update_report_section = save_report_section_decorator(message_buffer, "update_report_section")
 
     layout = create_layout()
 
@@ -203,7 +155,7 @@ def _run_selected(selections, checkpoint, flags, started, requested):
     # by scrolling; the final report prints after this block, on the normal screen.
     with Live(layout, refresh_per_second=4, screen=True):
         # Initial display
-        update_display(layout, stats_handler=stats_handler, start_time=start_time)
+        update_display(layout, message_buffer, stats_handler=stats_handler, start_time=start_time)
 
         message_buffer.add_message("System", f"Selected ticker: {selections['ticker']}")
         if selections["asset_type"] != "stock":
@@ -215,18 +167,18 @@ def _run_selected(selections, checkpoint, flags, started, requested):
             "System",
             f"Selected analysts: {', '.join(analyst.value for analyst in selections['analysts'])}",
         )
-        update_display(layout, stats_handler=stats_handler, start_time=start_time)
+        update_display(layout, message_buffer, stats_handler=stats_handler, start_time=start_time)
 
         # The analysts start together.
         for spec in analyst_execution_plan.specs:
             message_buffer.update_agent_status(spec.agent_node, "in_progress")
             analyst_wall_time_tracker.mark_started(spec.key)
-        update_display(layout, stats_handler=stats_handler, start_time=start_time)
+        update_display(layout, message_buffer, stats_handler=stats_handler, start_time=start_time)
 
         spinner_text = (
             f"Analyzing {selections['ticker']} on {selections['analysis_date']}..."
         )
-        update_display(layout, spinner_text, stats_handler=stats_handler, start_time=start_time)
+        update_display(layout, message_buffer, spinner_text, stats_handler=stats_handler, start_time=start_time)
 
         # The same initial state propagate() builds, with the resolved
         # instrument identity; the graph's Memory Log step loads
@@ -246,7 +198,7 @@ def _run_selected(selections, checkpoint, flags, started, requested):
         )
         if checkpoint_tid is not None:
             args.setdefault("config", {}).setdefault("configurable", {})["thread_id"] = checkpoint_tid
-            _announce_checkpoint_state(graph, selections["ticker"], selections["analysis_date"])
+            _announce_checkpoint_state(graph, message_buffer, selections["ticker"], selections["analysis_date"])
 
         # Stream the analysis. On resume, feed None so LangGraph continues the
         # interrupted run instead of re-appending the initial state (#1249); the
@@ -273,7 +225,7 @@ def _run_selected(selections, checkpoint, flags, started, requested):
                                 message_buffer.add_tool_call(tool_call.name, tool_call.args)
 
                 if chunk is None:   # a step inside an analyst's graph: messages only
-                    update_display(layout, stats_handler=stats_handler, start_time=start_time)
+                    update_display(layout, message_buffer, stats_handler=stats_handler, start_time=start_time)
                     continue
 
                 update_analyst_statuses(
@@ -291,7 +243,7 @@ def _run_selected(selections, checkpoint, flags, started, requested):
 
                     # Only update status when there's actual content
                     if bull_hist or bear_hist:
-                        update_research_team_status("in_progress")
+                        update_research_team_status(message_buffer, "in_progress")
                     if bull_hist:
                         message_buffer.update_report_section(
                             "investment_plan", f"### Bull Researcher Analysis\n{bull_hist}"
@@ -304,7 +256,7 @@ def _run_selected(selections, checkpoint, flags, started, requested):
                         message_buffer.update_report_section(
                             "investment_plan", f"### Research Manager Decision\n{judge}"
                         )
-                        update_research_team_status("completed")
+                        update_research_team_status(message_buffer, "completed")
                         message_buffer.update_agent_status("Trader", "in_progress")
 
                 # Trading Team
@@ -318,7 +270,7 @@ def _run_selected(selections, checkpoint, flags, started, requested):
                 if chunk.get("final_trade_decision"):
                     message_buffer.update_report_section("final_trade_decision", f"### Final Decision\n{chunk['final_trade_decision']}")
 
-                update_display(layout, stats_handler=stats_handler, start_time=start_time)
+                update_display(layout, message_buffer, stats_handler=stats_handler, start_time=start_time)
 
             final_state["analysis_horizon"] = config["analysis_horizon"]
             final_state["agent_stats"] = graph.agent_stats.snapshot()
@@ -352,7 +304,7 @@ def _run_selected(selections, checkpoint, flags, started, requested):
                 content = final_state[section]
                 message_buffer.update_report_section(section, content)
 
-        update_display(layout, stats_handler=stats_handler, start_time=start_time)
+        update_display(layout, message_buffer, stats_handler=stats_handler, start_time=start_time)
 
     # Post-analysis prompts (outside Live context for clean interaction)
     console.print("\n[bold cyan]Analysis Complete![/bold cyan]\n")
@@ -428,15 +380,14 @@ def _offer_reports(final_state, graph, ticker, save=None, show=None, html=None):
             ).strip())
         if html is None:
             html = _yes("Also save it as an HTML page?") if asked else True
-        saved = False
         try:
             report_file = graph.save_reports(final_state, ticker, save_path, html=html)
-            saved = True
             console.print(f"\n[green]✓ Report saved to:[/green] {save_path.resolve()}")
             console.print(f"  [dim]Complete report:[/dim] {report_file.name}")
-        except Exception as e:
-            console.print(f"[red]Error saving report: {e}[/red]")
-        if saved and html:
+        except OSError:
+            typer.echo("Analysis completed, but the report could not be saved.", err=True)
+            raise typer.Exit(code=1) from None
+        if html:
             page = (save_path / "complete_report.html").resolve()
             console.print(f"  [dim]HTML report:[/dim] {page.name}")
             if asked:

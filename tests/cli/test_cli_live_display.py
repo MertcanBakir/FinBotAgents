@@ -8,10 +8,8 @@ from cli.stats_handler import StatsCallbackHandler
 
 
 @pytest.fixture
-def buffer(monkeypatch):
-    value = display.MessageBuffer()
-    monkeypatch.setattr(display, "message_buffer", value)
-    return value
+def buffer():
+    return display.MessageBuffer()
 
 
 def render(layout):
@@ -22,7 +20,7 @@ def render(layout):
 
 def test_live_display_starts_with_waiting_and_no_stats(buffer):
     layout = display.create_layout()
-    display.update_display(layout)
+    display.update_display(layout, buffer)
     text = render(layout)
     assert "Waiting for analysis report" in text
     assert "Agents: 0/0" in text and "Reports: 0/0" in text
@@ -45,7 +43,7 @@ def test_live_display_renders_agent_states(buffer, status):
     buffer.update_agent_status("Market Analyst", status)
     buffer.update_agent_status("News Analyst", status)
     layout = display.create_layout()
-    display.update_display(layout, stats_handler=StatsCallbackHandler(), start_time=1)
+    display.update_display(layout, buffer, stats_handler=StatsCallbackHandler(), start_time=1)
     text = render(layout)
     assert "Market Analyst" in text and "News Analyst" in text
     assert "Reports: 0/" in text and "Tokens: --" in text
@@ -60,7 +58,7 @@ def test_live_display_shows_report_messages_tools_and_tokens(buffer):
     stats = StatsCallbackHandler()
     stats.tokens_in, stats.tokens_out = 1200, 20
     layout = display.create_layout()
-    display.update_display(layout, stats_handler=stats)
+    display.update_display(layout, buffer, stats_handler=stats)
     text = render(layout)
     assert "Market evidence" in text and "message" in text and "lookup" in text
     assert "1.2k" in text and "20" in text
