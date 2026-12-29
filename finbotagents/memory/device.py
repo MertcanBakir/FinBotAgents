@@ -6,6 +6,8 @@ import json
 import os
 import secrets
 import tempfile
+from collections import Counter
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -14,6 +16,29 @@ from uuid import UUID, uuid4
 import requests
 
 from .central import Context, LiveReport, build_report, market_day
+
+
+@dataclass
+class QueueStatus:
+    pending: int = 0
+    invalid: int = 0
+    unrelated: int = 0
+
+
+class MemoryAPIError(ValueError):
+    """Only local messages may reach the terminal. Never include a server body."""
+
+    def __init__(self, status):
+        self.stop = status not in (400, 409, 422)
+        message = {
+            400: "Invalid report.",
+            401: "Check the memory API key.",
+            403: "Check memory permissions and owner.",
+            409: "Report conflicts with an existing analysis.",
+            422: "Invalid report.",
+            429: "Memory rate limit reached. Retry later.",
+        }.get(status, "Memory service unavailable. Retry later.")
+        super().__init__(message)
 
 
 def fingerprint(key):
@@ -59,7 +84,7 @@ class DeviceMemory:
         self.pin = self.root / (self.scope + ".owner")
         self.started = started or datetime.now(UTC)
         self.note = ""
-        self.invalid_pending = 0
+        self.failures = Counter()
 
     def initial(self):
         return {"live_started_at": self.started.isoformat(), "live_analysis_id": str(uuid4())}
@@ -76,7 +101,7 @@ class DeviceMemory:
                 **kwargs,
             )
             if r.status_code != 200:
-                raise ValueError("Memory API rejected request")
+                raise MemoryAPIError(r.status_code)
             return r.json()
 
     def fetch(self, ticker="SPY", horizon="short_1m", asset="stock", sector=None):
@@ -117,6 +142,8 @@ class DeviceMemory:
                 "live_owner": owner,
                 "memory_note": "",
             }
+        except MemoryAPIError as exc:
+            return {"past_context": "", "memory_note": f"{exc} Continuing without lessons."}
         except Exception:
             return {
                 "past_context": "",
@@ -146,13 +173,25 @@ class DeviceMemory:
             headers={"Idempotency-Key": key, "X-Memory-Owner": owner},
             json=report.model_dump(mode="json"),
         )
-        if ack["analysis_id"] != key:
+        if not isinstance(ack, dict) or ack.get("analysis_id") != key:
             raise ValueError("Unexpected acknowledgement")
         path.unlink(missing_ok=True)
         return True
 
+    def status(self, owner):
+        status = QueueStatus()
+        for path in self.pending():
+            try:
+                if self._eligible_report(path, owner) is None:
+                    status.unrelated += 1
+                else:
+                    status.pending += 1
+            except (OSError, ValueError, TypeError, KeyError):
+                status.invalid += 1
+        return status
+
     def sync(self, owner, limit=None):
-        self.invalid_pending = 0
+        self.failures.clear()
         sent = attempts = 0
         queue = []
         for path in self.pending():
@@ -166,19 +205,26 @@ class DeviceMemory:
             try:
                 report = self._eligible_report(path, owner)
             except (OSError, ValueError, TypeError, KeyError):
-                self.invalid_pending += 1
                 continue
             if report is None:
                 continue
             attempts += 1
             try:
                 sent += int(self._send(path, owner, report))
-            except requests.RequestException:
+            except MemoryAPIError as exc:
+                self.failures[str(exc)] += 1
+                if exc.stop:
+                    break
+            except (requests.RequestException, TimeoutError):
+                self.failures["Memory connection failed. Retry later."] += 1
                 break
             except (OSError, ValueError, TypeError, KeyError):
-                # Move rejected submissions behind untried ones without changing the payload.
-                with contextlib.suppress(OSError):
-                    os.utime(path, follow_symlinks=False)
+                self.failures["Could not confirm delivery."] += 1
+            else:
+                continue
+            # One rejected report must not starve later reports on bounded retries.
+            with contextlib.suppress(OSError):
+                os.utime(path, follow_symlinks=False)
         return sent
 
     def publish(self, state, config):
@@ -212,5 +258,11 @@ class DeviceMemory:
             if state.get("live_owner") and self._send(path, owner):
                 self.note = "Memory report synced."
                 self.sync(owner, limit=2)
-        except Exception:
-            pass
+                if self.failures:
+                    self.note += " Earlier reports remain queued. Run finbotagents memory sync."
+        except MemoryAPIError as exc:
+            self.note += f" {exc}"
+        except (requests.RequestException, TimeoutError):
+            self.note += " Memory connection failed."
+        except (OSError, ValueError, TypeError, KeyError):
+            self.note += " Could not confirm delivery."

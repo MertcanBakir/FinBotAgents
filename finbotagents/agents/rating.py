@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from typing import NamedTuple
 
 RATINGS = ("Buy", "Hold", "Sell")
 RATING_REVIEW = "REVIEW"
@@ -30,8 +31,8 @@ _RATING_LINE_RE = re.compile(
 # A line presenting the scale rather than a decision ("Rating Scale: Buy, ...").
 _RATING_SCALE_RE = re.compile(r"rating\s*(scale|options|legend)", re.IGNORECASE)
 
-def extract_rating(text: str) -> str | None:
-    """Extract a research rating from its label, or ``None`` if there is none.
+def _read_rating(text: str) -> str | None:
+    """Return REVIEW for conflicting/invalid own labels, None for absent labels.
 
     Reads an explicit "Rating: X" label (tolerant of markdown bold) in the
     NFKC-normalized text, so fullwidth punctuation like ``Rating：Buy``
@@ -53,35 +54,52 @@ def extract_rating(text: str) -> str | None:
     first = next((line for line in lines if not line.lstrip().startswith("#")
                   or _RATING_LINE_RE.match(line)), "")
     m = _RATING_LINE_RE.match(first)
-    opening = m if m and m.group("value").lower() in _RATING_SET else None
-    if opening and not opening.group("item"):
-        return opening.group("value").capitalize()
-
-    own = [opening.group("value").capitalize()] if opening else []
+    own = [m.group("value").capitalize()] if m and m.group("item") else []
     labels = []
     for line in lines:
         m = _RATING_LINE_RE.match(line)
-        if m and not m.group("item") and m.group("value").lower() in _RATING_SET:
+        if m and not m.group("item"):
             own.append(m.group("value").capitalize())
         labels += [v.capitalize() for v in _RATING_LABEL_RE.findall(line) if v.lower() in _RATING_SET]
     # Without a label there is no call to read: a rating word in the prose may be
     # one the text argues against ("not a Sell"), and reading it reports a
     # direction nobody decided.
-    found = own or labels
-    return found[0] if found and len(set(found)) == 1 else None
+    if own:
+        return own[0] if len(set(own)) == 1 and own[0] in RATINGS else RATING_REVIEW
+    return labels[0] if labels and len(set(labels)) == 1 else None
+
+
+def extract_rating(text: str) -> str | None:
+    """Return a tradeable rating only when the decision is unambiguous."""
+    rating = _read_rating(text)
+    return rating if rating in RATINGS else None
 
 
 def parse_rating(text: str) -> str:
     """Keep missing or ambiguous decisions out of tradeable ratings."""
-    return extract_rating(text) or RATING_REVIEW
+    return _read_rating(text) or RATING_REVIEW
+
+
+class DecisionResult(NamedTuple):
+    rating: str
+    warnings: tuple[str, ...] = ()
+
+
+def resolve_decision(state: dict) -> DecisionResult:
+    """Compare research fields only. A Trader action is an independent decision."""
+    explicit = state.get("final_rating")
+    parsed = _read_rating(state.get("final_trade_decision", ""))
+    if explicit is None:
+        return DecisionResult(parsed or RATING_REVIEW)
+    if explicit not in (*RATINGS, RATING_REVIEW):
+        return DecisionResult(RATING_REVIEW, ("INVALID_EXPLICIT_RATING",))
+    if explicit == RATING_REVIEW or (parsed is not None and explicit != parsed):
+        return DecisionResult(RATING_REVIEW, ("RATING_REQUIRES_REVIEW",))
+    return DecisionResult(explicit)
 
 
 def run_rating(final_state: dict) -> str:
-    """Reject unsupported explicit values even when prose contains a different call."""
-    rating = final_state.get("final_rating")
-    if rating is None:
-        return parse_rating(final_state.get("final_trade_decision", ""))
-    return rating if rating in RATINGS else RATING_REVIEW
+    return resolve_decision(final_state).rating
 
 
 def is_review(signal: str) -> bool:

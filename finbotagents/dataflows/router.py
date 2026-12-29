@@ -184,7 +184,8 @@ def vendor_unavailable(method: str, error: Exception) -> str:
     """What a call returns when every vendor was throttled or unreachable."""
     return (
         f"DATA_UNAVAILABLE: no configured vendor could serve {method} right now "
-        f"({error}). This says nothing about the instrument; report the "
+        f"({type(error).__name__}). A vendor may be unreachable or rate limited. "
+        "This says nothing about the instrument. Report the "
         f"data as unavailable and do not estimate or fabricate values."
     )
 
@@ -264,8 +265,8 @@ def route_to_vendor(method: str, *args, **kwargs):
             return result
         except VendorUnavailableError as e:
             if measurement is not None:
-                measurement.setdefault("provider_failures", []).append({"method": method, "provider": vendor, "reason": str(e)[:200]})
-            logger.warning("Vendor %r unavailable for %s: %s; trying next vendor.", vendor, method, e)
+                measurement.setdefault("provider_failures", []).append({"method": method, "provider": vendor, "reason": type(e).__name__})
+            logger.warning("Vendor %r unavailable for %s: %s; trying next vendor.", vendor, method, type(e).__name__)
             # Kept so an all-unavailable chain can say the vendor was the
             # problem, rather than reporting nothing about the symbol.
             last_unavailable = e
@@ -288,7 +289,7 @@ def route_to_vendor(method: str, *args, **kwargs):
             # Don't let one vendor's failure crash the call when another can
             # serve it, but never swallow silently: a broken primary must be
             # visible in the logs (#989), not hidden behind a fallback's verdict.
-            logger.warning("Vendor %r failed for %s: %s", vendor, method, e)
+            logger.warning("Vendor %r failed for %s: %s", vendor, method, type(e).__name__)
             if first_error is None:
                 first_error = e
             failed = e
@@ -313,7 +314,7 @@ def route_to_vendor(method: str, *args, **kwargs):
             # verdict can't hide a broken primary (network/auth/etc.).
             logger.warning(
                 "Returning NO_DATA for %s, but a vendor errored earlier: %s",
-                method, first_error,
+                method, type(first_error).__name__,
             )
         return no_data_available(last_no_data)
 
@@ -323,10 +324,10 @@ def route_to_vendor(method: str, *args, **kwargs):
     # abort the run.
     if first_error is not None:
         if category in OPTIONAL_CATEGORIES:
-            logger.warning("Optional %s unavailable for %s: %s", category, method, first_error)
+            logger.warning("Optional %s unavailable for %s: %s", category, method, type(first_error).__name__)
             return (
                 f"DATA_UNAVAILABLE: optional {category} could not be retrieved "
-                f"({first_error}). Proceed without it; do not fabricate values."
+                f"({type(first_error).__name__}). Proceed without it; do not fabricate values."
             )
         raise first_error
 

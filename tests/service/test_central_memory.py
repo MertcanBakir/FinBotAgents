@@ -239,7 +239,7 @@ def test_sync_skips_ineligible_and_invalid_files_before_limit(tmp_path, monkeypa
     request = MagicMock(side_effect=lambda *args, **kw: {"analysis_id": kw["json"]["analysis_id"]})
     monkeypatch.setattr(device, "_request", request)
     assert device.sync(owner, limit=2) == request.call_count == 2
-    assert device.invalid_pending == 1
+    assert device.status(owner).invalid == 1
     assert [p.name for p in device.pending()] == ["0.json", "1.json", "4.json"]
 
 
@@ -300,3 +300,9 @@ def test_current_report_contract_rejects_unknown_ratings_and_statuses():
         LiveReport.model_validate(record | {"research_rating": "Unsupported"})
     with pytest.raises(ValidationError):
         TypeAdapter(Status).validate_python("UNKNOWN")
+
+
+def test_inconsistent_submitted_research_cannot_enter_evaluation():
+    record = example()
+    conflicting = record.model_copy(update={"final_decision": "Rating: Sell"})
+    assert conflicting.status == "EXCLUDED" and conflicting.exclusion == "invalid_research"

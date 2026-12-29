@@ -1,4 +1,4 @@
-# FinBotAgents — v1.3.5
+# FinBotAgents — v1.3.6
 
 ![FinBotAgents](assets/finbotagents.png)
 
@@ -32,6 +32,18 @@ backtests stay isolated. Standalone `finbotagents-analyze` runs without memory.
 Backtests keep resumable scores in `backtest/<horizon>/<run_id>/scores.json`
 under the results directory. Scoring uses 21, 63 or 252 trading sessions for the
 selected horizon. Only evaluated central records can supply research context.
+
+Use `--run-id` with the original horizon, asset type, analysts, models and
+benchmark to extend a backtest with more tickers or dates. The adjacent
+`run.json` stores the selection and a settings digest. Keep it with
+`scores.json`. Older scores can still be summarized with
+`finbotagents.backtest.summarize(path)`. Start a fresh sweep if the settings
+cannot be verified. Invalid scores and incompatible runs are left untouched.
+
+CLI, hosted analysis, exports and backtests use the same research rating.
+Conflicting structured and labelled research decisions require `REVIEW`.
+The Trader can independently choose a different action. Failed backtest cells
+show stable error codes so provider response bodies stay out of the terminal.
 
 ## Get started locally
 

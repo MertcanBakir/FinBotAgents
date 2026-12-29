@@ -33,7 +33,7 @@ the digest and restart. Sync pending reports before rotating credentials.
 
 - `finbotagents memory status` verifies access and shows the local backlog.
 - `finbotagents memory sync` retries pending reports and returns a nonzero
-  exit status if any remain.
+  exit status on failure or if eligible or unreadable files remain.
 - `finbotagents --no-memory` skips reads, writes and retries for that run.
   `--no-save` only controls local report export.
 
@@ -48,8 +48,17 @@ under `~/.finbotagents/memory/outbox/`. These files contain financial text in
 plain text. Restrict access to the OS account. Files remain until acknowledged.
 A successful live submission retries up to two eligible queued files, oldest
 first. Incompatible and malformed files do not consume that limit. Rejected
-submissions move behind untried files. Manual sync counts unreadable or
-invalid files separately and keeps them on disk. A report without
+submissions move behind untried files. Both commands count pending reports for the
+verified owner separately from unreadable files and other endpoints, owners
+or credentials. Unrelated files alone do not cause sync to fail. Invalid
+files remain on disk and cause a nonzero sync exit.
+
+A rejected payload (400 or 422) or conflict (409) leaves that file queued
+and allows the next submission. Authentication and permission errors (401 or
+403), rate limiting (429), transport failures and server errors stop the
+batch. Correct credentials or wait before retrying. A missing or mismatched
+acknowledgement keeps the original file and idempotency key for the next
+attempt. The CLI prints local diagnostics without server response bodies. A report without
 a verified owner can only be retried with its original endpoint and key.
 A report with a known owner requires the same endpoint and verified owner.
 The original run date is retained across retries. The trusted single-device
@@ -69,7 +78,8 @@ job completion for mobile. Failed runs create no records.
 
 A complete Buy, Hold or Sell thesis requires matching structured research,
 selected analyst evidence and a dated reference close. The research rating and
-Trader action are independent. A Hold without entry levels or an insufficient
+Trader action are independent. A conflict between a research rating and its
+labelled decision text excludes the report from evaluation. A Hold without entry levels or an insufficient
 execution plan with a reference close can still have a scoreable thesis.
 Other records are `EXCLUDED` and retain statistics. Missing token usage is
 unknown. Reported totals can be lower bounds for interrupted or resumed runs.

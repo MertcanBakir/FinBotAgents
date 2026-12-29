@@ -108,7 +108,10 @@ class LiveReport(Contract):
         if self.report_quality != "complete":
             return self.report_quality
         if (
-            self.research_rating == "REVIEW"
+            run_rating({
+                "final_rating": self.research_rating,
+                "final_trade_decision": self.final_decision,
+            }) == "REVIEW"
             or not self.research_plan
             or self.research_plan.recommendation != self.research_rating
         ):
@@ -154,8 +157,9 @@ def build_report(state, config, analysis_id, created_at, *, result=None):
         state.get("selected_analysts") or (result.effective_config.analysts if result else ())
     )
     statuses = evidence_statuses(state, selected)
+    rating = result.final_rating if result else run_rating(state)
     quality = report_quality(
-        state, selected, review=(result.quality == "needs_review" if result else run_rating(state) == "REVIEW"),
+        state, selected, review=(result.quality == "needs_review" if result else rating == "REVIEW"),
         warnings=(result and result.quality == "partial") or "unavailable" in statuses.values(),
     )
     market = state.get("market_key_findings") or {}
@@ -189,7 +193,7 @@ def build_report(state, config, analysis_id, created_at, *, result=None):
         or (state.get("instrument_identity") or {}).get("quote_currency"),
         finbotagents_version=__version__,
         report_quality=quality,
-        research_rating=result.final_rating if result else run_rating(state),
+        research_rating=rating,
         research_plan=state.get("research_plan"),
         final_decision=state["final_trade_decision"],
         evidence_statuses=statuses,

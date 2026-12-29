@@ -425,7 +425,8 @@ def test_chunked_body_limit_without_content_length(http_api):
     http_api.probe.verify.assert_not_called()
 
 
-def test_uncertain_finalization_does_not_delete_committed_report(monkeypatch):
+@pytest.mark.parametrize("referenced", [True, False, None])
+def test_uncertain_finalization_only_discards_confirmed_orphans(monkeypatch, referenced):
     import json
 
     from finbotagents.service.backend import worker as module
@@ -440,7 +441,10 @@ def test_uncertain_finalization_does_not_delete_committed_report(monkeypatch):
         "request": {"ticker": "NVDA"},
     }
     repo.heartbeat.return_value = True
-    repo.report_is_referenced.return_value = True
+    if referenced is None:
+        repo.report_is_referenced.side_effect = ConnectionError("verification unavailable")
+    else:
+        repo.report_is_referenced.return_value = referenced
     repo.finish.side_effect = RuntimeError("lost commit acknowledgement")
     storage.put.return_value = ("committed-report", "digest")
     from tests.support.live_report import example
@@ -461,7 +465,10 @@ def test_uncertain_finalization_does_not_delete_committed_report(monkeypatch):
     with pytest.raises(AnalysisServiceError):
         Worker(repo, storage, popen=popen).run(job)
     repo.report_is_referenced.assert_called_once_with(user, job, "committed-report")
-    storage.discard.assert_not_called()
+    if referenced is False:
+        storage.discard.assert_called_once_with("committed-report")
+    else:
+        storage.discard.assert_not_called()
 
 
 def test_orphan_cleanup_refuses_foreign_or_malformed_names():

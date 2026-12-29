@@ -138,7 +138,7 @@ def test_a_state_without_the_typed_rating_reads_it_from_the_decision():
     raising and another reporting REVIEW."""
     from finbotagents.agents.rating import run_rating
 
-    assert run_rating({"final_rating": "Hold", "final_trade_decision": "**Rating**: Buy"}) == "Hold"
+    assert run_rating({"final_rating": "Hold", "final_trade_decision": "**Rating**: Buy"}) == RATING_REVIEW
     assert run_rating({"final_trade_decision": "**Rating**: Sell\n\nExit."}) == "Sell"
     assert run_rating({}) == RATING_REVIEW
 
@@ -217,3 +217,15 @@ def test_ratings_that_disagree_with_no_line_of_the_decisions_own_need_review(tex
     """When the text never states its own rating in the decision's shape and the
     ratings it names disagree, nobody can tell which is the call (#1170)."""
     assert extract_rating(text) is None
+
+
+@pytest.mark.parametrize("decision", [
+    "Rating: Buy\nOur final rating: Sell",
+    "**Rating**: REVIEW\nStreet rating: Buy",
+    "Rating: Unsupported\nConsensus rating: Buy",
+])
+def test_invalid_own_label_cannot_be_rescued_by_explicit_or_quoted_call(decision):
+    from finbotagents.agents.rating import resolve_decision
+
+    assert extract_rating(decision) is None
+    assert resolve_decision({"final_trade_decision": decision, "final_rating": "Buy"}).rating == RATING_REVIEW

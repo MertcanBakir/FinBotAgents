@@ -81,7 +81,8 @@ class VendorRoutingTests(unittest.TestCase):
             result = router.route_to_vendor("get_stock_data", "AAPL", "2026-01-01", "2026-01-10")
         self.assertTrue(result.startswith("DATA_UNAVAILABLE"), result)
         joined = "\n".join(cm.output)
-        self.assertIn("boom", joined)            # the real error surfaced in logs
+        self.assertIn("ValueError", joined)
+        self.assertNotIn("boom", joined + result)
         self.assertIn("yfinance", joined)
 
     def test_unknown_configured_vendor_raises(self):
@@ -110,6 +111,7 @@ class VendorRoutingTests(unittest.TestCase):
             result = router.route_to_vendor("get_macro_indicators", "cpi", "2026-01-01")
         self.assertIn("DATA_UNAVAILABLE", result)
         self.assertIn("macro_data", result)
+        self.assertNotIn("FRED 400", result)
 
     def test_core_category_still_raises_on_error(self):
         # A core category (single configured vendor) propagates the error so a
