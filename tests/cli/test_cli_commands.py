@@ -130,7 +130,7 @@ def test_backtest_rejects_input_that_would_sweep_nothing(runner, args, expected)
 def test_backtest_reports_a_setup_failure_in_one_line(runner, monkeypatch):
     """A missing key or a bad analyst name produced a raw traceback."""
     def _explode(*a, **kw):
-        raise ValueError("API key for provider 'openai' is not set")
+        raise m.MissingProviderKey("private")
 
     monkeypatch.setattr(m, "run_backtest", _explode)
     result = runner.invoke(m.app, ["backtest", "--horizon", "medium_3m", "NVDA", "--start", "2026-06-01", "--end", "2026-06-08"])
@@ -233,3 +233,18 @@ def test_a_failure_message_with_brackets_is_printed_as_text(runner, monkeypatch)
     monkeypatch.setattr(chatgpt_auth, "sign_in", refuse)
     result = runner.invoke(m.app, ["login", "chatgpt"])
     assert result.exit_code == 1 and "[/bogus]" in result.output
+
+
+@pytest.mark.parametrize("error,expected", [
+    (TimeoutError("private"), "PROVIDER_TEMPORARY_ERROR"),
+    (m.BacktestError("Backtest configuration changed"), "configuration changed"),
+])
+def test_backtest_errors_are_safe_and_actionable(runner, monkeypatch, error, expected):
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(m, "run_backtest", fail)
+    result = runner.invoke(m.app, ["backtest", "--horizon", "medium_3m", "NVDA",
+                                   "--start", "2026-01-05", "--end", "2026-01-06"])
+    assert result.exit_code == 1 and expected in result.output
+    assert "private" not in result.output

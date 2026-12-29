@@ -52,6 +52,12 @@ _NOT_IN_SIGNATURE = frozenset({
 })
 
 
+def settings_digest(config: dict) -> str:
+    """Identify result-affecting settings without persisting the settings themselves."""
+    settings = {k: v for k, v in config.items() if k not in _NOT_IN_SIGNATURE}
+    return hashlib.sha256(json.dumps(settings, sort_keys=True, default=str).encode()).hexdigest()
+
+
 class FinBotAgentsGraph:
     """Main class that orchestrates the trading agents framework."""
 
@@ -141,8 +147,7 @@ class FinBotAgentsGraph:
         resume must not carry reports that other settings produced. Only where
         the run keeps its files and how it retries are left out.
         """
-        settings = {k: v for k, v in self.config.items() if k not in _NOT_IN_SIGNATURE}
-        digest = hashlib.sha256(json.dumps(settings, sort_keys=True, default=str).encode()).hexdigest()[:12]
+        digest = settings_digest(self.config)[:12]
         return "|".join([
             "analysts=" + ",".join(self.selected_analysts),
             f"debate={self.config['max_debate_rounds']}",

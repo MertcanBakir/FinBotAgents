@@ -9,11 +9,13 @@ from cli.display import console
 from cli.models import AnalystType, AssetType
 from cli.prompts import filter_analysts_for_asset_type, parse_analysts
 from cli.run import run_analysis
-from finbotagents.backtest import iter_grid, run_backtest, summarize
+from finbotagents.backtest import BacktestError, iter_grid, run_backtest, summarize
 from finbotagents.default_config import DEFAULT_CONFIG
 from finbotagents.horizons import parse_analysis_horizon
+from finbotagents.llm_clients.api_key_env import MissingProviderKey
 from finbotagents.llm_clients.openai_client import SIGNED_IN_PROVIDERS
 from finbotagents.market_clock import application_day, market_clock, today
+from finbotagents.service.errors import classify_error
 
 # prompt_toolkit's win32 output module is importable only on Windows (it asserts
 # the platform at import time), so gate on the platform rather than catching the
@@ -49,7 +51,7 @@ def generate_memory_key():
 
 
 def _memory_status(sync=False):
-    from finbotagents.memory.device import DeviceMemory
+    from finbotagents.memory.device import DeviceMemory, MemoryAPIError
 
     device = DeviceMemory()
     if not device.enabled:
@@ -57,16 +59,23 @@ def _memory_status(sync=False):
         raise typer.Exit(1)
     try:
         owner, _ = device.fetch()
-    except Exception:
-        typer.echo("Memory connection or owner verification failed.")
+        if sync:
+            typer.echo(f"Synced {device.sync(owner)} report(s).")
+            for reason, count in device.failures.items():
+                typer.echo(f"{reason} ({count})")
+        status = device.status(owner)
+    except MemoryAPIError as exc:
+        typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None
-    if sync:
-        typer.echo(f"Synced {device.sync(owner)} report(s).")
-        if device.invalid_pending:
-            typer.echo(f"Unreadable or invalid queued reports: {device.invalid_pending}")
-    count = len(device.pending())
-    typer.echo(f"Connected. Pending local reports: {count}")
-    if sync and count:
+    except Exception:
+        typer.echo("Memory connection, owner verification or local queue check failed.", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"Connected. Pending local reports: {status.pending}")
+    if status.invalid:
+        typer.echo(f"Unreadable or invalid queued reports: {status.invalid}")
+    if status.unrelated:
+        typer.echo(f"Other endpoints, accounts or credentials: {status.unrelated}")
+    if sync and (status.pending or status.invalid or device.failures):
         raise typer.Exit(1)
 
 
@@ -130,6 +139,8 @@ def analyze(
         if no_memory:
             flags["no_memory"] = True
         run_analysis(checkpoint=checkpoint, flags=flags)
+    except (typer.Exit, typer.Abort, typer.BadParameter):
+        raise
     except _NO_CONSOLE_ERRORS:
         # A terminal with no console buffer cannot host the interactive prompts.
         # Emit one actionable line on stderr instead of a prompt_toolkit
@@ -141,6 +152,19 @@ def analyze(
             err=True,
         )
         raise typer.Exit(code=1) from None
+    except Exception as exc:
+        _analysis_failure(exc)
+
+
+def _analysis_failure(exc):
+    if isinstance(exc, BacktestError):
+        message = str(exc)
+    elif isinstance(exc, MissingProviderKey):
+        message = "Missing provider API key. Check your configuration."
+    else:
+        message = classify_error(exc).code
+    typer.echo(f"Error: {message}", err=True)
+    raise typer.Exit(1) from None
 
 
 def _collect_key_findings(ticker, date, horizon, analysts):
@@ -296,10 +320,10 @@ def backtest(
 
     try:
         result = run_backtest(names, dates, {**DEFAULT_CONFIG, "analysis_horizon": analysis_horizon}, **kwargs)
-    except Exception as exc:  # a missing key or an unknown analyst is a setup error
-        console.print(f"[red]{exc}[/red]")
-        raise typer.Exit(code=1) from None
-    console.print(summarize(result).render())
+        summary = summarize(result)
+    except Exception as exc:
+        _analysis_failure(exc)
+    console.print(summary.render())
     console.print(f"\nRan {result.cells_run} cells, skipped {result.skipped}. Scores: {result.log_path}")
     console.print(f"Continue or settle this sweep: --horizon {analysis_horizon} --run-id {result.run_id}")
     for ticker, date, reason in result.failures:

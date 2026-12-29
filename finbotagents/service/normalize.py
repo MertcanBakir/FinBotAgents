@@ -8,7 +8,7 @@ from datetime import datetime
 from uuid import UUID
 
 from finbotagents import __version__
-from finbotagents.agents.rating import RATINGS, parse_rating
+from finbotagents.agents.rating import resolve_decision
 from finbotagents.agents.schemas import TradePlan
 from finbotagents.market_clock import analysis_market_day
 from finbotagents.report_quality import evidence_statuses, report_quality
@@ -90,16 +90,9 @@ def normalize_result(
         or str(state.get("trade_date")) != trade_date.isoformat()
     ):
         raise AnalysisServiceError("RESULT_IDENTITY_MISMATCH")
-    explicit = state.get("final_rating")
-    parsed = parse_rating(decision)
-    rating = explicit if explicit in RATINGS else parsed
-    warnings = []
-    if explicit not in (None, "REVIEW", *RATINGS):
-        warnings.append("INVALID_EXPLICIT_RATING")
-        rating = "REVIEW"
-    if explicit == "REVIEW" or (explicit in RATINGS and parsed not in (explicit, "REVIEW")):
-        rating = "REVIEW"
-        warnings.append("RATING_REQUIRES_REVIEW")
+    research = resolve_decision(state)
+    rating = research.rating
+    warnings = list(research.warnings)
     trade = _text(state.get("trader_investment_plan"))
     action_match = re.search(
         r"(?im)^\s*(?:[-*]\s+)?Action\s*:\s*(Buy|Hold|Sell)\b", (trade or "").replace("**", "")

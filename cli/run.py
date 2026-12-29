@@ -278,7 +278,7 @@ def _run_selected(selections, checkpoint, flags, started, requested):
     # leaving the run to look like a normal result.
     if is_review(run_rating(final_state)):
         console.print(
-            "[yellow]No rating could be read from the final decision, so this run "
+            "[yellow]No rating could be read consistently from the final decision, so this run "
             "is recorded for review rather than as a position. Re-run, or read the "
             "decision text below and judge it yourself.[/yellow]\n"
         )

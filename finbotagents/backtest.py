@@ -2,20 +2,22 @@
 
 import itertools
 import json
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from finbotagents.agents.rating import RATING_REVIEW
+from finbotagents.agents.rating import RATING_REVIEW, RATINGS
 from finbotagents.dataflows.config import run_config
 from finbotagents.dataflows.date_window import get_current_date
 from finbotagents.dataflows.files import locked
 from finbotagents.dataflows.symbols import safe_ticker_component
-from finbotagents.graph.trading_graph import FinBotAgentsGraph
+from finbotagents.graph.trading_graph import FinBotAgentsGraph, settings_digest
 from finbotagents.horizons import HORIZON_CONFIG, parse_analysis_horizon
 from finbotagents.returns import fetch_returns, resolve_benchmark
+from finbotagents.service.errors import classify_error
 
 
 def iter_grid(start_date: str, end_date: str, every_n_days: int = 1) -> list[str]:
@@ -49,16 +51,72 @@ def _canonical(date: str) -> datetime:
     return parsed
 
 
-def _read_cells(path):
+class BacktestError(ValueError):
+    """A safe, user-facing error about local sweep data."""
+
+
+def _read_cells(path, *, config=None):
     if not path.exists():
         return []
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        cells = json.loads(path.read_text(encoding="utf-8"))
+        seen = set()
+        if not isinstance(cells, list):
+            raise ValueError
+        for cell in cells:
+            ticker = safe_ticker_component(cell["ticker"])
+            key = ticker, _canonical(cell["date"])
+            alpha, days = cell["alpha"], cell["days"]
+            if key in seen or cell["rating"] not in (*RATINGS, RATING_REVIEW):
+                raise ValueError
+            if type(days) is not int or days <= 0:
+                raise ValueError
+            if alpha is not None and (
+                type(alpha) not in (int, float)
+                or not math.isfinite(alpha)
+                or cell["rating"] == RATING_REVIEW
+            ):
+                raise ValueError
+            if config is not None and (
+                days != HORIZON_CONFIG[config["analysis_horizon"]]["target_days"]
+                or cell["benchmark"] != resolve_benchmark(ticker, config)
+            ):
+                raise ValueError
+            seen.add(key)
+        return cells
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise BacktestError(
+            "Invalid or inconsistent scores.json. Restore the file or start a new run."
+        ) from exc
 
 
-def _write_cells(path, cells):
+def _check_run(directory, config, asset_type, analysts, *, resume):
+    path = directory / "run.json"
+    expected = {
+        "asset_type": asset_type,
+        "analysts": list(analysts),
+        "horizon": config["analysis_horizon"],
+        "settings_digest": settings_digest(config),
+    }
+    if not resume:
+        _write_json(path, expected)
+        return
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError) as exc:
+        raise BacktestError(
+            "Missing or invalid run.json. Start a new run without --run-id."
+        ) from exc
+    if saved != expected:
+        raise BacktestError(
+            "Backtest configuration changed. Restore the settings or start a new run."
+        )
+
+
+def _write_json(path, data):
     with TemporaryDirectory(dir=path.parent) as directory:
         temp = Path(directory) / path.name
-        temp.write_text(json.dumps(cells, allow_nan=False), encoding="utf-8")
+        temp.write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
         temp.replace(path)
 
 
@@ -143,20 +201,24 @@ def run_backtest(
     """Persist only independent scores. Resume pending cells without another model call."""
     horizon = parse_analysis_horizon(config.get("analysis_horizon"))
     runs = Path(config["results_dir"]) / "backtest" / horizon
-    if run_id:
+    resume = run_id is not None
+    selected_analysts = tuple(selected_analysts)
+    if resume:
         # run_id becomes a path segment, so it is validated like a ticker: an
         # absolute or dotted value would otherwise place the run outside results_dir.
         run_id = safe_ticker_component(run_id)
-        (runs / run_id).mkdir(parents=True, exist_ok=True)
+        if not (runs / run_id).is_dir():
+            raise BacktestError("Unknown run ID for this horizon. Check --run-id and --horizon.")
     else:
         run_id = _new_run(runs)
     run_dir = runs / run_id
-    config = {**config, "backtest_run": run_id, "results_dir": str(run_dir)}
     result = BacktestResult(run_id=run_id, log_path=run_dir / "scores.json")
     with locked(result.log_path, wait=False) as acquired:
         if not acquired:
-            raise RuntimeError("Backtest already running")
-        entries = _read_cells(result.log_path)
+            raise BacktestError("Backtest already running")
+        _check_run(run_dir, config, asset_type, selected_analysts, resume=resume)
+        entries = _read_cells(result.log_path, config=config)
+        config = {**config, "backtest_run": run_id, "results_dir": str(run_dir)}
         done = {(e["ticker"], e["date"]) for e in entries}
         cells = list(dict.fromkeys(itertools.product(tickers, dates)))
         todo = [cell for cell in cells if cell not in done]
@@ -169,7 +231,7 @@ def run_backtest(
                 try:
                     _, rating = graph.propagate(ticker, day, asset_type)
                 except Exception as exc:
-                    result.failures.append((ticker, day, str(exc)))
+                    result.failures.append((ticker, day, classify_error(exc).code))
                     continue
                 entries.append(
                     {
@@ -181,7 +243,7 @@ def run_backtest(
                         "alpha": None,
                     }
                 )
-                _write_cells(result.log_path, entries)
+                _write_json(result.log_path, entries)
                 result.cells_run += 1
 
         with run_config(config):
@@ -192,12 +254,15 @@ def run_backtest(
                     _, alpha, _, _ = fetch_returns(
                         entry["ticker"], entry["date"], entry["days"], entry["benchmark"]
                     )
+                    if alpha is not None and not math.isfinite(alpha):
+                        raise ValueError("Non-finite return")
                 except Exception as exc:
-                    result.settlement_failures.append((entry["ticker"], f"{entry['date']}: {exc}"))
+                    code = classify_error(exc).code
+                    result.settlement_failures.append((entry["ticker"], f"{entry['date']}: {code}"))
                     continue
                 if alpha is not None:
                     entry["alpha"] = alpha
-                    _write_cells(result.log_path, entries)
+                    _write_json(result.log_path, entries)
     return result
 
 

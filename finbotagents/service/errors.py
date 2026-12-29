@@ -36,12 +36,17 @@ def classify_error(exc: Exception) -> AnalysisServiceError:
         "billing_hard_limit_reached",
     }:
         return AnalysisServiceError("PROVIDER_QUOTA_ERROR")
-    if name in {"RateLimitError", "InternalServerError", "APIConnectionError", "APITimeoutError"}:
+    if isinstance(exc, (TimeoutError, ConnectionError)) or name in {
+        "RateLimitError",
+        "InternalServerError",
+        "APIConnectionError",
+        "APITimeoutError",
+    }:
         return AnalysisServiceError("PROVIDER_TEMPORARY_ERROR", retryable=True)
     if name == "ChatGPTUnreachable":
         return AnalysisServiceError("CHATGPT_TEMPORARILY_UNAVAILABLE", retryable=True)
     if name == "ChatGPTAuthError":
         return AnalysisServiceError("CHATGPT_LOGIN_REQUIRED")
-    if name in {"AuthenticationError", "PermissionDeniedError"}:
+    if name in {"AuthenticationError", "PermissionDeniedError", "MissingProviderKey"}:
         return AnalysisServiceError("PROVIDER_ACCESS_ERROR")
     return AnalysisServiceError("ANALYSIS_EXECUTION_FAILED")

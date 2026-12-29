@@ -462,3 +462,30 @@ def test_statistics_partial_fields(state, request_data, settings):
     assert stats.summary.fallbacks == 0
     assert stats.summary.input_tokens == 4
     assert set(stats.summary.partial_fields) == {"input_tokens", "output_tokens", "http_requests", "fallbacks"}
+
+
+@pytest.mark.parametrize("explicit,expected", [
+    ("Sell", "REVIEW"), ("unknown", "REVIEW"), ("REVIEW", "REVIEW"),
+    ("Hold", "Hold"), (None, "Hold"),
+])
+def test_decision_contract_across_service_reports_and_memory(
+    state, settings, request_data, tmp_path, explicit, expected
+):
+    from finbotagents.agents.rating import run_rating
+    from finbotagents.default_config import DEFAULT_CONFIG
+    from finbotagents.memory.central import build_report
+    from finbotagents.reporting import write_report_tree
+
+    state.update(final_rating=explicit, analysis_horizon="medium_3m",
+                 selected_analysts=["market", "macro", "news", "fundamentals"])
+    result = normalize(state, request_data, settings)
+    created = datetime(2026, 10, 17, 16, tzinfo=UTC)
+    for source in (None, result):
+        report = build_report(state, DEFAULT_CONFIG, uuid4(), created, result=source)
+        assert report.research_rating == result.final_rating == run_rating(state) == expected
+        if expected == "REVIEW":
+            assert report.report_quality == "needs_review" and report.status == "EXCLUDED"
+    assert result.trade_action == "Buy"
+    write_report_tree(state, "NVDA", tmp_path)
+    assert f"- Rating: {expected}" in (tmp_path / "complete_report.md").read_text()
+    assert f">{expected}</span>" in (tmp_path / "complete_report.html").read_text()

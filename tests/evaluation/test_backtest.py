@@ -105,7 +105,7 @@ def test_a_failed_cell_does_not_abort_the_sweep(tmp_path):
     result = run_backtest(["NVDA"], ["2026-01-05", "2026-01-12"], _config(tmp_path))
 
     assert result.cells_run == 1
-    assert result.failures == [("NVDA", "2026-01-05", "vendor exploded")]
+    assert result.failures == [("NVDA", "2026-01-05", "ANALYSIS_EXECUTION_FAILED")]
 
 
 # --- reading the result ------------------------------------------------------
@@ -198,7 +198,7 @@ def test_price_failure_does_not_lose_the_remaining_tickers(tmp_path, monkeypatch
 
     monkeypatch.setattr("finbotagents.backtest.fetch_returns", prices)
     result = run_backtest(["NVDA", "AAPL"], ["2026-01-05"], _config(tmp_path))
-    assert result.settlement_failures == [("NVDA", "2026-01-05: unavailable")]
+    assert result.settlement_failures == [("NVDA", "2026-01-05: ANALYSIS_EXECUTION_FAILED")]
     assert summarize(result).resolved == summarize(result).pending == 1
 
 
@@ -372,8 +372,81 @@ def test_review_is_never_scored_and_resume_requires_lock(tmp_path, monkeypatch):
     monkeypatch.setattr("finbotagents.backtest.fetch_returns", lambda *args: pytest.fail("scored"))
     args = (["NVDA"], ["2026-01-05"], _config(tmp_path))
     result = run_backtest(*args)
-    with locked(result.log_path), pytest.raises(RuntimeError, match="already running"):
+    with locked(result.log_path), pytest.raises(ValueError, match="already running"):
         run_backtest(*args, run_id=result.run_id)
     resumed = run_backtest(*args, run_id=result.run_id)
     assert resumed.skipped == 1
     assert summarize(resumed).unscored == 1
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"quick_think_llm": "new-model"},
+        {"deep_think_llm": "different"},
+        {"max_debate_rounds": 3},
+        {"benchmark_ticker": "QQQ"},
+        {"data_vendors": {"news": "new-vendor"}},
+        {"asset_type": "crypto"},
+        {"selected_analysts": ["news"]},
+    ],
+)
+def test_resume_refuses_mixed_settings_before_model_or_prices(tmp_path, monkeypatch, change):
+    config = _config(tmp_path) | {"api_key": "private-key"}
+    first = run_backtest(["NVDA"], ["2026-01-05"], config)
+    assert "private-key" not in first.log_path.with_name("run.json").read_text()
+    before = first.log_path.read_bytes()
+    monkeypatch.setattr("finbotagents.backtest.fetch_returns", lambda *a: pytest.fail("priced"))
+    args = {k: v for k, v in change.items() if k in ("asset_type", "selected_analysts")}
+    with pytest.raises(ValueError, match="configuration changed"):
+        run_backtest(
+            ["AAPL"], ["2026-01-12"], config | ({} if args else change), run_id=first.run_id, **args
+        )
+    assert len(_FakeGraph.instances) == 1 and first.log_path.read_bytes() == before
+
+
+@pytest.mark.unit
+def test_resume_extends_grid_but_requires_provenance(tmp_path):
+    config = _config(tmp_path)
+    first = run_backtest(["NVDA"], ["2026-01-05"], config)
+    resumed = run_backtest(
+        ["NVDA", "AAPL"], ["2026-01-05"], config | {"llm_max_retries": 5}, run_id=first.run_id
+    )
+    assert resumed.skipped == resumed.cells_run == 1
+    first.log_path.with_name("run.json").unlink()
+    assert summarize(first).pending == 2
+    with pytest.raises(ValueError, match="run.json"):
+        run_backtest(["NVDA"], ["2026-01-05"], config, run_id=first.run_id)
+    with pytest.raises(ValueError, match="Unknown run"):
+        run_backtest(["NVDA"], ["2026-01-05"], config, run_id="typo")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "damage", ["{", "{}", "[{}]", "duplicate", "days", "alpha", "benchmark", "rating"]
+)
+def test_damaged_scores_are_never_overwritten(tmp_path, damage):
+    args = (["NVDA"], ["2026-01-05"], _config(tmp_path))
+    first = run_backtest(*args)
+    scores = json.loads(first.log_path.read_text())
+    if damage == "duplicate":
+        damage = json.dumps(scores * 2)
+    elif damage in scores[0]:
+        scores[0][damage] = {"days": 21, "benchmark": "QQQ", "alpha": float("nan"), "rating": "?"}[
+            damage
+        ]
+        damage = json.dumps(scores)
+    first.log_path.write_text(damage)
+    with pytest.raises(ValueError, match="scores.json"):
+        run_backtest(*args, run_id=first.run_id)
+    assert first.log_path.read_text() == damage
+
+
+@pytest.mark.unit
+def test_nonfinite_returns_remain_pending(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "finbotagents.backtest.fetch_returns", lambda *args: (0, float("nan"), 63, None)
+    )
+    result = run_backtest(["NVDA"], ["2026-01-05"], _config(tmp_path))
+    assert result.settlement_failures and summarize(result).pending == 1

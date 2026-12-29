@@ -23,6 +23,10 @@ PROVIDER_API_KEY_ENV: dict[str, str | None] = {
 }
 
 
+class MissingProviderKey(ValueError):
+    """A keyed provider cannot run until its credential is configured."""
+
+
 def get_api_key_env(provider: str) -> str | None:
     """Return the env var name for `provider`'s API key, or None if not applicable.
 
