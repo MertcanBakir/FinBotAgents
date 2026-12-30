@@ -7,11 +7,11 @@ the wiring: a restructure that drops a node, a tool or an edge fails here.
 
 from __future__ import annotations
 
-import copy
 from threading import Barrier, Lock
 
 import pytest
 
+from finbotagents.dataflows.config import get_config, run_config
 from finbotagents.dataflows.vendors.yahoo import snapshot
 from finbotagents.default_config import DEFAULT_CONFIG
 from finbotagents.graph import trading_graph
@@ -33,13 +33,12 @@ from tests.support.offline_graph import (
 def test_standalone_service_runs_without_memory_or_cli_side_effects(tmp_path, monkeypatch, offline, analysts, quality):
     from uuid import uuid4
 
-    from finbotagents.dataflows import config as data_config
     from finbotagents.service.engine import AnalysisEngine
     from finbotagents.service.models import AnalysisRequest, LLMChoice, ServiceSettings
 
     user = uuid4()
-    monkeypatch.setattr(trading_graph, "create_tier_client", lambda *a, **k: _Client(ScriptedModel(structured=True)))
-    before = copy.deepcopy(data_config._config)
+    monkeypatch.setattr(trading_graph, "create_tier_client", lambda *a, **k: _Client(ScriptedModel()))
+    before = get_config()
     settings = ServiceSettings(quick=LLMChoice(provider="chatgpt", model="gpt-5.6-sol"),
                                deep=LLMChoice(provider="chatgpt", model="gpt-5.6-sol"))
     result = AnalysisEngine(settings=settings).run(
@@ -54,7 +53,7 @@ def test_standalone_service_runs_without_memory_or_cli_side_effects(tmp_path, mo
     assert "**Time Horizon**: Long (12 months)" in decision
     assert "Agent Çalışma İstatistikleri" not in decision
     assert "Market Analyst" not in decision
-    assert before == data_config._config
+    assert before == get_config()
 
 
 @pytest.mark.unit
@@ -79,21 +78,21 @@ def test_a_full_run_reaches_a_logged_decision(tmp_path, monkeypatch, offline):
 
 
 @pytest.mark.unit
-def test_an_interrupted_run_resumes_from_its_checkpoint(tmp_path, monkeypatch, offline):
+def test_failed_run_writes_no_decision_and_next_attempt_starts_fresh(tmp_path, monkeypatch, offline):
     model = ScriptedModel(fail_at=10)            # past the analysts, before the decision
-    graph = _graph(tmp_path, monkeypatch, model, checkpoint_enabled=True)
+    graph = _graph(tmp_path, monkeypatch, model)
     with pytest.raises(RuntimeError, match="provider unavailable"):
         graph.propagate("NVDA", TRADE_DATE)
+    assert not list(tmp_path.rglob("full_states_log*.json"))
     calls_before = len(model.calls)
 
     _, signal = graph.propagate("NVDA", TRADE_DATE)
 
     assert signal == "Buy"
-    resumed_calls = len(model.calls) - calls_before
+    retry_calls = len(model.calls) - calls_before
     full_run = ScriptedModel()
     _graph(tmp_path / "fresh", monkeypatch, full_run).propagate("NVDA", TRADE_DATE)
-    # The resumed run makes only the calls the interrupted one had not completed.
-    assert resumed_calls == len(full_run.calls) - (model.fail_at - 1)
+    assert retry_calls == len(full_run.calls)
 
 
 @pytest.mark.unit
@@ -190,23 +189,37 @@ def test_each_report_streams_as_soon_as_its_analyst_files_it(tmp_path, monkeypat
 
 
 @pytest.mark.unit
+def test_graph_construction_isolates_settings(tmp_path, monkeypatch):
+    before = get_config()
+    vendors = {"get_news": "alpha_vantage"}
+    graph = _graph(tmp_path, monkeypatch, ScriptedModel(), tool_vendors=vendors)
+    assert get_config() == before
+    vendors.clear()
+    assert graph.config["tool_vendors"] == {"get_news": "alpha_vantage"}
+
+
+@pytest.mark.unit
 def test_a_streamed_run_reads_its_own_graph_config(tmp_path, monkeypatch, offline):
-    """The CLI streams the run; a process-wide config set elsewhere must not reach
-    its tools, and the graph's config must not reach the caller between steps."""
-    from finbotagents.dataflows.config import get_config, set_config
-
+    """CLI preparation and tools use the graph settings, even between caller operations."""
     graph = _graph(tmp_path, monkeypatch, ScriptedModel(), output_language="French")
-    set_config({"output_language": "German"})
-    seen = []
-    load = snapshot.load_ohlcv
-    monkeypatch.setattr(snapshot, "load_ohlcv",
-                        lambda *a, **k: seen.append(get_config()["output_language"]) or load(*a, **k))
+    with run_config({"output_language": "German"}):
+        def resolve(*args):
+            assert get_config()["output_language"] == "French"
+            return "NVDA"
 
-    between = [get_config()["output_language"]
-               for _ in graph.stream_run(graph.create_run_state("NVDA", TRADE_DATE), **graph.propagator.get_graph_args())]
+        monkeypatch.setattr(graph, "resolve_instrument_context", resolve)
+        state = graph.create_run_state("NVDA", TRADE_DATE)
+        assert get_config()["output_language"] == "German"
+        seen = []
+        load = snapshot.load_ohlcv
+        monkeypatch.setattr(snapshot, "load_ohlcv",
+                            lambda *a, **k: seen.append(get_config()["output_language"]) or load(*a, **k))
 
-    assert seen and set(seen) == {"French"}
-    assert set(between) == {"German"}
+        between = [get_config()["output_language"]
+                   for _ in graph.stream_run(state, **graph.propagator.get_graph_args())]
+
+        assert seen and set(seen) == {"French"}
+        assert set(between) == {"German"}
 
 
 @pytest.mark.parametrize("debug", [False, True])

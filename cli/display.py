@@ -47,7 +47,7 @@ def format_tokens(n):
     return str(n)
 
 
-def update_display(layout, message_buffer: MessageBuffer, spinner_text=None, stats_handler=None, start_time=None):
+def update_display(layout, message_buffer: MessageBuffer, *, stats_handler=None, start_time=None):
     # Header with welcome message
     layout["header"].update(
         Panel(

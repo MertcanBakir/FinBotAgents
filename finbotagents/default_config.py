@@ -25,7 +25,6 @@ _ENV_OVERRIDES = {
     "FINBOTAGENTS_LLM_BACKEND_URL":      "backend_url",
     "FINBOTAGENTS_OUTPUT_LANGUAGE":      "output_language",
     "FINBOTAGENTS_MAX_DEBATE_ROUNDS":    "max_debate_rounds",
-    "FINBOTAGENTS_CHECKPOINT_ENABLED":   "checkpoint_enabled",
     "FINBOTAGENTS_BENCHMARK_TICKER":     "benchmark_ticker",
     "FINBOTAGENTS_TEMPERATURE":          "temperature",
     "FINBOTAGENTS_LLM_MAX_RETRIES":      "llm_max_retries",
@@ -39,27 +38,9 @@ _ENV_OVERRIDES = {
 }
 
 
-_BOOL_TRUE = ("true", "1", "yes", "on")
-_BOOL_FALSE = ("false", "0", "no", "off")
-
-
 def _coerce(value: str, reference):
-    """Coerce env-var string to the type of the existing default value.
-
-    Invalid values raise ``ValueError`` rather than silently falling back to a
-    default — a misspelled boolean (e.g. ``treu``) or non-numeric int should fail
-    loudly at startup, not quietly misconfigure an unattended run.
-    """
-    if isinstance(reference, bool):
-        normalized = value.strip().lower()
-        if normalized in _BOOL_TRUE:
-            return True
-        if normalized in _BOOL_FALSE:
-            return False
-        raise ValueError(
-            f"expected a boolean ({'/'.join(_BOOL_TRUE + _BOOL_FALSE)}), got {value!r}"
-        )
-    if isinstance(reference, int) and not isinstance(reference, bool):
+    """Convert numeric environment settings and reject malformed values."""
+    if isinstance(reference, int):
         return int(value)
     if isinstance(reference, float):
         return float(value)
@@ -123,9 +104,6 @@ def build_default_config() -> dict:
         # unbounded reasoning/output and hangs or trips a gateway idle timeout
         # (e.g. some deepseek-v4-flash deployments, #1204).
         "max_tokens": None,
-        # Checkpoint/resume: when True, LangGraph saves state after each node
-        # so a crashed run can resume from the last successful step.
-        "checkpoint_enabled": False,
         # Output language for analyst reports and final decision
         # Internal agent debate stays in English for reasoning quality
         "output_language": "English",

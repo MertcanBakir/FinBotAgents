@@ -173,7 +173,7 @@ def test_yahoo_tasks_serialize_in_agent_snapshot(monkeypatch):
     """Use real ticker/session construction without making external requests."""
     import json
 
-    from finbotagents.agent_stats import AgentStatsHandler, render_agent_stats
+    from finbotagents.agent_stats import AgentStatsHandler
     from finbotagents.dataflows.vendors.yahoo import common
 
     clients = []
@@ -202,12 +202,11 @@ def test_yahoo_tasks_serialize_in_agent_snapshot(monkeypatch):
     handler.fundamentals_performance("run", result["performance"])
     handler.on_chain_end({}, run_id="run")
     rows = json.loads(json.dumps(handler.snapshot(), allow_nan=False))
-    assert "get_fundamentals" in render_agent_stats(rows)
+    sources = rows[0]["fundamentals_performance"]["sources"]
     assert len(clients) == 3
     assert len({id(client._data) for client in clients}) == 1
-    assert "HTTP: N/A" in render_agent_stats(rows)
     assert all(
-        result["performance"]["sources"][key]["status"] == "success"
+        sources[key]["status"] == "success"
         for key in ("get_fundamentals", "get_analyst_price_targets", "company_history")
     )
 

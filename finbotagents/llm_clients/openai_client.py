@@ -43,8 +43,7 @@ class NormalizedChatOpenAI(ChatOpenAI):
         caps = get_capabilities(self.model_name)
         if caps.preferred_structured_method == "none":
             raise NotImplementedError(
-                f"{self.model_name} has no structured-output method available; "
-                f"agent factories will fall back to free-text generation."
+                f"{self.model_name} has no structured-output method available."
             )
         method = method or caps.preferred_structured_method
         # When the model rejects tool_choice, suppress langchain's hardcoded

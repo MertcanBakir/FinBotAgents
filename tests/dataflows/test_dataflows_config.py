@@ -1,74 +1,51 @@
-"""Config isolation: get/set must not leak nested-dict references."""
+"""Run settings are isolated from callers and other analyses."""
 
 import copy
-import unittest
 
 import pytest
 
 import finbotagents.default_config as default_config
-from finbotagents.dataflows.config import get_config, set_config
+from finbotagents.dataflows.config import get_config, run_config
 
 
 @pytest.mark.unit
-class DataflowsConfigIsolationTests(unittest.TestCase):
-    def setUp(self):
-        set_config(copy.deepcopy(default_config.DEFAULT_CONFIG))
-
-    def test_get_config_returns_deep_copy(self):
-        cfg = get_config()
-        cfg["data_vendors"]["core_stock_apis"] = "alpha_vantage"
-        cfg["tool_vendors"]["get_stock_data"] = "alpha_vantage"
-
-        fresh = get_config()
-        self.assertEqual(fresh["data_vendors"]["core_stock_apis"], "yfinance")
-        self.assertNotIn("get_stock_data", fresh["tool_vendors"])
-
-    def test_set_config_does_not_alias_caller_nested_dicts(self):
-        custom = copy.deepcopy(default_config.DEFAULT_CONFIG)
-        custom["data_vendors"]["core_stock_apis"] = "alpha_vantage"
-        custom["tool_vendors"]["get_stock_data"] = "alpha_vantage"
-
-        set_config(custom)
-
-        custom["data_vendors"]["core_stock_apis"] = "yfinance"
-        custom["tool_vendors"]["get_stock_data"] = "yfinance"
-
-        fresh = get_config()
-        self.assertEqual(fresh["data_vendors"]["core_stock_apis"], "alpha_vantage")
-        self.assertEqual(fresh["tool_vendors"]["get_stock_data"], "alpha_vantage")
-
-    def test_partial_nested_update_preserves_existing_defaults(self):
-        set_config(
-            {
-                "data_vendors": {
-                    "core_stock_apis": "alpha_vantage",
-                }
-            }
-        )
-
-        fresh = get_config()
-        self.assertEqual(fresh["data_vendors"]["core_stock_apis"], "alpha_vantage")
-        self.assertEqual(fresh["data_vendors"]["technical_indicators"], "yfinance")
-        self.assertEqual(fresh["data_vendors"]["fundamental_data"], "sec_edgar,yfinance")
-        self.assertEqual(fresh["data_vendors"]["news_data"], "yfinance")
-
-    def test_nested_dict_updates_merge_one_level_deep(self):
-        set_config({"tool_vendors": {"get_stock_data": "alpha_vantage"}})
-        set_config({"tool_vendors": {"get_news": "alpha_vantage"}})
-
-        fresh = get_config()
-        self.assertEqual(fresh["tool_vendors"]["get_stock_data"], "alpha_vantage")
-        self.assertEqual(fresh["tool_vendors"]["get_news"], "alpha_vantage")
+def test_config_reads_and_overrides_do_not_share_nested_values():
+    defaults = get_config()
+    override = {"data_vendors": {"core_stock_apis": "alpha_vantage"}}
+    with run_config(override):
+        override["data_vendors"].clear()
+        current = get_config()
+        assert current["data_vendors"]["core_stock_apis"] == "alpha_vantage"
+        assert current["data_vendors"]["news_data"] == defaults["data_vendors"]["news_data"]
+        current["data_vendors"].clear()
+        assert get_config()["data_vendors"]["core_stock_apis"] == "alpha_vantage"
+    assert get_config() == defaults
+    defaults["data_vendors"].clear()
+    assert get_config()["data_vendors"]
 
 
-# --- the config of the run in progress (#1369) --------------------------------
+@pytest.mark.unit
+def test_failed_run_restores_caller_settings():
+    defaults = get_config()
+    graph = _graph({"output_language": "French"})
+
+    def fail(*args):
+        assert get_config()["output_language"] == "French"
+        raise RuntimeError("failed")
+
+    graph._run_graph = fail
+    with run_config({"output_language": "German"}):
+        with pytest.raises(RuntimeError, match="failed"):
+            graph.propagate("AAPL", "2026-09-01")
+        assert get_config()["output_language"] == "German"
+    assert get_config() == defaults
+
 
 def _graph(config):
     from finbotagents.graph.trading_graph import FinBotAgentsGraph
 
     g = object.__new__(FinBotAgentsGraph)
     g.config = config
-    g._checkpointer_ctx = None
     return g
 
 
@@ -87,27 +64,13 @@ def _vendors_seen_by_a_run(graph, ticker="AAPL"):
 
 
 @pytest.mark.unit
-def test_a_run_reads_its_own_graphs_vendors_not_the_last_graph_built():
-    """Building a graph sets the process-wide config, and set_config merges, so
-    a second graph built with the defaults was served the first one's vendors."""
-    first = copy.deepcopy(default_config.DEFAULT_CONFIG)
-    first["tool_vendors"] = {"get_balance_sheet": "sec_edgar,yfinance"}
-    set_config(first)                                   # graph A is built
-    second = _graph(copy.deepcopy(default_config.DEFAULT_CONFIG))
-
-    assert _vendors_seen_by_a_run(second) == ["sec_edgar,yfinance"]
-
-
-@pytest.mark.unit
-def test_a_graph_built_earlier_still_runs_with_its_own_config():
-    """Scoping at construction would hand graph A graph B's config if B was built
-    after A; the config must be bound when the run starts."""
-    a_config = copy.deepcopy(default_config.DEFAULT_CONFIG)
-    a_config["tool_vendors"] = {"get_balance_sheet": "sec_edgar,yfinance"}
-    a = _graph(a_config)
-    set_config(copy.deepcopy(default_config.DEFAULT_CONFIG))   # graph B is built
-
-    assert _vendors_seen_by_a_run(a) == ["sec_edgar,yfinance"]
+def test_runs_use_their_own_vendors_independently_of_the_caller():
+    custom = _graph({"tool_vendors": {"get_balance_sheet": "alpha_vantage"}})
+    standard = _graph({})
+    with run_config({"tool_vendors": {"get_balance_sheet": "yfinance"}}):
+        assert _vendors_seen_by_a_run(custom) == ["alpha_vantage"]
+        assert _vendors_seen_by_a_run(standard) == ["sec_edgar,yfinance"]
+        assert get_config()["tool_vendors"]["get_balance_sheet"] == "yfinance"
 
 
 @pytest.mark.unit
@@ -147,7 +110,6 @@ def test_tools_inside_a_langgraph_run_see_the_run_config():
     from langgraph.graph import END, START, MessagesState, StateGraph
     from langgraph.prebuilt import ToolNode
 
-    from finbotagents.dataflows.config import run_config
     from finbotagents.dataflows.router import get_vendor
 
     @tool
@@ -176,8 +138,6 @@ def test_tools_inside_a_langgraph_run_see_the_run_config():
 @pytest.mark.unit
 def test_a_run_config_missing_a_newer_key_still_reads_the_default():
     """A config saved before a key existed must not fail inside a run."""
-    from finbotagents.dataflows.config import get_config, run_config
-
     config = copy.deepcopy(default_config.DEFAULT_CONFIG)
     del config["news_article_limit"]
     with run_config(config):

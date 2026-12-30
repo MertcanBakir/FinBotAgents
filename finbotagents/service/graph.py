@@ -10,9 +10,7 @@ from .memory import BoundMemory
 
 class HeadlessTradingGraph(FinBotAgentsGraph):
     def __init__(self, *, config: dict, analysts: tuple[str, ...], memory: BoundMemory | None):
-        super().__init__(
-            selected_analysts=analysts, debug=False, config=config, update_global_config=False
-        )
+        super().__init__(selected_analysts=analysts, debug=False, config=config)
         self.live_memory = memory
         self.memory_read_failed = False
 

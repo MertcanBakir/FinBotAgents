@@ -5,18 +5,15 @@ The guard raises NoMarketDataError with a stale-specific detail, so the router's
 existing try-next-vendor + single-sentinel handling applies and the sentinel
 surfaces the reason.
 """
-import copy
 import unittest
 from unittest import mock
 
 import pandas as pd
 import pytest
 
-import finbotagents.dataflows.config as config_module
 import finbotagents.dataflows.vendors.yahoo.market as yahoo_market
-import finbotagents.default_config as default_config
 from finbotagents.dataflows import router
-from finbotagents.dataflows.config import set_config
+from finbotagents.dataflows.config import run_config
 from finbotagents.dataflows.errors import NoMarketDataError
 from finbotagents.dataflows.vendors.yahoo.ohlcv import _assert_ohlcv_not_stale
 
@@ -83,14 +80,8 @@ class StaleGuardPropagationTests(unittest.TestCase):
 
 @pytest.mark.unit
 class StaleGuardRoutingTests(unittest.TestCase):
-    def setUp(self):
-        config_module._config = copy.deepcopy(default_config.DEFAULT_CONFIG)
-
-    def tearDown(self):
-        config_module._config = copy.deepcopy(default_config.DEFAULT_CONFIG)
-
+    @run_config({"data_vendors": {"core_stock_apis": "yfinance"}})
     def test_router_sentinel_surfaces_stale_reason(self):
-        set_config({"data_vendors": {"core_stock_apis": "yfinance"}})
 
         def _stale(symbol, *a, **k):
             raise NoMarketDataError(

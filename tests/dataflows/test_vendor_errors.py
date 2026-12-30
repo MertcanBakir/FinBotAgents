@@ -2,16 +2,13 @@
 condition derives from VendorError, so the router catches base types and any
 vendor slots in without new handling.
 """
-import copy
 import unittest
 from unittest import mock
 
 import pytest
 
-import finbotagents.dataflows.config as config_module
-import finbotagents.default_config as default_config
 from finbotagents.dataflows import router
-from finbotagents.dataflows.config import set_config
+from finbotagents.dataflows.config import run_config
 from finbotagents.dataflows.errors import (
     NoMarketDataError,
     VendorError,
@@ -45,15 +42,9 @@ class HierarchyTests(unittest.TestCase):
 
 @pytest.mark.unit
 class RouterHandlesBaseTypesTests(unittest.TestCase):
-    def setUp(self):
-        config_module._config = copy.deepcopy(default_config.DEFAULT_CONFIG)
-
-    def tearDown(self):
-        config_module._config = copy.deepcopy(default_config.DEFAULT_CONFIG)
-
+    @run_config({"data_vendors": {"core_stock_apis": "alpha_vantage,yfinance"}})
     def test_rate_limit_subclass_caught_by_base(self):
         # A vendor-named rate-limit error skips to the next vendor in the chain.
-        set_config({"data_vendors": {"core_stock_apis": "alpha_vantage,yfinance"}})
 
         def _throttled(*a, **k):
             raise AlphaVantageRateLimitError("slow down")
@@ -66,8 +57,8 @@ class RouterHandlesBaseTypesTests(unittest.TestCase):
             out = router.route_to_vendor("get_stock_data", "AAPL", "2026-01-01", "2026-01-10")
         self.assertEqual(out, "YF")
 
+    @run_config({"data_vendors": {"core_stock_apis": "alpha_vantage,yfinance"}})
     def test_not_configured_falls_through_to_next_vendor(self):
-        set_config({"data_vendors": {"core_stock_apis": "alpha_vantage,yfinance"}})
 
         def _unconfigured(*a, **k):
             raise AlphaVantageNotConfiguredError("no key")
@@ -80,9 +71,9 @@ class RouterHandlesBaseTypesTests(unittest.TestCase):
             out = router.route_to_vendor("get_stock_data", "AAPL", "2026-01-01", "2026-01-10")
         self.assertEqual(out, "YF")
 
+    @run_config({"data_vendors": {"core_stock_apis": "alpha_vantage"}})
     def test_sole_unconfigured_vendor_surfaces_the_error(self):
         # With no fallback, the not-configured condition must surface (not vanish).
-        set_config({"data_vendors": {"core_stock_apis": "alpha_vantage"}})
 
         def _unconfigured(*a, **k):
             raise AlphaVantageNotConfiguredError("no key")
@@ -109,8 +100,10 @@ class RouterHandlesBaseTypesTests(unittest.TestCase):
         for chain in ({"yfinance": throttled, "alpha_vantage": not_covered},
                       {"yfinance": not_covered, "alpha_vantage": throttled},
                       {"alpha_vantage": timed_out, "yfinance": not_covered}):
-            set_config({"data_vendors": {"core_stock_apis": ",".join(chain)}})
-            with mock.patch.dict(router.VENDOR_METHODS, {"get_stock_data": chain}, clear=False):
+            with (
+                run_config({"data_vendors": {"core_stock_apis": ",".join(chain)}}),
+                mock.patch.dict(router.VENDOR_METHODS, {"get_stock_data": chain}),
+            ):
                 out = router.route_to_vendor("get_stock_data", "AAPL", "2026-01-01", "2026-01-10")
             self.assertTrue(out.startswith("DATA_UNAVAILABLE"), out)
 

@@ -1,13 +1,4 @@
-"""Agents on the schema-only structured-output path must not invite tool calls (#1130).
-
-`with_structured_output` binds exactly one tool (the schema). A prompt that
-primes tool use makes models emit an unknown `web_search` call, which discards
-the structured attempt and forces a free-text retry — an extra LLM round trip
-and the loss of typed output.
-
-These assert the constraint reaches the *rendered* prompt each agent actually
-sends, not merely that the constant is referenced in the module.
-"""
+"""Check analyst prompts and the evidence supplied to the model."""
 from __future__ import annotations
 
 from unittest.mock import MagicMock
@@ -15,35 +6,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from finbotagents.agents.structured import NO_EXTERNAL_TOOLS
-
-
-def _capturing_llm(captured: dict, result):
-    """LLM whose structured binding records the prompt it was handed."""
-    structured = MagicMock()
-    structured.invoke.side_effect = lambda prompt: (
-        captured.__setitem__("prompt", prompt) or result
-    )
-    llm = MagicMock()
-    llm.with_structured_output.return_value = structured
-    return llm
-
-
-def _prompt_text(prompt) -> str:
-    """Flatten a captured prompt (str, message list, or objects) to text."""
-    if isinstance(prompt, str):
-        return prompt
-    parts = []
-    for m in prompt:
-        parts.append(m.get("content", "") if isinstance(m, dict) else getattr(m, "content", ""))
-    return "\n".join(str(p) for p in parts)
-
-
-
-
-
-
-
-
 
 
 @pytest.mark.unit

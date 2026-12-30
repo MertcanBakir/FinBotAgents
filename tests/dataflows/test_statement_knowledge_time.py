@@ -6,14 +6,11 @@ later, so a past run is told they are withheld rather than served figures that m
 not yet have been public.
 """
 
-import copy
 from unittest import mock
 
 import pytest
 
-from finbotagents import default_config
 from finbotagents.dataflows import router
-from finbotagents.dataflows.config import set_config
 from finbotagents.dataflows.vendors.alpha_vantage import fundamentals as alpha_vantage
 from finbotagents.dataflows.vendors.yahoo import fundamentals as yahoo
 
@@ -51,7 +48,6 @@ def test_a_current_run_is_still_served_yahoo_statements():
 
 @pytest.mark.unit
 def test_statements_come_from_sec_edgar_first_by_default():
-    set_config(copy.deepcopy(default_config.DEFAULT_CONFIG))
     served = []
     chain = {name: (lambda *a, _n=name, **k: served.append(_n) or f"{_n} statements")
              for name in router.VENDOR_METHODS["get_balance_sheet"]}

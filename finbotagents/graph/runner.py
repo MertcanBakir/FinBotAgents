@@ -25,39 +25,26 @@ def execute_analysis(
     *,
     request_date=None,
     on_event=None,
-    on_checkpoint=None,
     callbacks=None,
     horizon=None,
 ):
-    """Use the public date for resume identity and the market date for evidence."""
-    checkpoint_date = str(request_date) if request_date is not None else trade_date
+    """Start with fresh state and record the decision only after graph success."""
     initial = graph.create_run_state(ticker, trade_date, asset_type)
-    with graph.checkpoint_scope(ticker, checkpoint_date, asset_type) as thread:
-        if on_event is None:
-            graph.agent_stats.reset()
-            callbacks = [graph.agent_stats]
+    if on_event is None:
+        graph.agent_stats.reset()
+        args = graph.propagator.get_graph_args(callbacks=[graph.agent_stats])
+        state = graph.graph.invoke(initial, **args)
+    else:
         args = graph.propagator.get_graph_args(callbacks=callbacks)
-        if thread is not None:
-            args.setdefault("config", {}).setdefault("configurable", {})["thread_id"] = thread
-            if on_checkpoint is not None:
-                on_checkpoint()
-        graph_input = graph.checkpoint_input(initial)
-        if on_event is None:
-            state = graph.graph.invoke(graph_input, **args)
-        else:
-            state = {}
-            for messages, chunk in stream_into(graph, graph_input, state, **args):
-                on_event(messages, chunk)
+        state = {}
+        for messages, chunk in stream_into(graph, initial, state, **args):
+            on_event(messages, chunk)
 
-        if horizon is not None:
-            state["analysis_horizon"] = horizon
-        if request_date is not None:
-            state["analysis_date"] = checkpoint_date
-        state["agent_stats"] = graph.agent_stats.snapshot()
-        state["statistics_metadata"] = graph.statistics_metadata()
-        if graph._resuming:
-            state["statistics_metadata"]["resumed"] = True
-        # A failed write must leave the checkpoint available to retry.
-        graph.record_decision(ticker, trade_date, state)
-        graph.clear_checkpoint_on_success(ticker, checkpoint_date, asset_type)
-        return state
+    if horizon is not None:
+        state["analysis_horizon"] = horizon
+    if request_date is not None:
+        state["analysis_date"] = str(request_date)
+    state["agent_stats"] = graph.agent_stats.snapshot()
+    state["statistics_metadata"] = graph.statistics_metadata()
+    graph.record_decision(ticker, trade_date, state)
+    return state

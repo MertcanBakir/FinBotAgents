@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from finbotagents import __version__
-from finbotagents.memory.central import Context, LiveReport, market_day
+from finbotagents.memory.central import Context, LiveReport, build_memory_context, market_day
 from finbotagents.memory.device import DeviceMemory, fingerprint, generate_key
 from finbotagents.service.backend.api import create_app
 from tests.support.backend_settings import settings
@@ -17,12 +17,28 @@ from tests.support.offline_graph import TRADE_DATE, ScriptedModel, _graph, offli
 pytestmark = pytest.mark.unit
 
 
+def test_memory_context_counts_only_visible_records_and_redacts_text():
+    row = {
+        "ticker": "NVDA", "analysis_date": "2026-01-01", "analysis_horizon": "short_1m",
+        "research_rating": "Buy", "stock_return_pct": 3, "alpha_pct": None,
+        "directional_result": None, "relative_result": None, "action": "Hold",
+        "evaluation_result": None, "evidence": "sk-sampleprivatekey",
+        "evaluation_summary": "a" * 400,
+    }
+    first = build_memory_context([row])
+    assert "Prior evidence: [REDACTED]" in first.text
+    assert first.text.endswith("Observation: " + "a" * 350)
+    rows = [row, {**row, "ticker": "AAPL"}]
+    boundary = len(first.text) + 2
+    assert build_memory_context(rows, boundary).count == 1
+    assert build_memory_context(rows, boundary + 1) == Context(text=first.text + "\n\nA", count=2)
+
+
 @pytest.mark.parametrize("horizon,days", [("short_1m", 21), ("medium_3m", 63), ("long_12m", 252)])
 def test_horizon_and_exclusions(horizon, days):
     r = example(horizon)
     assert r.target_days == days and r.status == "PENDING" and r.finbotagents_version == __version__
     assert r.statistics.columns()["usage_complete"]
-    assert not r.statistics.model_copy(update={"resumed": True}).columns()["usage_complete"]
     assert r.statistics.columns()["output_tokens"] == 7 and "private" not in r.model_dump_json()
     for update in (
         {"trader_proposal": None},

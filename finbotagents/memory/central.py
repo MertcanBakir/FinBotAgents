@@ -12,7 +12,7 @@ from finbotagents.agents.schemas import ResearchPlan, TradePlan
 from finbotagents.horizons import HORIZON_CONFIG, AnalysisHorizon
 from finbotagents.market_clock import market_day as market_day
 from finbotagents.memory.limits import MAX_CENTRAL_CONTEXT_CHARS
-from finbotagents.report_quality import evidence_statuses, report_quality
+from finbotagents.report_quality import assess_report, evidence_statuses
 from finbotagents.service.errors import redact_text
 from finbotagents.service.models import Analyst, Contract, Rating, validate_ticker
 
@@ -23,6 +23,34 @@ Status = Literal["PENDING", "EVALUATING", "EVALUATED", "RETRY", "FAILED", "EXCLU
 class Context(Contract):
     text: str = Field(default="", max_length=MAX_CENTRAL_CONTEXT_CHARS)
     count: int = Field(default=0, ge=0, le=8)
+
+
+def _format_memory_record(row: dict) -> str:
+    def field(key):
+        return str(row[key]) if row[key] is not None else "n/a"
+
+    text = (
+        f"{row['ticker']} | {row['analysis_date']} | {row['analysis_horizon']} | {row['research_rating']}\n"
+        f"Return (%) {field('stock_return_pct')}, alpha (pp) {field('alpha_pct')}, direction {field('directional_result')}, relative {field('relative_result')}\n"
+        f"Trader {field('action')}, plan outcome {field('evaluation_result')}\n"
+        f"Prior evidence: {field('evidence')[:340]}\nObservation: {field('evaluation_summary')[:350]}"
+    )
+    return redact_text(text)[:980]
+
+
+def build_memory_context(rows: list[dict], max_chars: int = MAX_CENTRAL_CONTEXT_CHARS) -> Context:
+    """Keep the query order and count only records visible within the text budget."""
+    budget = min(max_chars, MAX_CENTRAL_CONTEXT_CHARS)
+    text = ""
+    count = 0
+    for row in rows:
+        if text:
+            text += "\n\n"
+        if len(text) >= budget:
+            break
+        text += _format_memory_record(row)
+        count += 1
+    return Context(text=text[:budget], count=count)
 
 
 class ProviderCounters(Contract):
@@ -45,6 +73,7 @@ class Statistics(Contract):
     memory_context_chars: int = Field(ge=0, le=MAX_CENTRAL_CONTEXT_CHARS)
     agent_stats: dict[str, dict[str, int]]
     provider_stats: dict[str, ProviderCounters]
+    # Existing queued reports include this field in their submission hash.
     resumed: bool = False
 
     def columns(self):
@@ -153,15 +182,14 @@ def build_report(state, config, analysis_id, created_at, *, result=None):
             "accesses": row["data_accesses"],
             "outcomes": row.get("data_outcomes", {}),
         }
-    selected = tuple(
-        state.get("selected_analysts") or (result.effective_config.analysts if result else ())
-    )
+    if result is None:
+        selected = tuple(state.get("selected_analysts") or ())
+        assessment = assess_report(state, selected)
+        rating, quality = assessment.rating, assessment.quality
+    else:
+        selected = result.effective_config.analysts
+        rating, quality = result.final_rating, result.quality
     statuses = evidence_statuses(state, selected)
-    rating = result.final_rating if result else run_rating(state)
-    quality = report_quality(
-        state, selected, review=(result.quality == "needs_review" if result else rating == "REVIEW"),
-        warnings=(result and result.quality == "partial") or "unavailable" in statuses.values(),
-    )
     market = state.get("market_key_findings") or {}
     provider = config["llm_provider"]
     info = Statistics(
@@ -179,7 +207,6 @@ def build_report(state, config, analysis_id, created_at, *, result=None):
         memory_context_chars=len(state.get("past_context") or ""),
         agent_stats=stats,
         provider_stats=providers,
-        resumed=meta.get("resumed", False),
     )
     report = LiveReport(
         analysis_id=analysis_id,

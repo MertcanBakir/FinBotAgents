@@ -2,6 +2,7 @@
 
 import sys
 import time
+from copy import deepcopy
 from pathlib import Path
 
 import typer
@@ -42,25 +43,9 @@ def _run_directory(config: dict, ticker: str, trade_date: str) -> Path:
     return directory / config["analysis_horizon"]
 
 
-def _announce_checkpoint_state(graph, message_buffer, ticker: str, trade_date: str) -> None:
-    """Say whether this run resumed a saved one, where the user can see it.
-
-    The graph logs this, but nothing in the CLI configures logging and the live
-    view owns the screen, so a resume was invisible.
-    """
-    if getattr(graph, "_resuming", False):
-        message_buffer.add_message("System", f"Resuming the saved run for {ticker} on {trade_date}")
-    else:
-        message_buffer.add_message("System", f"Starting fresh for {ticker} on {trade_date}")
-
-
-def _build_run_config(selections: dict, checkpoint: bool | None) -> dict:
-    """Assemble the run config from interactive selections, honoring env precedence.
-
-    Round counts and checkpoint follow "explicit env/flag wins": an env-applied
-    value on DEFAULT_CONFIG is preserved unless the user overrode it on the CLI.
-    """
-    config = DEFAULT_CONFIG.copy()
+def _build_run_config(selections: dict) -> dict:
+    """Apply interactive selections while respecting environment overrides."""
+    config = deepcopy(DEFAULT_CONFIG)
     # Explicit environment overrides continue to take precedence over the selection.
     if brand_env("FINBOTAGENTS_MAX_DEBATE_ROUNDS"):
         console.print(
@@ -79,14 +64,10 @@ def _build_run_config(selections: dict, checkpoint: bool | None) -> dict:
             config[key] = selections[key]
     config["analysis_horizon"] = selections["analysis_horizon"]
     config["output_language"] = selections.get("output_language", "English")
-    # --checkpoint/--no-checkpoint overrides only when explicitly given; omitting
-    # the flag preserves FINBOTAGENTS_CHECKPOINT_ENABLED / the default (#976).
-    if checkpoint is not None:
-        config["checkpoint_enabled"] = checkpoint
     return config
 
 
-def run_analysis(checkpoint: bool | None = None, flags=None):
+def run_analysis(flags=None):
     flags = flags or {}
     # With no terminal nothing can answer a prompt: name every question still
     # open before any model is called, rather than stopping at the first one.
@@ -107,7 +88,7 @@ def run_analysis(checkpoint: bool | None = None, flags=None):
     started = datetime.now(UTC)
     requested = date.fromisoformat(str(selections["analysis_date"]))
     with market_clock(selections["asset_type"], started, requested=requested):
-        return _run_selected(selections, checkpoint, flags, started, requested)
+        return _run_selected(selections, flags, started, requested)
 
 
 def _update_progress(message_buffer, messages, chunk, tracker):
@@ -139,14 +120,12 @@ def _update_progress(message_buffer, messages, chunk, tracker):
         wall_time_tracker=tracker,
     )
 
-    # Research Team - Handle Investment Debate State
     if chunk.get("investment_debate_state"):
         debate_state = chunk["investment_debate_state"]
         bull_hist = debate_state.get("bull_history", "").strip()
         bear_hist = debate_state.get("bear_history", "").strip()
         judge = (chunk.get("investment_plan") or "").strip()
 
-        # Only update status when there's actual content
         if bull_hist or bear_hist:
             update_research_team_status(message_buffer, "in_progress")
         if bull_hist:
@@ -164,7 +143,6 @@ def _update_progress(message_buffer, messages, chunk, tracker):
             update_research_team_status(message_buffer, "completed")
             message_buffer.update_agent_status("Trader", "in_progress")
 
-    # Trading Team
     if chunk.get("trader_investment_plan"):
         message_buffer.update_report_section(
             "trader_investment_plan", chunk["trader_investment_plan"]
@@ -178,11 +156,11 @@ def _update_progress(message_buffer, messages, chunk, tracker):
         )
 
 
-def _run_selected(selections, checkpoint, flags, started, requested):
+def _run_selected(selections, flags, started, requested):
     from finbotagents.market_clock import analysis_market_day, application_day
     from finbotagents.memory.device import DeviceMemory
 
-    config = _build_run_config(selections, checkpoint)
+    config = _build_run_config(selections)
     trade_date = analysis_market_day(requested, started, selections["asset_type"]).isoformat()
     config["market_date"] = trade_date
     device = None
@@ -213,22 +191,18 @@ def _run_selected(selections, checkpoint, flags, started, requested):
     message_buffer = MessageBuffer(writer=writer)
     message_buffer.init_for_analysis(selected_analyst_keys)
 
-    # Track start time for elapsed display
     start_time = time.time()
 
     layout = create_layout()
 
-    def refresh(spinner_text=None):
+    def refresh():
         update_display(
-            layout, message_buffer, spinner_text, stats_handler=stats_handler, start_time=start_time
+            layout, message_buffer, stats_handler=stats_handler, start_time=start_time
         )
 
     # The alternate screen keeps a layout taller than the window from redrawing
     # by scrolling; the final report prints after this block, on the normal screen.
     with Live(layout, refresh_per_second=4, screen=True):
-        # Initial display
-        refresh()
-
         message_buffer.add_message("System", f"Selected ticker: {selections['ticker']}")
         if selections["asset_type"] != "stock":
             message_buffer.add_message("System", f"Detected asset type: {selections['asset_type']}")
@@ -245,9 +219,6 @@ def _run_selected(selections, checkpoint, flags, started, requested):
             analyst_wall_time_tracker.mark_started(spec.key)
         refresh()
 
-        spinner_text = f"Analyzing {selections['ticker']} on {selections['analysis_date']}..."
-        refresh(spinner_text)
-
         def on_event(messages, chunk):
             _update_progress(message_buffer, messages, chunk, analyst_wall_time_tracker)
             refresh()
@@ -258,9 +229,6 @@ def _run_selected(selections, checkpoint, flags, started, requested):
             horizon=selections["analysis_horizon"],
             callbacks=[stats_handler],
             on_event=on_event,
-            on_checkpoint=lambda: _announce_checkpoint_state(
-                graph, message_buffer, selections["ticker"], selections["analysis_date"]
-            ),
         )
 
         for agent in message_buffer.agent_status:
@@ -278,11 +246,8 @@ def _run_selected(selections, checkpoint, flags, started, requested):
 
         refresh()
 
-    # Post-analysis prompts (outside Live context for clean interaction)
     console.print("\n[bold cyan]Analysis Complete![/bold cyan]\n")
 
-    # A decision nobody can read is not a position. Say so here rather than
-    # leaving the run to look like a normal result.
     if is_review(run_rating(final_state)):
         console.print(
             "[yellow]No rating could be read consistently from the final decision, so this run "

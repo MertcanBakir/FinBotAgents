@@ -1,6 +1,5 @@
-import logging
 import os
-from contextlib import ExitStack, contextmanager
+from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -13,7 +12,7 @@ from finbotagents.agents.context import (
     resolve_instrument_identity,
 )
 from finbotagents.agents.rating import run_rating
-from finbotagents.dataflows.config import run_config, run_config_context, set_config
+from finbotagents.dataflows.config import run_config, run_config_context
 from finbotagents.dataflows.date_window import get_current_date
 from finbotagents.dataflows.symbols import safe_ticker_component
 from finbotagents.default_config import DEFAULT_CONFIG
@@ -22,19 +21,10 @@ from finbotagents.llm_clients import create_tier_client, tier_provider
 from finbotagents.market_clock import market_clock
 from finbotagents.reporting import default_report_path, write_report_tree
 
-from .checkpointer import (
-    clear_checkpoint,
-    get_checkpointer,
-    run_signature,
-    settings_digest as settings_digest,
-    thread_id,
-)
 from .propagation import Propagator
 from .runner import debug_printer, execute_analysis
 from .setup import GraphSetup
 from .state_log import write_state_log
-
-logger = logging.getLogger(__name__)
 
 
 def _validate_trade_date(trade_date) -> str:
@@ -62,8 +52,6 @@ class FinBotAgentsGraph:
         debug=False,
         config: dict[str, Any] = None,
         callbacks: list | None = None,
-        *,
-        update_global_config: bool = True,
     ):
         """Initialize the trading agents graph and components.
 
@@ -72,21 +60,14 @@ class FinBotAgentsGraph:
             debug: Whether to run in debug mode
             config: Configuration dictionary. If None, uses default config
             callbacks: Optional list of callback handlers (e.g., for tracking LLM/tool stats)
-            update_global_config: Keep legacy process-wide configuration for CLI callers.
-                Headless service callers disable it and use run-scoped configuration.
         """
         from time import monotonic
         initialization_started = monotonic()
         self.debug = debug
-        self.config = config or DEFAULT_CONFIG
+        self.config = deepcopy(config or DEFAULT_CONFIG)
         parse_analysis_horizon(self.config.get("analysis_horizon"))
         self.callbacks = callbacks or []
         self.agent_stats = AgentStatsHandler()
-
-        # CLI compatibility remains the default. Headless workers bind their
-        # own run_config and must not mutate another caller's global defaults.
-        if update_global_config:
-            set_config(self.config)
 
         os.makedirs(self.config["data_cache_dir"], exist_ok=True)
         os.makedirs(self.config["results_dir"], exist_ok=True)
@@ -107,14 +88,10 @@ class FinBotAgentsGraph:
             max_recur_limit=self.config["max_recur_limit"],
         )
 
-        # Graph-shape-affecting run choices, kept for the checkpoint signature.
         self.selected_analysts = tuple(selected_analysts)
-
-        # Set up the graph: keep the workflow for recompilation with a checkpointer.
-        self.workflow = self.graph_setup.setup_graph(selected_analysts, memory_node=self._memory_step)
-        self.graph = self.workflow.compile()
-        self._checkpointer_ctx = None
-        self._resuming = False
+        self.graph = self.graph_setup.setup_graph(
+            self.selected_analysts, memory_node=self._memory_step
+        ).compile()
         self._initialization_seconds = monotonic() - initialization_started
         self._initialization_started = initialization_started
         self._initialization_unused = True
@@ -132,77 +109,13 @@ class FinBotAgentsGraph:
         identity = resolve_instrument_identity(ticker)
         return InstrumentContext(build_instrument_context(ticker, asset_type, identity, trade_date), identity)
 
-    def _run_signature(self, asset_type: str) -> str:
-        return run_signature(self.config, self.selected_analysts, asset_type)
-
     def propagate(self, company_name, trade_date, asset_type: str = "stock"):
-        """Run the trading agents graph for a company on a specific date.
-
-        ``asset_type`` selects between the stock pipeline (default) and the
-        crypto pipeline (``"crypto"``) shipped in #567 — the CLI auto-detects
-        from the ticker; programmatic callers pass it explicitly. When
-        ``checkpoint_enabled`` is set in config, the graph is recompiled with
-        a per-ticker SqliteSaver so a crashed run can resume from the last
-        successful node on a subsequent invocation with the same ticker+date.
-
-        Returns ``(final_state, signal)`` where current ratings are Buy, Hold or Sell.
-        Use ``is_review`` for an unreadable or conflicting decision.
-        """
+        """Run a fresh analysis and return its final state and research rating."""
         with market_clock(asset_type):
             trade_date = _validate_trade_date(trade_date)
 
             with run_config(self.config):
                 return self._run_graph(company_name, trade_date, asset_type)
-
-    def begin_checkpoint(self, company_name, trade_date, asset_type: str = "stock") -> str | None:
-        """Install a temporary graph only after all checkpoint setup succeeds."""
-        self._resuming = False
-        if not self.config.get("checkpoint_enabled"):
-            return None
-        tid = thread_id(company_name, str(trade_date), self._run_signature(asset_type))
-        with ExitStack() as stack:
-            saver = stack.enter_context(get_checkpointer(self.config["data_cache_dir"], company_name))
-            previous = saver.get_tuple({"configurable": {"thread_id": tid}})
-            compiled = self.workflow.compile(checkpointer=saver)
-            stack.callback(setattr, self, "graph", self.graph)
-            self._checkpointer_ctx = stack.pop_all()
-            self.graph = compiled
-            self._resuming = previous is not None
-        logger.info("%s %s on %s", "Resuming" if self._resuming else "Starting", company_name, trade_date)
-        return tid
-
-    def checkpoint_input(self, init_state):
-        """The value to stream/invoke: ``None`` to resume an existing checkpoint,
-        else the initial state for a fresh run.
-
-        LangGraph resumes an interrupted thread when invoked with ``None``;
-        re-passing the initial state instead appends it through the message
-        reducer, duplicating messages in the resumed state (#1249).
-        """
-        return None if self._resuming else init_state
-
-    def end_checkpoint(self):
-        """Restore the plain uncheckpointed graph after a checkpointed run."""
-        stack, self._checkpointer_ctx = self._checkpointer_ctx, None
-        self._resuming = False
-        if stack is not None:
-            stack.close()
-
-    @contextmanager
-    def checkpoint_scope(self, company_name, trade_date, asset_type: str = "stock"):
-        """Context-manager form of begin/end_checkpoint for the propagate path."""
-        try:
-            yield self.begin_checkpoint(company_name, trade_date, asset_type)
-        finally:
-            self.end_checkpoint()
-
-    def clear_checkpoint_on_success(self, company_name, trade_date, asset_type: str = "stock"):
-        """Drop a completed run's checkpoint so a later run starts fresh (#1249)."""
-        if self.config.get("checkpoint_enabled"):
-            clear_checkpoint(
-                self.config["data_cache_dir"], company_name, str(trade_date),
-                self._run_signature(asset_type),
-            )
 
     def run_settings(self) -> dict:
         """What produces this graph's runs, for the saved report and state log.
@@ -254,9 +167,12 @@ class FinBotAgentsGraph:
         from finbotagents.analyst_metrics import measure_source, standalone_measurements
         started = monotonic()
         source_report = {"sources": {}}
-        with market_clock(asset_type), standalone_measurements(source_report):
+        with market_clock(asset_type):
             trade_date = _validate_trade_date(trade_date)
-            instrument_context = measure_source("identity", self.resolve_instrument_context, company_name, asset_type, trade_date)
+            with run_config(self.config), standalone_measurements(source_report):
+                instrument_context = measure_source(
+                    "identity", self.resolve_instrument_context, company_name, asset_type, trade_date
+                )
         identity_measurement = source_report["sources"].get("identity", {})
         identity_measurement["provider"] = "yahoo"
         identity_measurement["status"] = "success" if getattr(instrument_context, "identity", {}) else "empty"
@@ -334,9 +250,7 @@ class FinBotAgentsGraph:
 
         config = merge_configs(args.get("config"), {"callbacks": [self.agent_stats]})
         args = {**args, "config": config, "stream_mode": ["values", "tasks"]}
-        # The graph's own config serves every tool call, as in propagate(), even
-        # when the process-wide config has changed since. Each step runs in the
-        # run's context, so the caller keeps its own between steps.
+        # Restore the caller's settings between streamed steps.
         context = run_config_context(self.config)
         stream = context.run(self.graph.stream, graph_input, subgraphs=True, **args)
         try:

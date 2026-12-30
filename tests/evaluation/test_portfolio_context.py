@@ -120,12 +120,6 @@ def test_initial_state_has_no_portfolio_context(tmp_path):
 
 
 @pytest.mark.unit
-def test_checkpoint_signature_has_no_portfolio_dependency(tmp_path):
-    graph = _bare_graph(tmp_path)
-    assert "portfolio=" not in graph._run_signature("stock")
-
-
-@pytest.mark.unit
 @pytest.mark.parametrize("side", ["bull", "bear"])
 def test_research_team_stays_blind_to_the_portfolio(side):
     from unittest.mock import Mock
@@ -144,35 +138,6 @@ def test_research_team_stays_blind_to_the_portfolio(side):
     prompt = model.invoke.call_args.args[0]
     assert "Market evidence" in prompt
     assert state["portfolio_context"] not in prompt
-
-
-@pytest.mark.unit
-def test_completed_run_clears_the_checkpoint_it_wrote(tmp_path, monkeypatch):
-    """A completed run clears the same checkpoint signature used at startup."""
-    import finbotagents.graph.trading_graph as tg
-
-    graph = _bare_graph(tmp_path)
-    graph.config.update({"checkpoint_enabled": True, "data_cache_dir": str(tmp_path),
-                         "results_dir": str(tmp_path)})
-    from finbotagents.agent_stats import AgentStatsHandler
-
-    graph.agent_stats = AgentStatsHandler()
-    graph.debug = False
-    graph._resuming = False
-    graph.propagator.get_graph_args = lambda callbacks=None: {}
-    graph._log_state = lambda *a, **k: None
-    graph.graph = type("G", (), {"invoke": lambda self, i, **k: {"final_trade_decision": "Rating: Hold\n\nx", "final_rating": "Hold"}})()
-    written = graph._run_signature("stock")  # what begin_checkpoint keys on
-    cleared = []
-    monkeypatch.setattr(tg, "clear_checkpoint", lambda d, t, dt, signature: cleared.append(signature))
-
-    monkeypatch.setattr(graph, "begin_checkpoint", lambda *args: "thread")
-    graph._checkpointer_ctx = None
-    graph._run_graph("AAPL", "2026-08-14", "stock")
-
-    assert cleared == [written]
-
-
 
 
 @pytest.mark.unit

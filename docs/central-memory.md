@@ -82,7 +82,7 @@ Trader action are independent. A conflict between a research rating and its
 labelled decision text excludes the report from evaluation. A Hold without entry levels or an insufficient
 execution plan with a reference close can still have a scoreable thesis.
 Other records are `EXCLUDED` and retain statistics. Missing token usage is
-unknown. Reported totals can be lower bounds for interrupted or resumed runs.
+unknown. Reported totals can be lower bounds for interrupted runs.
 
 The backend has no local `evaluate` command. Do not schedule it.
 Eligible rows start as `PENDING`. The separate evaluation project owns the

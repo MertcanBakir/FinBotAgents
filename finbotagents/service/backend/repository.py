@@ -18,6 +18,7 @@ from psycopg.types.json import Jsonb
 
 from ..errors import AnalysisServiceError
 from .contracts import BackendSettings, StartAnalysis
+from .providers import require_api_model, require_chatgpt_models
 from .repositories import catalog, connections
 
 PUBLIC_JOB_COLUMNS = (
@@ -108,6 +109,7 @@ class Repository:
             return self._reap(conn)
 
     def reserve(self, user_id: UUID, key: UUID, payload: StartAnalysis):
+        """Replay or reserve under one lock so capacity checks and inserts stay atomic."""
         digest = hashlib.sha256(
             json.dumps(payload.model_dump(mode="json"), sort_keys=True).encode()
         ).hexdigest()
@@ -122,73 +124,80 @@ class Repository:
                 if old["request_hash"] != digest:
                     raise AnalysisServiceError("IDEMPOTENCY_CONFLICT")
                 return old, False
-            bindings = []
-            if payload.auth_type == "personal_chatgpt":
-                self.settings.require_personal_owner(user_id)
-                allowed = {item["id"] for item in self._catalog_models(conn, "chatgpt")}
-                if payload.quick_model not in allowed or payload.deep_model not in allowed:
-                    raise AnalysisServiceError("MODEL_NOT_ALLOWED")
-                model_settings = {
-                    "quick": {"provider": "chatgpt", "model": payload.quick_model},
-                    "deep": {"provider": "chatgpt", "model": payload.deep_model},
-                }
-            else:
-                model_settings = {}
-                for tier in ("quick", "deep"):
-                    selection = getattr(payload.models, tier)
-                    connection = conn.execute(
-                        "SELECT provider FROM analysis_backend.connections WHERE user_id=%s AND id=%s AND status='active' FOR SHARE",
-                        (user_id, selection.connection_id),
-                    ).fetchone()
-                    if not connection:
-                        raise AnalysisServiceError("CONNECTION_NOT_FOUND")
-                    provider = connection["provider"]
-                    if provider == "chatgpt" or selection.model not in self.settings.allowed_models.get(provider, ()):
-                        raise AnalysisServiceError("MODEL_NOT_ALLOWED")
-                    model_settings[tier] = {"provider": provider, "model": selection.model}
-                    bindings.append((tier, selection.connection_id))
-            # Initial feature is US stocks, with SPY as the explicit benchmark.
-            # No ticker/catalog mutations and no arbitrary asset assumptions.
-            instrument = conn.execute(
-                "SELECT id FROM public.instruments WHERE market='NASDAQ100' AND asset_type='stock' AND is_active AND symbol=%s",
-                (payload.request.ticker,),
+            model_settings = self._resolve_models(conn, user_id, payload)
+            self._check_availability(conn, user_id, payload.request.ticker)
+            row = self._insert_job(conn, user_id, key, digest, payload, model_settings)
+            return row, True
+
+    def _resolve_models(self, conn, user_id: UUID, payload: StartAnalysis) -> dict:
+        if payload.auth_type == "personal_chatgpt":
+            self.settings.require_personal_owner(user_id)
+            allowed = {item["id"] for item in self._catalog_models(conn, "chatgpt")}
+            models = {
+                "quick": {"provider": "chatgpt", "model": payload.quick_model},
+                "deep": {"provider": "chatgpt", "model": payload.deep_model},
+            }
+            require_chatgpt_models(models, allowed)
+            return models
+
+        models = {}
+        for tier, selection in payload.models:
+            connection = conn.execute(
+                """SELECT provider FROM analysis_backend.connections
+                   WHERE user_id=%s AND id=%s AND status='active' FOR SHARE""",
+                (user_id, selection.connection_id),
             ).fetchone()
-            if not instrument:
-                raise AnalysisServiceError("INSTRUMENT_NOT_SUPPORTED")
-            n = conn.execute(
-                "SELECT count(*) AS n FROM analysis_backend.jobs WHERE user_id=%s AND created_at >= date_trunc('day',clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'",
-                (user_id,),
-            ).fetchone()["n"]
-            if n >= self.settings.daily_analysis_limit:
-                raise AnalysisServiceError("DAILY_ANALYSIS_LIMIT")
-            active = conn.execute(
-                "SELECT count(*) AS n FROM analysis_backend.jobs WHERE status IN ('reserved','running')"
-            ).fetchone()["n"]
-            if active >= self.settings.max_active_analyses:
-                raise AnalysisServiceError("CAPACITY_FULL", retryable=True)
-            row = conn.execute(
-                """INSERT INTO analysis_backend.jobs
-                (id,user_id,request_key,request_hash,request,model_settings,auth_type,status,lease_until,hard_deadline)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,'reserved',clock_timestamp()+make_interval(secs => %s),
-                       clock_timestamp()+make_interval(secs => %s)) RETURNING *""",
-                (
-                    uuid4(),
-                    user_id,
-                    key,
-                    digest,
-                    Jsonb(payload.request.model_dump(mode="json")),
-                    Jsonb(model_settings),
-                    payload.auth_type,
-                    self.settings.lease_seconds,
-                    self.settings.hard_timeout_seconds,
-                ),
-            ).fetchone()
-            for tier, connection_id in bindings:
+            if not connection:
+                raise AnalysisServiceError("CONNECTION_NOT_FOUND")
+            provider = connection["provider"]
+            require_api_model(self.settings, provider, selection.model)
+            models[tier] = {"provider": provider, "model": selection.model}
+        return models
+
+    def _check_availability(self, conn, user_id: UUID, ticker: str):
+        instrument = conn.execute(
+            "SELECT id FROM public.instruments WHERE market='NASDAQ100' AND asset_type='stock' AND is_active AND symbol=%s",
+            (ticker,),
+        ).fetchone()
+        if not instrument:
+            raise AnalysisServiceError("INSTRUMENT_NOT_SUPPORTED")
+        daily_count = conn.execute(
+            "SELECT count(*) AS n FROM analysis_backend.jobs WHERE user_id=%s AND created_at >= date_trunc('day',clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'",
+            (user_id,),
+        ).fetchone()["n"]
+        if daily_count >= self.settings.daily_analysis_limit:
+            raise AnalysisServiceError("DAILY_ANALYSIS_LIMIT")
+        active = conn.execute(
+            "SELECT count(*) AS n FROM analysis_backend.jobs WHERE status IN ('reserved','running')"
+        ).fetchone()["n"]
+        if active >= self.settings.max_active_analyses:
+            raise AnalysisServiceError("CAPACITY_FULL", retryable=True)
+
+    def _insert_job(self, conn, user_id, key, digest, payload: StartAnalysis, model_settings):
+        row = conn.execute(
+            """INSERT INTO analysis_backend.jobs
+            (id,user_id,request_key,request_hash,request,model_settings,auth_type,status,lease_until,hard_deadline)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,'reserved',clock_timestamp()+make_interval(secs => %s),
+                   clock_timestamp()+make_interval(secs => %s)) RETURNING *""",
+            (
+                uuid4(),
+                user_id,
+                key,
+                digest,
+                Jsonb(payload.request.model_dump(mode="json")),
+                Jsonb(model_settings),
+                payload.auth_type,
+                self.settings.lease_seconds,
+                self.settings.hard_timeout_seconds,
+            ),
+        ).fetchone()
+        if payload.models is not None:
+            for tier, selection in payload.models:
                 conn.execute(
                     "INSERT INTO analysis_backend.job_model_bindings(user_id,job_id,tier,connection_id) VALUES (%s,%s,%s,%s)",
-                    (user_id, row["id"], tier, connection_id),
+                    (user_id, row["id"], tier, selection.connection_id),
                 )
-            return row, True
+        return row
 
     def execution_bindings(self, user_id, job_id):
         with self.transaction() as conn:

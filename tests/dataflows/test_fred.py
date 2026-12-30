@@ -3,7 +3,6 @@ missing-value handling, lookahead-safe windowing, and router integration.
 
 All API access is mocked, so these run without a network connection or a key.
 """
-import copy
 import os
 import time
 import unittest
@@ -13,10 +12,8 @@ from unittest import mock
 import pytest
 import requests
 
-import finbotagents.dataflows.config as config_module
-import finbotagents.default_config as default_config
 from finbotagents.dataflows import router
-from finbotagents.dataflows.config import set_config
+from finbotagents.dataflows.config import run_config
 from finbotagents.dataflows.vendors import fred
 
 # A small, stable set of observations to format against.
@@ -279,17 +276,11 @@ class FredFormattingTests(unittest.TestCase):
 
 @pytest.mark.unit
 class FredRoutingTests(unittest.TestCase):
-    def setUp(self):
-        config_module._config = copy.deepcopy(default_config.DEFAULT_CONFIG)
-
-    def tearDown(self):
-        config_module._config = copy.deepcopy(default_config.DEFAULT_CONFIG)
-
+    @run_config({"data_vendors": {"macro_data": "fred"}})
     def test_macro_category_routes_to_fred(self):
         self.assertEqual(
             router.get_category_for_method("get_macro_indicators"), "macro_data"
         )
-        set_config({"data_vendors": {"macro_data": "fred"}})
         with mock.patch.dict(
             router.VENDOR_METHODS,
             {"get_macro_indicators": {"fred": lambda *a, **k: "MACRO_OK"}},
@@ -298,11 +289,11 @@ class FredRoutingTests(unittest.TestCase):
             out = router.route_to_vendor("get_macro_indicators", "cpi", "2026-06-01", 365)
         self.assertEqual(out, "MACRO_OK")
 
+    @run_config({"data_vendors": {"macro_data": "fred"}})
     def test_not_configured_degrades_gracefully(self):
         # macro_data is optional: with only fred and no key, the router degrades
         # to a sentinel instead of aborting the run — a missing optional key must
         # not crash an analysis.
-        set_config({"data_vendors": {"macro_data": "fred"}})
 
         def _unconfigured(*a, **k):
             raise fred.FredNotConfiguredError("FRED_API_KEY not set")

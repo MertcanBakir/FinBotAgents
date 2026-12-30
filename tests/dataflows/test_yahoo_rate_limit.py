@@ -17,7 +17,7 @@ from finbotagents.agents.tools import (
     get_news,
 )
 from finbotagents.dataflows import router
-from finbotagents.dataflows.config import set_config
+from finbotagents.dataflows.config import run_config
 from finbotagents.dataflows.date_window import get_current_date
 from finbotagents.dataflows.errors import VendorUnavailableError
 from finbotagents.dataflows.vendors.yahoo import common, fundamentals, ohlcv
@@ -31,11 +31,11 @@ def _rate_limited(*args, **kwargs):
 
 @pytest.fixture
 def yahoo(monkeypatch, tmp_path):
-    set_config({"data_cache_dir": str(tmp_path)})
     monkeypatch.setattr(common.time, "sleep", lambda seconds: None)
     for module in (common, fundamentals):
         monkeypatch.setattr(module, "vendor_reachable", lambda url: True)
-    return monkeypatch
+    with run_config({"data_cache_dir": str(tmp_path)}):
+        yield monkeypatch
 
 
 @pytest.mark.unit

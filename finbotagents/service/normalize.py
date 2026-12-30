@@ -8,10 +8,8 @@ from datetime import datetime
 from uuid import UUID
 
 from finbotagents import __version__
-from finbotagents.agents.rating import resolve_decision
-from finbotagents.agents.schemas import TradePlan
 from finbotagents.market_clock import analysis_market_day
-from finbotagents.report_quality import evidence_statuses, report_quality
+from finbotagents.report_quality import assess_report
 from finbotagents.statistics_report import overview
 
 from .config import effective_config
@@ -69,16 +67,6 @@ def _text(value) -> str | None:
     return redact_text(value.strip()) if isinstance(value, str) and value.strip() else None
 
 
-def _summary(decision: str) -> str | None:
-    # Extract supported summary headers without fabricating a replacement.
-    match = re.search(
-        r"(?ims)^\s*\*\*(?:Decisive Evidence|Executive Summary)\*\*\s*:\s*(.*?)"
-        r"(?=^\s*\*\*[^\n]+\*\*\s*:|\Z)",
-        decision,
-    )
-    return _text(match.group(1)) if match else None
-
-
 def normalize_result(
     *,
     state: dict,
@@ -99,24 +87,13 @@ def normalize_result(
         or str(state.get("trade_date")) != trade_date.isoformat()
     ):
         raise AnalysisServiceError("RESULT_IDENTITY_MISMATCH")
-    research = resolve_decision(state)
-    rating = research.rating
-    warnings = list(research.warnings)
-    trade = _text(state.get("trader_investment_plan"))
-    action_match = re.search(
-        r"(?im)^\s*(?:[-*]\s+)?Action\s*:\s*(Buy|Hold|Sell)\b", (trade or "").replace("**", "")
-    )
-    action = action_match.group(1).title() if action_match else None
-    plan = None
-    if raw_plan := state.get("trader_proposal"):
-        plan = TradePlan.model_validate(raw_plan)
+    assessment = assess_report(state, request.analysts)
+    plan = assessment.plan
+    if plan is not None:
         plan = plan.model_copy(update={
             "timing_reasoning": redact_text(plan.timing_reasoning),
             "trigger_condition": _text(plan.trigger_condition),
         })
-        action = plan.action.value
-    if action is None:
-        warnings.append("TRADE_ACTION_UNPARSEABLE")
     debate = state.get("investment_debate_state") or {}
     config = effective_config(request, settings)
     provenance = json.dumps(
@@ -139,7 +116,7 @@ def normalize_result(
         ensure_ascii=False,
     )
     values = [
-        ("executive_summary", _summary(decision), {}),
+        ("executive_summary", _text(assessment.summary), {}),
         ("technical", _text(state.get("market_report")), {}),
         ("fundamentals", _text(state.get("fundamentals_report")), {}),
         ("news", _text(state.get("news_report")), {}),
@@ -148,7 +125,7 @@ def normalize_result(
         ("bear", _text(debate.get("bear_history")), {}),
         (
             "trade_plan",
-            trade,
+            _text(state.get("trader_investment_plan")),
             {"research_manager": text} if (text := _text(state.get("investment_plan"))) else {},
         ),
         ("final_assessment", redact_text(decision), {}),
@@ -156,29 +133,6 @@ def normalize_result(
         ("disclaimer", DISCLAIMER[request.language], {}),
     ]
     sections = _v1_sections(values, request.language)
-    requested = {
-        "market": "technical",
-        "fundamentals": "fundamentals",
-        "news": "news",
-        "macro": "macro",
-    }
-    required = {requested[key] for key in request.analysts} | {
-        "bull",
-        "bear",
-        "trade_plan",
-        "executive_summary",
-    }
-    for section in sections:
-        if section.code in required and section.content_markdown is None:
-            warnings.append(f"MISSING_SECTION_{section.code.upper()}")
-    if not state.get("investment_plan"):
-        warnings.append("MISSING_RESEARCH_PLAN")
-    for name, status in evidence_statuses(state, request.analysts).items():
-        if name + "_key_findings" in state and status not in {"available", "partial"}:
-            warnings.append(f"UNAVAILABLE_EVIDENCE_{name.upper()}")
-    quality = report_quality(
-        state, request.analysts, review=rating == "REVIEW" or action is None, warnings=warnings
-    )
     rows = state.get("agent_stats")
     return AnalysisResult(
         statistics=overview(rows, state.get("statistics_metadata") or {}) if rows else None,
@@ -186,15 +140,15 @@ def normalize_result(
         ticker=request.ticker,
         analysis_date=request.analysis_date,
         analysis_horizon=request.analysis_horizon,
-        final_rating=rating,
-        trade_action=action,
+        final_rating=assessment.rating,
+        trade_action=assessment.action,
         trader_proposal=plan,
-        quality=quality,
+        quality=assessment.quality,
         sections=sections,
         effective_config=config,
         upstream_version=__version__,
         started_at=started_at,
         finished_at=finished_at,
         duration_seconds=max(0, duration_seconds),
-        warning_codes=tuple(warnings),
+        warning_codes=assessment.warnings,
     )

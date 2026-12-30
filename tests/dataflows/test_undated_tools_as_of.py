@@ -149,19 +149,19 @@ def test_every_vendor_unavailable_says_so_rather_than_crashing(monkeypatch):
     """A throttled or unreachable chain used to raise RuntimeError('No available
     vendor'), which ends the run, and never said the vendor was the problem."""
     from finbotagents.dataflows import router
-    from finbotagents.dataflows.config import set_config
+    from finbotagents.dataflows.config import run_config
     from finbotagents.dataflows.errors import VendorUnavailableError
 
     def _down(*a, **k):
         raise VendorUnavailableError("Yahoo Finance is unreachable")
 
-    set_config({"data_vendors": {"fundamental_data": "yfinance"}})
-    monkeypatch.setitem(router.VENDOR_METHODS["get_balance_sheet"], "yfinance", _down)
+    with run_config({"data_vendors": {"fundamental_data": "yfinance"}}):
+        monkeypatch.setitem(router.VENDOR_METHODS["get_balance_sheet"], "yfinance", _down)
 
-    out = router.route_to_vendor("get_balance_sheet", "AAPL", "annual", "2026-09-01")
+        out = router.route_to_vendor("get_balance_sheet", "AAPL", "annual", "2026-09-01")
 
-    assert "unavailable" in out.lower() and "unreachable" in out.lower()
-    assert "delisted" not in out.lower()  # not a claim about the symbol
+        assert "unavailable" in out.lower() and "unreachable" in out.lower()
+        assert "delisted" not in out.lower()  # not a claim about the symbol
 
 
 @pytest.mark.unit

@@ -26,12 +26,6 @@ class TestExactIdMatches:
         assert caps.requires_reasoning_content_roundtrip is True
 
     def test_deepseek_flash_alias_rejects_tool_choice(self):
-        """``deepseek-flash`` is what the model picker offers for V4.1 Flash.
-
-        It was falling through to _DEFAULT (tool_choice on), so every
-        structured-output call 400'd with "Thinking mode does not support
-        this tool_choice" and burned a retry as free text.
-        """
         caps = get_capabilities("deepseek-flash")
         assert caps.supports_tool_choice is False
         assert caps.requires_reasoning_content_roundtrip is True

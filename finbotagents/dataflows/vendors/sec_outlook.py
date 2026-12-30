@@ -66,8 +66,6 @@ def _exhibits(cik, accession):
             yield url
 
 
-
-
 _QUARTER_HEADING = re.compile(
     rf"^{_QUARTER}\s+(20\d{{2}})\s+(?:financial\s+)?(?:guidance|outlook)\b", re.I
 )
@@ -203,12 +201,6 @@ def _guidance(blocks, url, filed):
         if records:
             return records
     return []
-
-
-
-
-
-
 
 
 def _reporting_currency(cik, filed):

@@ -1,10 +1,4 @@
-"""Historical social sentiment must not leak current data into a backtest (#1220).
-
-The StockTwits fetcher pull only recent items, so for a historical run
-they must be trimmed to the analysis window (and yield a clear placeholder when
-nothing qualifies) rather than showing today's chatter as if it were from the
-as-of date. The sources share dataflows.date_window.in_window.
-"""
+"""StockTwits posts must fall within the requested analysis window."""
 from __future__ import annotations
 
 import json
@@ -93,13 +87,6 @@ def test_stocktwits_no_window_is_unfiltered(monkeypatch):
     assert "Total: 1" in out
 
 
-
-
-
-
-
-
-
 # --- coverage vs absence --------------------------------------------------------
 # The public feeds only serve recent items. When everything fetched postdates the
 # window the source cannot answer for that date; reporting "no posts" there is a
@@ -114,12 +101,6 @@ def test_stocktwits_covered_but_empty_window_is_a_real_absence(monkeypatch):
     out = stocktwits.fetch_stocktwits_messages("AAPL", start_date="2026-05-01", end_date="2026-05-08")
     assert "no StockTwits messages" in out
     assert "unavailable" not in out
-
-
-
-
-
-
 
 
 @pytest.mark.unit

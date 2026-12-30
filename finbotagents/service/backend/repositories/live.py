@@ -9,10 +9,10 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from finbotagents.default_config import DEFAULT_CONFIG
-from finbotagents.memory.central import Context, LiveReport
+from finbotagents.memory.central import Context, LiveReport, build_memory_context
 from finbotagents.memory.limits import MAX_CENTRAL_CONTEXT_CHARS
 from finbotagents.returns import resolve_benchmark
-from finbotagents.service.errors import AnalysisServiceError, redact_text
+from finbotagents.service.errors import AnalysisServiceError
 
 
 def _insert(conn, table, fields):
@@ -84,7 +84,7 @@ def save_report(conn, user_id: UUID, report: LiveReport, *, mobile=False):
 
 def read_context(
     repository, *, user_id, ticker, horizon, asset_type, sector, as_of: datetime, max_chars=MAX_CENTRAL_CONTEXT_CHARS
-):
+) -> Context:
     """Deduplicate each ticker/day before applying independent 5/2/1 limits."""
     with repository.transaction() as conn:
         rows = conn.execute(
@@ -120,24 +120,4 @@ def read_context(
                 "cutoff": as_of,
             },
         ).fetchall()
-    blocks = []
-    for row in rows:
-
-        def field(key, r=row):
-            return str(r[key]) if r[key] is not None else "n/a"
-
-        text = (
-            f"{row['ticker']} | {row['analysis_date']} | {row['analysis_horizon']} | {row['research_rating']}\n"
-            f"Return (%) {field('stock_return_pct')}, alpha (pp) {field('alpha_pct')}, direction {field('directional_result')}, relative {field('relative_result')}\n"
-            f"Trader {field('action')}, plan outcome {field('evaluation_result')}\n"
-            f"Prior evidence: {field('evidence')[:340]}\nObservation: {field('evaluation_summary')[:350]}"
-        )
-        blocks.append(redact_text(text)[:980])
-    budget = min(max_chars, MAX_CENTRAL_CONTEXT_CHARS)
-    text = "\n\n".join(blocks)[:budget]
-    return Context(
-        text=text,
-        count=sum(
-            len("\n\n".join(blocks[:i])) + (2 if i else 0) < budget for i in range(len(blocks))
-        ),
-    )
+    return build_memory_context(rows, max_chars)

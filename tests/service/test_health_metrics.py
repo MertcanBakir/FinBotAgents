@@ -2,6 +2,7 @@ from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 
+from finbotagents import __version__
 from finbotagents.service.backend.api import create_app
 from finbotagents.service.backend.health import ResourceMonitor
 from finbotagents.service.errors import AnalysisServiceError
@@ -98,6 +99,7 @@ def test_health_keeps_public_contract_and_restricts_details_to_owner():
         auth.authenticate.assert_not_called()
         details = client.get('/healthz', headers={'Authorization': 'Bearer owner-token'})
         assert details.status_code == 200
+        assert details.json()['finbotagents_version'] == __version__
         assert details.json()['resources']['scope'] == 'host'
         assert details.json()['checks'] == {'api': 'ok'}
         auth.authenticate.return_value = uuid4()

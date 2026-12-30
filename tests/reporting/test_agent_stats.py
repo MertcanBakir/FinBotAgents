@@ -5,8 +5,9 @@ from uuid import uuid4
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 
-from finbotagents.agent_stats import AgentStats, AgentStatsHandler, render_agent_stats, track_data
+from finbotagents.agent_stats import AgentStats, AgentStatsHandler, track_data
 from finbotagents.reporting import write_report_tree
+from finbotagents.statistics_report import render_markdown
 
 
 def node(handler, name):
@@ -77,7 +78,7 @@ def test_errors_repeated_runs_missing_usage_and_handled_tool_error():
     assert row["tools"] == {"get_news": 2}
     assert len(row["runs"]) == 2
     assert "secret" not in str(row)
-    assert "+ ?" in render_agent_stats([row])
+    assert "+ ?" in render_markdown([row], {}, "en")
     AgentStats.model_validate(row)
 
 
@@ -89,23 +90,19 @@ def test_data_decorator_is_transparent_without_graph_context():
     assert read(7) == 7
 
 
-def test_render_hides_tools_and_successes_and_groups_source_issues_under_errors():
+def test_report_lists_source_issues_and_omits_successes():
     h = AgentStatsHandler()
     owner = node(h, "News Analyst")
     for source, status in (("Successful source", "received"), ("Example source", "unavailable"),
                            ("StockTwits", "empty"), ("Insiders", "skipped")):
         h.data_outcome(owner, source, status)
     h.on_chain_end({}, run_id=owner)
-    text = render_agent_stats(h.snapshot(), "tr")
-    assert "Model araç çağrısı" not in text
-    assert "Tools" not in text and "Kaynak durumu" not in text
-    assert "Successful source" not in text
-    assert "Hatalar: Example source (erişilemedi), StockTwits (veri yok), Insiders (atlandı)" in text
-    header, separator, data = text.splitlines()[:3]
-    assert header.count("|") == separator.count("|") == data.count("|") == 8
-    english = render_agent_stats(h.snapshot())
-    assert "Model tool calls" not in english and "Source outcomes" not in english
-    assert "Errors: Example source (unavailable)" in english
+    for language in ("tr", "en"):
+        text = render_markdown(h.snapshot(), {}, language)
+        assert "Successful source" not in text
+        assert "Example source: unavailable" in text
+        assert "StockTwits: empty" in text
+        assert "Insiders: skipped" in text
 
 
 def test_stats_are_separate_from_final_decision_in_markdown_and_html(tmp_path):

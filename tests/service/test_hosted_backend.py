@@ -483,6 +483,31 @@ def test_orphan_cleanup_refuses_foreign_or_malformed_names():
     assert result["orphan_candidates"] == 0 and result["deleted"] == 0
 
 
+def test_worker_rechecks_api_model_before_reading_key(tmp_path, monkeypatch):
+    from finbotagents.service.backend import worker
+
+    repo = MagicMock()
+    repo.settings = settings()
+    user, job_id, token = uuid4(), uuid4(), uuid4()
+    job = {
+        "user_id": user,
+        "model_settings": {
+            "quick": {"provider": "openai", "model": "removed-model"},
+            "deep": {"provider": "openai", "model": "gpt-5.6-sol"},
+        },
+    }
+    conn = repo.transaction.return_value.__enter__.return_value
+    conn.execute.return_value.fetchone.return_value = job
+    repo.execution_bindings.return_value = [
+        {"user_id": user, "tier": tier, "provider": "openai"} for tier in ("quick", "deep")
+    ]
+    decrypt = MagicMock()
+    monkeypatch.setattr(SecretVault, "decrypt", decrypt)
+    with pytest.raises(AnalysisServiceError, match="MODEL_NOT_ALLOWED"):
+        worker._execute_child(repo, job_id, token, tmp_path / "child.json")
+    decrypt.assert_not_called()
+
+
 def test_child_uses_only_owner_key_and_clears_inherited_provider_credentials(tmp_path, monkeypatch):
     from finbotagents.llm_clients.api_key_env import PROVIDER_API_KEY_ENV
     from finbotagents.service.backend import worker as module

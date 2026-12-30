@@ -1,4 +1,4 @@
-# FinBotAgents — v1.3.7
+# FinBotAgents — v1.4.0
 
 ![FinBotAgents](assets/finbotagents.png)
 
@@ -87,8 +87,8 @@ and may incur charges.
 Each CLI invocation gets a private working directory under
 `<results_dir>/<ticker>/<date>/<horizon>/run-*/` for its message log and
 intermediate Markdown sections. These files can contain financial text.
-`--no-save` skips the final export only. Use `--no-memory` and `--no-checkpoint`
-to control those features independently. A requested export that fails exits
+`--no-save` skips the final export only. Use `--no-memory` to skip central memory.
+Each analysis starts with fresh state. A requested export that fails exits
 with a nonzero status even if the analysis completed.
 
 For local ChatGPT plan access, use `finbotagents login chatgpt` and
@@ -177,7 +177,7 @@ See the [documentation index](docs/README.md) for guides and operational referen
 | `finbotagents/agents/analyst_support/` | Shared collection and fundamentals, market, macro and news support packages |
 | `finbotagents/agents/analyst_support/{fundamentals,market,macro,news}/` | Domain evidence, calculations, findings and rendering |
 | `finbotagents/agents/` | Researchers, managers, trader and output schemas |
-| `finbotagents/graph/` | Graph construction, execution state and checkpoints |
+| `finbotagents/graph/` | Graph construction and analysis execution |
 | `finbotagents/dataflows/` | Data providers, routing, dates, symbols and caching |
 | `finbotagents/technical_analysis/` | Indicators and price-zone calculations |
 | `finbotagents/llm_clients/` | Model providers and credentials |

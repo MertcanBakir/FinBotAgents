@@ -95,17 +95,6 @@ def memory_sync():
 def analyze(
     ctx: typer.Context,
     no_memory: bool = typer.Option(False, '--no-memory', help='Skip all central memory operations.'),
-    checkpoint: bool | None = typer.Option(
-        None,
-        "--checkpoint/--no-checkpoint",
-        help="Enable/disable checkpoint-resume (save state after each node so a "
-        "crashed run can resume). Omit to honor FINBOTAGENTS_CHECKPOINT_ENABLED.",
-    ),
-    clear_checkpoints: bool = typer.Option(
-        False,
-        "--clear-checkpoints",
-        help="Delete all saved checkpoints before running (force fresh start).",
-    ),
     ticker: str = typer.Option(None, "--ticker", help="Ticker to analyze, e.g. NVDA or 0700.HK; skips the prompt"),
     date: str = typer.Option(None, "--date", help="Analysis date, YYYY-MM-DD; skips the prompt"),
     horizon: str = typer.Option(None, "--horizon", help="Analysis horizon: short_1m, medium_3m, or long_12m"),
@@ -130,15 +119,11 @@ def analyze(
     """
     if ctx.invoked_subcommand is not None:
         return
-    if clear_checkpoints:
-        from finbotagents.graph.checkpointer import clear_all_checkpoints
-        n = clear_all_checkpoints(DEFAULT_CONFIG["data_cache_dir"])
-        console.print(f"[yellow]Cleared {n} checkpoint(s).[/yellow]")
     try:
         flags = {"ticker": ticker, "date": date, "horizon": horizon, "analysts": analysts, "save": save, "show": show, "html": html}
         if no_memory:
             flags["no_memory"] = True
-        run_analysis(checkpoint=checkpoint, flags=flags)
+        run_analysis(flags=flags)
     except (typer.Exit, typer.Abort, typer.BadParameter):
         raise
     except _NO_CONSOLE_ERRORS:
