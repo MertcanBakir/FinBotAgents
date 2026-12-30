@@ -6,7 +6,7 @@
 {"status": "ok"}
 ```
 
-For host resources send the configured personal owner's current Supabase access
+For the FinBotAgents version and host resources, send the configured owner's Supabase access
 token. Other authenticated users receive 403; invalid/expired tokens receive
 401. Without a configured `personal_user_id`, detailed metrics are denied.
 
@@ -15,11 +15,15 @@ GET /healthz
 Authorization: Bearer <supabase-access-token>
 ```
 
+The top-level `finbotagents_version` string comes from `finbotagents.__version__`
+in the running API process. It identifies the deployed package version.
+
 Example after CPU sampling has warmed up (numbers are illustrative):
 
 ```json
 {
   "status": "ok",
+  "finbotagents_version": "1.3.7",
   "checks": {"api": "ok"},
   "resources": {
     "scope": "host",

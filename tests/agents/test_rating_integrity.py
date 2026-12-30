@@ -78,8 +78,6 @@ def test_the_cli_says_when_a_run_produced_no_usable_rating(monkeypatch, tmp_path
 
     class _Graph:
         graph = propagator = None
-        _resuming = False
-        checkpoint_scope = cli_run.FinBotAgentsGraph.checkpoint_scope
 
         def statistics_metadata(self):
             return {}
@@ -92,18 +90,6 @@ def test_the_cli_says_when_a_run_produced_no_usable_rating(monkeypatch, tmp_path
 
         def get_graph_args(self, callbacks=None):
             return {}
-
-        def begin_checkpoint(self, *a, **k):
-            return None
-
-        def checkpoint_input(self, state):
-            return state
-
-        def clear_checkpoint_on_success(self, *a, **k):
-            pass
-
-        def end_checkpoint(self):
-            pass
 
         def stream_run(self, *a, **k):
             yield [], {"messages": [], "final_trade_decision": REFUSAL, "final_rating": RATING_REVIEW}
@@ -126,7 +112,7 @@ def test_the_cli_says_when_a_run_produced_no_usable_rating(monkeypatch, tmp_path
         "ticker": "NVDA", "analysis_date": "2026-01-10", "analysis_horizon": "medium_3m",
         "analysts": [AnalystType.MARKET], "asset_type": "stock",
     })
-    monkeypatch.setattr(cli_run, "_build_run_config", lambda s, c: {
+    monkeypatch.setattr(cli_run, "_build_run_config", lambda s: {
         "data_cache_dir": str(tmp_path / "c"), "results_dir": str(tmp_path / "r"), "analysis_horizon": "medium_3m"})
 
     cli_run.run_analysis()
@@ -138,9 +124,6 @@ def test_the_cli_says_when_a_run_produced_no_usable_rating(monkeypatch, tmp_path
 
 @pytest.mark.unit
 def test_a_state_without_the_typed_rating_reads_it_from_the_decision():
-    """A run finished by an older version and resumed from its checkpoint has
-    no final_rating; every reader falls back the same way instead of one
-    raising and another reporting REVIEW."""
     from finbotagents.agents.rating import run_rating
 
     assert run_rating({"final_rating": "Hold", "final_trade_decision": "**Rating**: Buy"}) == RATING_REVIEW

@@ -52,7 +52,7 @@ directories. The selected analysts feed the parallel bull/bear research stages;
 the research manager and trader then run in sequence. The
 service uses the configured research-round count, bounded to 1–5. The research manager assesses evidence and invalidation conditions.
 
-The local adapter disables graph checkpoints, filesystem memory and global
+The local adapter disables filesystem memory and global
 configuration mutation for its run. Provider retries use the trusted retry
 setting; the adapter does not automatically retry the entire graph or promise a
 hard execution deadline.

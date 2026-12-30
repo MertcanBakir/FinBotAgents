@@ -20,6 +20,7 @@ from finbotagents.memory.central import Context, LiveReport
 from ..engine import AnalysisEngine
 from ..errors import AnalysisServiceError
 from ..models import AnalysisRequest, AnalysisResult, ServiceSettings
+from .providers import require_api_model, require_chatgpt_models
 from .security import SecretVault
 
 _CHILD_ERRORS = frozenset({
@@ -88,10 +89,7 @@ def _execute_child(repository, job_id: UUID, token: UUID, output: Path):
             raise AnalysisServiceError("CHATGPT_LOGIN_REQUIRED") from None
         except Exception:
             raise AnalysisServiceError("CHATGPT_TEMPORARILY_UNAVAILABLE") from None
-        for tier in ("quick", "deep"):
-            choice = job["model_settings"][tier]
-            if choice["provider"] != "chatgpt" or choice["model"] not in allowed:
-                raise AnalysisServiceError("MODEL_NOT_ALLOWED")
+        require_chatgpt_models(job["model_settings"], allowed)
     else:
         rows = repository.execution_bindings(job["user_id"], job_id)
         if len(rows) != 2 or {row["tier"] for row in rows} != {"quick", "deep"}:
@@ -100,13 +98,9 @@ def _execute_child(repository, job_id: UUID, token: UUID, output: Path):
         for connection in rows:
             tier, provider = connection["tier"], connection["provider"]
             choice = job["model_settings"][tier]
-            if (
-                connection["user_id"] != job["user_id"]
-                or provider == "chatgpt"
-                or choice["provider"] != provider
-                or choice["model"] not in repository.settings.allowed_models.get(provider, ())
-            ):
+            if connection["user_id"] != job["user_id"] or choice["provider"] != provider:
                 raise AnalysisServiceError("MODEL_NOT_ALLOWED")
+            require_api_model(repository.settings, provider, choice["model"])
             credentials[(tier, provider)] = vault.decrypt(
                 connection["secret_ciphertext"],
                 user_id=job["user_id"],

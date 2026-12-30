@@ -102,7 +102,6 @@ def test_server_config_is_bounded_and_deeply_isolated(
     assert a["max_debate_rounds"] == 1
     assert "max_risk_discuss_rounds" not in a
     assert a["backend_url"] is None
-    assert a["checkpoint_enabled"] is False
     assert a["results_dir"] != b["results_dir"]
     assert a["data_cache_dir"] != b["data_cache_dir"]
     assert a["fred_cache_dir"] == b["fred_cache_dir"] == DEFAULT_CONFIG["data_cache_dir"]
@@ -526,3 +525,67 @@ def test_research_plan_disagreement_requires_review_across_channels(
         )
         assert report.research_rating == result.final_rating == run_rating(state) == "REVIEW"
         assert report.status == "EXCLUDED"
+
+
+@pytest.mark.parametrize(
+    "changes,quality,warning",
+    [
+        ({}, "complete", None),
+        ({"investment_debate_state": {"bear_history": "Bear"}}, "partial", "MISSING_SECTION_BULL"),
+        (
+            {"investment_debate_state": {"bull_history": "Bull", "bear_history": "  "}},
+            "partial",
+            "MISSING_SECTION_BEAR",
+        ),
+        ({"investment_plan": "  "}, "partial", "MISSING_RESEARCH_PLAN"),
+        ({"trader_investment_plan": ""}, "partial", "MISSING_SECTION_TRADE_PLAN"),
+        ({"final_trade_decision": "Rating: Hold"}, "partial", "MISSING_SECTION_EXECUTIVE_SUMMARY"),
+        (
+            {
+                "final_trade_decision": "**Rating**: Hold\n**Decisive Evidence**:\n**Risk**: Volatility"
+            },
+            "partial",
+            "MISSING_SECTION_EXECUTIVE_SUMMARY",
+        ),
+        ({"market_report": None}, "partial", "MISSING_SECTION_TECHNICAL"),
+        ({"market_key_findings": None}, "partial", "UNAVAILABLE_EVIDENCE_MARKET"),
+        ({"market_key_findings": {"status": "partial"}}, "complete", None),
+        (
+            {"market_key_findings": {"status": "unavailable"}},
+            "partial",
+            "UNAVAILABLE_EVIDENCE_MARKET",
+        ),
+        (
+            {"trader_proposal": None, "trader_investment_plan": "Unknown"},
+            "needs_review",
+            "TRADE_ACTION_UNPARSEABLE",
+        ),
+    ],
+)
+def test_cli_and_api_share_quality_and_memory_eligibility(
+    state, request_data, settings, changes, quality, warning
+):
+    from finbotagents.default_config import DEFAULT_CONFIG
+    from finbotagents.memory.central import build_report
+    from tests.support.live_report import example
+
+    sample = example()
+    request_data["analysts"] = ["market"]
+    state.update(
+        selected_analysts=["market"],
+        analysis_horizon="medium_3m",
+        news_report=None,
+        research_plan=sample.research_plan.model_dump(mode="json"),
+        trader_proposal=sample.trader_proposal.model_dump(mode="json")
+        | {"reference_date": state["trade_date"]},
+        trader_investment_plan="Action: Hold",
+    )
+    state.update(changes)
+    created = datetime(2026, 10, 17, 16, tzinfo=UTC)
+    result = normalize(state, request_data, settings)
+    cli = build_report(state, DEFAULT_CONFIG, uuid4(), created)
+    hosted = build_report(state, DEFAULT_CONFIG, uuid4(), created, result=result)
+    assert cli.report_quality == hosted.report_quality == result.quality == quality
+    assert cli.status == hosted.status == ("PENDING" if quality == "complete" else "EXCLUDED")
+    if warning:
+        assert warning in result.warning_codes

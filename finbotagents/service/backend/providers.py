@@ -5,7 +5,19 @@ from __future__ import annotations
 import httpx
 
 from ..errors import AnalysisServiceError
-from .contracts import APIProvider
+from .contracts import APIProvider, BackendSettings
+
+
+def require_api_model(settings: BackendSettings, provider: str, model: str) -> None:
+    if provider == "chatgpt" or model not in settings.allowed_models.get(provider, ()):
+        raise AnalysisServiceError("MODEL_NOT_ALLOWED")
+
+
+def require_chatgpt_models(model_settings: dict, allowed: set[str]) -> None:
+    for tier in ("quick", "deep"):
+        choice = model_settings[tier]
+        if choice["provider"] != "chatgpt" or choice["model"] not in allowed:
+            raise AnalysisServiceError("MODEL_NOT_ALLOWED")
 
 
 def endpoint(provider: str) -> str:

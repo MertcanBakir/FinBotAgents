@@ -70,7 +70,7 @@ def test_a_rejected_request_is_unavailable_not_data(monkeypatch):
     unknown symbol and for a malformed call alike, so it says nothing about the
     instrument; served as data it reads as a one-line CSV or as "no data" (#1442)."""
     from finbotagents.dataflows import router
-    from finbotagents.dataflows.config import set_config
+    from finbotagents.dataflows.config import run_config
     from finbotagents.dataflows.errors import VendorUnavailableError
 
     monkeypatch.setenv("ALPHA_VANTAGE_API_KEY", "k-secret")
@@ -81,9 +81,9 @@ def test_a_rejected_request_is_unavailable_not_data(monkeypatch):
         av._make_api_request("TIME_SERIES_DAILY", {"symbol": "ZZZZ"})
     assert "k-secret" not in str(raised.value)
 
-    set_config({"data_vendors": {"core_stock_apis": "alpha_vantage"}})
-    out = router.route_to_vendor("get_stock_data", "ZZZZ", "2026-01-02", "2026-01-09")
-    assert out.startswith("DATA_UNAVAILABLE"), out
+    with run_config({"data_vendors": {"core_stock_apis": "alpha_vantage"}}):
+        out = router.route_to_vendor("get_stock_data", "ZZZZ", "2026-01-02", "2026-01-09")
+        assert out.startswith("DATA_UNAVAILABLE"), out
 
 
 @pytest.mark.unit

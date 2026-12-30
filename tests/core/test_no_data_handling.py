@@ -15,7 +15,7 @@ import pandas as pd
 import pytest
 
 from finbotagents.dataflows import router
-from finbotagents.dataflows.config import set_config
+from finbotagents.dataflows.config import run_config
 from finbotagents.dataflows.date_window import get_current_date
 from finbotagents.dataflows.errors import NoMarketDataError
 from finbotagents.dataflows.vendors.yahoo import common, ohlcv
@@ -26,7 +26,7 @@ class TestLoadOhlcvNoPoison(unittest.TestCase):
     def setUp(self):
         self._tmp = os.path.join(os.path.dirname(__file__), "_tmp_cache")
         os.makedirs(self._tmp, exist_ok=True)
-        set_config({"data_cache_dir": self._tmp})
+        self.enterContext(run_config({"data_cache_dir": self._tmp}))
 
     def tearDown(self):
         for f in os.listdir(self._tmp):

@@ -202,10 +202,3 @@ def collect_fundamentals_evidence(state):
             data[tools.get_fundamentals.name], benchmarks)
     return {"sources": data, "facts": facts, "errors": errors, "profile": profile,
             "performance": {"sources": metrics, "collection_seconds": elapsed, "source_errors": len(errors)}}
-
-
-def run_fundamentals_findings(state):
-    from finbotagents.agents.analyst_support.fundamentals.findings import (
-        build_fundamentals_findings,
-    )
-    return build_fundamentals_findings(state, collect_fundamentals_evidence(state))

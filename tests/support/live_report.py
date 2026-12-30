@@ -19,7 +19,10 @@ def example(horizon="short_1m"):
         "market_report": "evidence",
         "market_key_findings": {"status": "available", "currency": "USD"},
         "instrument_identity": {"sector": "Technology"},
-        "final_trade_decision": "Hold",
+        "investment_debate_state": {"bull_history": "growth", "bear_history": "risk"},
+        "investment_plan": "Balanced evidence",
+        "trader_investment_plan": "Action: Hold",
+        "final_trade_decision": "**Rating**: Hold\n\n**Decisive Evidence**: balanced",
         "research_plan": {
             "recommendation": "Hold",
             "decisive_evidence": "balanced",

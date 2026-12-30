@@ -29,7 +29,8 @@ catalog. Local CLI symbol coverage is a separate concern.
 
 All `/v1` routes require `Authorization: Bearer <Supabase access token>`. The
 public `GET /healthz` endpoint supplies liveness; the configured owner may also
-request resource details as described in [health-api.md](health-api.md).
+request the running FinBotAgents version and host resources as described in
+[health-api.md](health-api.md).
 
 | Method and route | Purpose |
 | --- | --- |

@@ -1,7 +1,7 @@
 """Each model tier can name its own provider (#1440).
 
-The quick tier (analysts, researchers, debaters, trader) and the deep tier
-(research and portfolio managers) default to ``llm_provider``. A tier that names
+The quick tier (analysts, researchers, trader) and the deep tier
+(research manager) default to ``llm_provider``. A tier that names
 another provider gets that provider's own settings and endpoint, never the main
 provider's URL, and the run's settings and report say which provider each used.
 """

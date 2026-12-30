@@ -18,9 +18,15 @@ ROW = {"id": JOB}
 ZERO = {"n": 0}
 PROVIDER = {"provider": "openai"}
 REQUEST = {"ticker": "NVDA", "analysis_date": "2026-01-01", "analysis_horizon": "medium_3m"}
-SELECTION = {"connection_id": JOB, "model": MODEL}
+QUICK_CONNECTION, DEEP_CONNECTION = uuid4(), uuid4()
 AS_OF = datetime(2026, 2, 1, tzinfo=UTC)
-PAYLOAD = StartAnalysis(request=REQUEST, models={"quick": SELECTION, "deep": SELECTION})
+PAYLOAD = StartAnalysis(
+    request=REQUEST,
+    models={
+        "quick": {"connection_id": QUICK_CONNECTION, "model": MODEL},
+        "deep": {"connection_id": DEEP_CONNECTION, "model": MODEL},
+    },
+)
 
 
 @pytest.fixture
@@ -79,7 +85,12 @@ def test_reservation_and_replay(db, personal, tmp_path):
         for c in db.conn.execute.call_args_list
         if "INSERT INTO analysis_backend.job" in c.args[0]
     ]
-    assert [args[2] for args in writes[1:]] == ([] if personal else ["quick", "deep"])
+    provider = "chatgpt" if personal else "openai"
+    assert writes[0][5].obj == {
+        tier: {"provider": provider, "model": MODEL} for tier in ("quick", "deep")
+    }
+    expected = [] if personal else [("quick", QUICK_CONNECTION), ("deep", DEEP_CONNECTION)]
+    assert [args[2:] for args in writes[1:]] == expected
     old = ROW | {"request_hash": writes[0][3]}
     db.queue(old)
     assert db.repo.reserve(OWNER, JOB, payload) == (old, False)

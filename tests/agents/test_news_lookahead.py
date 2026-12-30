@@ -234,7 +234,7 @@ def test_a_yahoo_news_outage_moves_to_the_next_configured_vendor(monkeypatch):
     from unittest.mock import patch
 
     from finbotagents.dataflows import router
-    from finbotagents.dataflows.config import get_config, set_config
+    from finbotagents.dataflows.config import run_config
 
     _ticker_with([], monkeypatch, search_quotes=())
     calls = []
@@ -243,15 +243,12 @@ def test_a_yahoo_news_outage_moves_to_the_next_configured_vendor(monkeypatch):
         calls.append(a)
         return "OTHER VENDOR NEWS"
 
-    saved = dict(get_config()["data_vendors"])
-    set_config({"data_vendors": {**saved, "news_data": "yfinance,alpha_vantage"}})
-    try:
-        with patch.dict(router.VENDOR_METHODS, {"get_news": {
-            "yfinance": ynews.get_news_yfinance, "alpha_vantage": other_vendor,
-        }}):
-            out = router.route_to_vendor("get_news", "AAPL", "2026-10-01", "2026-10-02")
-    finally:
-        set_config({"data_vendors": saved})
+    vendors = {"yfinance": ynews.get_news_yfinance, "alpha_vantage": other_vendor}
+    with (
+        run_config({"data_vendors": {"news_data": "yfinance,alpha_vantage"}}),
+        patch.dict(router.VENDOR_METHODS, {"get_news": vendors}),
+    ):
+        out = router.route_to_vendor("get_news", "AAPL", "2026-10-01", "2026-10-02")
     assert out == "OTHER VENDOR NEWS" and len(calls) == 1
 
 

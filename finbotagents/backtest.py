@@ -1,5 +1,6 @@
 """Score independent ticker/date cells without reading or publishing live memory."""
 
+import hashlib
 import itertools
 import json
 import math
@@ -14,7 +15,7 @@ from finbotagents.dataflows.config import run_config
 from finbotagents.dataflows.date_window import get_current_date
 from finbotagents.dataflows.files import locked
 from finbotagents.dataflows.symbols import safe_ticker_component
-from finbotagents.graph.trading_graph import FinBotAgentsGraph, settings_digest
+from finbotagents.graph.trading_graph import FinBotAgentsGraph
 from finbotagents.horizons import HORIZON_CONFIG, parse_analysis_horizon
 from finbotagents.returns import fetch_returns, resolve_benchmark
 from finbotagents.service.errors import classify_error
@@ -92,11 +93,15 @@ def _read_cells(path, *, config=None):
 
 def _check_run(directory, config, asset_type, analysts, *, resume):
     path = directory / "run.json"
+    # Storage locations and retry limits do not affect backtest scores.
+    ignored = {"results_dir", "data_cache_dir", "llm_max_retries"}
+    settings = {k: v for k, v in config.items() if k not in ignored}
+    encoded = json.dumps(settings, sort_keys=True, default=str).encode()
     expected = {
         "asset_type": asset_type,
         "analysts": list(analysts),
         "horizon": config["analysis_horizon"],
-        "settings_digest": settings_digest(config),
+        "settings_digest": hashlib.sha256(encoded).hexdigest(),
     }
     if not resume:
         _write_json(path, expected)

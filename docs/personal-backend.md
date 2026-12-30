@@ -186,8 +186,7 @@ Memory evaluation runs separately. Orphan report cleanup remains explicit
 
 If the API restarts before delivery, a still-valid reservation is rediscovered.
 If the worker is unavailable longer than the 120-second admission lease, the job
-times out rather than running unexpectedly much later. Running analyses are
-not resumed mid-graph or automatically rerun after crashes. DB/storage persistence
+times out rather than running unexpectedly much later. After a worker crash, submit a new analysis request. DB/storage persistence
 uses lease fencing and compensating cleanup; it is not a distributed transaction.
 
 ## Tests and operational checks

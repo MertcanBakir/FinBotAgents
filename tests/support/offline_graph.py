@@ -26,9 +26,7 @@ from finbotagents.graph import trading_graph
 
 TRADE_DATE = "2026-01-09"
 
-# Enough for every free-text reader: the PM's labelled rating and the trader's
-# closing proposal line.
-TEXT = "Report.\n\n**Rating**: Buy\n\nFINAL TRANSACTION PROPOSAL: **BUY**"
+TEXT = "Report."
 
 STRUCTURED = {
     schemas.ResearchPlan: schemas.ResearchPlan(
@@ -40,7 +38,6 @@ STRUCTURED = {
 class ScriptedModel(BaseChatModel):
     """Answers with canned text or supported structured output."""
 
-    structured: bool = True
     calls: list = Field(default_factory=list)   # shared across bound copies
     fail_at: int | None = None                  # raise on this call, once
 
@@ -49,8 +46,6 @@ class ScriptedModel(BaseChatModel):
         return "scripted"
 
     def with_structured_output(self, schema, **kwargs):
-        if not self.structured:
-            raise NotImplementedError
         return RunnableLambda(lambda _: self._count() or STRUCTURED[schema])
 
     def _count(self) -> None:
@@ -60,10 +55,7 @@ class ScriptedModel(BaseChatModel):
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
         self._count()
-        if "Return only a JSON object" in str(messages[0].content):
-            message = AIMessage(content='{"groups": ["rsi", "invalid-code"]}')
-        else:
-            message = AIMessage(content=TEXT)
+        message = AIMessage(content=TEXT)
         return ChatResult(generations=[ChatGeneration(message=message)])
 
 

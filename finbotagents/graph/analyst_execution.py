@@ -21,8 +21,6 @@ ANALYST_NODE_SPECS: dict[str, AnalystNodeSpec] = {
         report_key="market_report",
     ),
     "macro": AnalystNodeSpec(
-        # Saved configs select this analyst as "macro". It fetches its
-        # sources before calling the model, so it has no tools.
         key="macro",
         agent_node="Macro Analyst",
         report_key="macro_report",

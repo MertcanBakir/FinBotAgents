@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 import finbotagents.dataflows.vendors.yahoo.market as yfin
-from finbotagents.dataflows.config import set_config
+from finbotagents.dataflows.config import run_config
 from finbotagents.dataflows.vendors.yahoo import ohlcv
 
 
@@ -43,7 +43,6 @@ def test_get_yfin_requests_inclusive_end(monkeypatch):
 
 @pytest.mark.unit
 def test_load_ohlcv_requests_inclusive_end(monkeypatch, tmp_path):
-    set_config({"data_cache_dir": str(tmp_path)})
     captured = {}
 
     def fake_history(start, end, **kwargs):
@@ -57,7 +56,8 @@ def test_load_ohlcv_requests_inclusive_end(monkeypatch, tmp_path):
 
     monkeypatch.setattr(ohlcv.yf, "Ticker", lambda symbol: SimpleNamespace(history=fake_history))
     today = pd.Timestamp.today().strftime("%Y-%m-%d")
-    ohlcv.load_ohlcv("AAPL", today)
+    with run_config({"data_cache_dir": str(tmp_path)}):
+        ohlcv.load_ohlcv("AAPL", today)
 
     expected_end = (pd.Timestamp.today() + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
     assert captured["end"] == expected_end  # tomorrow -> today's row included (#986)
@@ -65,7 +65,6 @@ def test_load_ohlcv_requests_inclusive_end(monkeypatch, tmp_path):
 
 @pytest.mark.unit
 def test_historical_horizon_refetches_when_shared_cache_starts_too_late(monkeypatch, tmp_path):
-    set_config({"data_cache_dir": str(tmp_path)})
     shared = tmp_path / "AAPL-YFin-data.csv"
     shared.write_text("Date,Close\n2026-10-30,999\n")
     history = pd.DataFrame(
@@ -80,13 +79,14 @@ def test_historical_horizon_refetches_when_shared_cache_starts_too_late(monkeypa
 
     monkeypatch.setattr(ohlcv.yf, "Ticker", lambda symbol: SimpleNamespace(history=fake_history))
     kwargs = {"history_rows": 2, "interval": "1d", "fill_gaps": False}
-    result = ohlcv.load_ohlcv("AAPL", "2018-02-05", **kwargs)
+    with run_config({"data_cache_dir": str(tmp_path)}):
+        result = ohlcv.load_ohlcv("AAPL", "2018-02-05", **kwargs)
 
-    assert result["Close"].tolist() == [2, 3]
-    assert requests[0]["end"] == "2018-02-06"
-    assert requests[0]["interval"] == "1d"
-    reused = ohlcv.load_ohlcv("AAPL", "2018-02-05", **kwargs)
-    assert reused["Close"].tolist() == [2, 3]
-    assert reused.attrs["yahoo_daily_provenance"] == result.attrs["yahoo_daily_provenance"]
+        assert result["Close"].tolist() == [2, 3]
+        assert requests[0]["end"] == "2018-02-06"
+        assert requests[0]["interval"] == "1d"
+        reused = ohlcv.load_ohlcv("AAPL", "2018-02-05", **kwargs)
+        assert reused["Close"].tolist() == [2, 3]
+        assert reused.attrs["yahoo_daily_provenance"] == result.attrs["yahoo_daily_provenance"]
     assert len(requests) == 1
     assert "999" in shared.read_text()
