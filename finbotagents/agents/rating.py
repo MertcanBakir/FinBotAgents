@@ -66,7 +66,9 @@ def _read_rating(text: str) -> str | None:
     # direction nobody decided.
     if own:
         return own[0] if len(set(own)) == 1 and own[0] in RATINGS else RATING_REVIEW
-    return labels[0] if labels and len(set(labels)) == 1 else None
+    if not labels:
+        return None
+    return labels[0] if len(set(labels)) == 1 else RATING_REVIEW
 
 
 def extract_rating(text: str) -> str | None:
@@ -89,13 +91,20 @@ def resolve_decision(state: dict) -> DecisionResult:
     """Compare research fields only. A Trader action is an independent decision."""
     explicit = state.get("final_rating")
     parsed = _read_rating(state.get("final_trade_decision", ""))
-    if explicit is None:
-        return DecisionResult(parsed or RATING_REVIEW)
-    if explicit not in (*RATINGS, RATING_REVIEW):
+    if explicit is not None and explicit not in (*RATINGS, RATING_REVIEW):
         return DecisionResult(RATING_REVIEW, ("INVALID_EXPLICIT_RATING",))
-    if explicit == RATING_REVIEW or (parsed is not None and explicit != parsed):
+    rating = explicit if explicit is not None else parsed or RATING_REVIEW
+    plan = state.get("research_plan")
+    recommendation = (
+        plan.get("recommendation") if isinstance(plan, dict) else getattr(plan, "recommendation", None)
+    )
+    if (
+        explicit == RATING_REVIEW
+        or (parsed is not None and rating != parsed)
+        or (recommendation is not None and recommendation != rating)
+    ):
         return DecisionResult(RATING_REVIEW, ("RATING_REQUIRES_REVIEW",))
-    return DecisionResult(explicit)
+    return DecisionResult(rating)
 
 
 def run_rating(final_state: dict) -> str:

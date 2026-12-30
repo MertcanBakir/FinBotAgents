@@ -33,6 +33,11 @@ class _FakeGraph:
     def get_graph_args(self, callbacks=None):
         return {}
 
+    checkpoint_scope = FinBotAgentsGraph.checkpoint_scope
+
+    def statistics_metadata(self):
+        return {}
+
     def begin_checkpoint(self, *a, **k):
         self._resuming = bool(self.resuming)
         return None if self.resuming is None else "thread"
@@ -219,3 +224,88 @@ def test_run_writer_rejects_non_section_paths(tmp_path):
         writer.section("../escape", "ignored")
     writer.section("market_report", ["first", "second"])
     assert (writer.directory / "reports/market_report.md").read_text() == "first\nsecond"
+
+
+def test_cli_full_state_files_are_owned_by_each_invocation(tmp_path, monkeypatch):
+    class RecordingGraph(_FakeGraph):
+        _log_state = FinBotAgentsGraph._log_state
+        default_report_path = FinBotAgentsGraph.default_report_path
+
+        def run_settings(self):
+            return {}
+
+        def record_decision(self, ticker, trade_date, final_state):
+            self._log_state(trade_date, final_state)
+
+        def stream_run(self, graph_input, **kwargs):
+            yield [], {
+                "company_of_interest": "NVDA", "trade_date": "2026-01-10",
+                "market_report": self.market, "macro_report": "", "news_report": "",
+                "fundamentals_report": "", "trader_investment_plan": "", "investment_plan": "",
+                "investment_debate_state": {
+                    "bull_history": "", "bear_history": "", "history": "", "current_response": "",
+                },
+                "final_trade_decision": "Rating: Hold",
+            }
+
+    paths = []
+    for market in ("first", "second"):
+        graph = RecordingGraph()
+        graph.market = market
+        graph.config = {"results_dir": str(tmp_path)}
+        buffer = _run_cli(monkeypatch, tmp_path, graph)
+        assert graph.default_report_path("NVDA").name.endswith(buffer.writer.directory.name)
+        paths.append(next(buffer.writer.directory.glob("full_states_log_*.json")))
+    assert paths[0] != paths[1]
+    assert [json.loads(path.read_text())["market_report"] for path in paths] == ["first", "second"]
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_execution_preserves_request_and_market_dates_and_retries_failed_recording(stream):
+    from finbotagents.graph.runner import execute_analysis
+
+    class RecordingGraph(_FakeGraph):
+        def begin_checkpoint(self, ticker, day, asset):
+            self.calls.append(("open", day))
+            return super().begin_checkpoint()
+
+        def checkpoint_input(self, state):
+            return None if self._resuming else state
+
+        def invoke(self, value, **args):
+            assert value is None
+            assert args["config"]["configurable"]["thread_id"] == "thread"
+            return {"final_trade_decision": "Rating: Hold"}
+
+        def stream_run(self, value, **args):
+            yield [], self.invoke(value, **args)
+
+        def record_decision(self, ticker, day, state):
+            assert state["statistics_metadata"]["resumed"]
+            self.calls.append(("record", day, state["analysis_date"]))
+            if self.fail:
+                raise OSError("write failed")
+
+        def clear_checkpoint_on_success(self, ticker, day, asset):
+            self.calls.append(("clear", day))
+
+        def end_checkpoint(self):
+            self.calls.append(("close",))
+
+    graph = RecordingGraph(resuming=True)
+
+    def run():
+        return execute_analysis(
+            graph, "NVDA", "2026-01-09", "stock", request_date="2026-01-10",
+            on_event=(lambda *_: None) if stream else None,
+        )
+
+    graph.fail = True
+    with pytest.raises(OSError, match="write failed"):
+        run()
+    assert graph.calls[-3:] == [
+        ("open", "2026-01-10"), ("record", "2026-01-09", "2026-01-10"), ("close",)
+    ]
+    graph.fail = False
+    run()
+    assert graph.calls[-2:] == [("clear", "2026-01-10"), ("close",)]

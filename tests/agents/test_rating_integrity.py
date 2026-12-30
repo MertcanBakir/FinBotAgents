@@ -78,6 +78,11 @@ def test_the_cli_says_when_a_run_produced_no_usable_rating(monkeypatch, tmp_path
 
     class _Graph:
         graph = propagator = None
+        _resuming = False
+        checkpoint_scope = cli_run.FinBotAgentsGraph.checkpoint_scope
+
+        def statistics_metadata(self):
+            return {}
 
         def create_run_state(self, *a, **k):
             return {"messages": []}

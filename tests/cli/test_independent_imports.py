@@ -9,6 +9,7 @@ import pytest
 from tests.support.paths import PROJECT_ROOT
 
 MODULES = [
+    'finbotagents.graph.runner', 'finbotagents.graph.state_log',
     'cli.main', 'cli.prompts', 'cli.model_selection', 'cli.provider_selection',
     'cli.validation', 'cli.display', 'cli.display_buffer', 'cli.styles',
     'cli.selection_helpers', 'cli.run_writer', 'cli.reports', 'finbotagents.memory.limits', 'finbotagents.returns',

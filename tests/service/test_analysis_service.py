@@ -489,3 +489,40 @@ def test_decision_contract_across_service_reports_and_memory(
     write_report_tree(state, "NVDA", tmp_path)
     assert f"- Rating: {expected}" in (tmp_path / "complete_report.md").read_text()
     assert f">{expected}</span>" in (tmp_path / "complete_report.html").read_text()
+
+
+@pytest.mark.parametrize("language,title", [("tr", "Risk değerlendirmesi"), ("en", "Risk assessment")])
+def test_v1_deprecated_risk_slot_preserves_wire_order(state, request_data, settings, language, title):
+    result = normalize(state, request_data | {"language": language}, settings)
+    assert [section.code for section in result.sections[7:10]] == [
+        "trade_plan", "risk", "final_assessment"
+    ]
+    assert result.sections[8].model_dump() == {
+        "code": "risk", "title": title, "content_markdown": None, "parts": {}
+    }
+    assert result.quality == "complete"
+
+
+@pytest.mark.parametrize("explicit", ["Hold", None])
+def test_research_plan_disagreement_requires_review_across_channels(
+    state, settings, request_data, explicit
+):
+    from finbotagents.agents.rating import run_rating
+    from finbotagents.default_config import DEFAULT_CONFIG
+    from finbotagents.memory.central import build_report
+    from tests.support.live_report import example
+
+    plan = example().research_plan.model_dump(mode="json")
+    state.update(
+        final_rating=explicit, analysis_horizon="medium_3m",
+        research_plan=plan | {"recommendation": "Sell"}, selected_analysts=["market"],
+    )
+    result = normalize(state, request_data, settings)
+    assert result.trade_action == "Buy"
+    assert "RATING_REQUIRES_REVIEW" in result.warning_codes
+    for source in (None, result):
+        report = build_report(
+            state, DEFAULT_CONFIG, uuid4(), datetime(2026, 10, 17, 16, tzinfo=UTC), result=source
+        )
+        assert report.research_rating == result.final_rating == run_rating(state) == "REVIEW"
+        assert report.status == "EXCLUDED"

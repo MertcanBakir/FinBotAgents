@@ -24,7 +24,8 @@ def test_reap_reports_expired_jobs(runtime_context, capsys):
     assert json.loads(capsys.readouterr().out) == {"expired_count": 2}
 
 
-def test_retired_evaluator_is_not_a_runtime_command():
+def test_retired_evaluator_is_rejected_before_loading_credentials(monkeypatch):
+    monkeypatch.setattr(runtime, "settings_from_env", lambda: pytest.fail("loaded credentials"))
     with pytest.raises(SystemExit) as exc:
         runtime.main(["evaluate"])
     assert exc.value.code == 2
