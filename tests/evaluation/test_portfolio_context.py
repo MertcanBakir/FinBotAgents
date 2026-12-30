@@ -166,7 +166,9 @@ def test_completed_run_clears_the_checkpoint_it_wrote(tmp_path, monkeypatch):
     cleared = []
     monkeypatch.setattr(tg, "clear_checkpoint", lambda d, t, dt, signature: cleared.append(signature))
 
-    graph._run_graph("AAPL", "2026-08-14", "stock", checkpoint_thread_id=None)
+    monkeypatch.setattr(graph, "begin_checkpoint", lambda *args: "thread")
+    graph._checkpointer_ctx = None
+    graph._run_graph("AAPL", "2026-08-14", "stock")
 
     assert cleared == [written]
 

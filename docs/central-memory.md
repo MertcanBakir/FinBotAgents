@@ -84,6 +84,7 @@ execution plan with a reference close can still have a scoreable thesis.
 Other records are `EXCLUDED` and retain statistics. Missing token usage is
 unknown. Reported totals can be lower bounds for interrupted or resumed runs.
 
+The backend has no local `evaluate` command. Do not schedule it.
 Eligible rows start as `PENDING`. The separate evaluation project owns the
 market calendar, due date and `next_evaluation_at` (initially null), claims,
 retries and scoring. Evaluate once after 21, 63 or 252 sessions for short,

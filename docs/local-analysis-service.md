@@ -66,9 +66,9 @@ Quality is `complete`, `partial` or `needs_review`.
 
 The ordered section codes are `executive_summary`, `technical`, `fundamentals`,
 `news`, `macro`, `bull`, `bear`, `trade_plan`, `risk`, `final_assessment`,
-`provenance` and `disclaimer`. Section content is nullable. The `risk` section
-is reserved and has no separate analyst content; the research manager weighs
-risk in the final assessment. The trade-plan parts can include the research
+`provenance` and `disclaimer`. Section content is nullable. The ninth slot, `risk`, is deprecated. Version 1 keeps it with null content
+and empty parts for older clients. Hide this slot and use `final_assessment`
+for the research manager’s discussion of risk. The trade-plan parts can include the research
 manager's plan. Provenance identifies configured sources and does not certify
 that their freshness was independently verified. Treat generated Markdown as
 untrusted input.

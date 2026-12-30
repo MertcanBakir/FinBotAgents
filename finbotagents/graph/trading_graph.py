@@ -1,8 +1,6 @@
-import hashlib
-import json
 import logging
 import os
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -24,9 +22,17 @@ from finbotagents.llm_clients import create_tier_client, tier_provider
 from finbotagents.market_clock import market_clock
 from finbotagents.reporting import default_report_path, write_report_tree
 
-from .checkpointer import checkpoint_step, clear_checkpoint, get_checkpointer, thread_id
-from .propagation import Propagator, stream_into
+from .checkpointer import (
+    clear_checkpoint,
+    get_checkpointer,
+    run_signature,
+    settings_digest as settings_digest,
+    thread_id,
+)
+from .propagation import Propagator
+from .runner import debug_printer, execute_analysis
 from .setup import GraphSetup
+from .state_log import write_state_log
 
 logger = logging.getLogger(__name__)
 
@@ -45,21 +51,10 @@ def _validate_trade_date(trade_date) -> str:
     return value
 
 
-# Config keys that do not change what a run writes: where it keeps its files,
-# whether it checkpoints, and how often it retries a provider.
-_NOT_IN_SIGNATURE = frozenset({
-    "results_dir", "data_cache_dir", "checkpoint_enabled", "llm_max_retries",
-})
-
-
-def settings_digest(config: dict) -> str:
-    """Identify result-affecting settings without persisting the settings themselves."""
-    settings = {k: v for k, v in config.items() if k not in _NOT_IN_SIGNATURE}
-    return hashlib.sha256(json.dumps(settings, sort_keys=True, default=str).encode()).hexdigest()
-
-
 class FinBotAgentsGraph:
     """Main class that orchestrates the trading agents framework."""
+
+    run_directory: Path | None = None
 
     def __init__(
         self,
@@ -138,30 +133,7 @@ class FinBotAgentsGraph:
         return InstrumentContext(build_instrument_context(ticker, asset_type, identity, trade_date), identity)
 
     def _run_signature(self, asset_type: str) -> str:
-        """Run inputs that must invalidate a checkpoint if changed.
-
-        Keyed into the checkpoint thread ID so a resume under a different analyst
-        selection, debate depth, or asset mode starts fresh instead of
-        silently continuing the previous graph (#1089). The rest of the config
-        counts too (provider, models, endpoint, language, vendors, limits): a
-        resume must not carry reports that other settings produced. Only where
-        the run keeps its files and how it retries are left out.
-        """
-        digest = settings_digest(self.config)[:12]
-        return "|".join([
-            "analysts=" + ",".join(self.selected_analysts),
-            f"debate={self.config['max_debate_rounds']}",
-            "risk_team=removed",
-            f"asset={asset_type}",
-            # The layout itself: a checkpoint saved when analysts ran one after
-            # another has pending nodes this graph no longer has, and one saved
-            # before the Central Memory step would resume without the lessons.
-            "analysts=parallel",
-            "news=prefetched",
-            "market_clock=v1",
-            "memory=central-v1",
-            f"settings={digest}",
-        ])
+        return run_signature(self.config, self.selected_analysts, asset_type)
 
     def propagate(self, company_name, trade_date, asset_type: str = "stock"):
         """Run the trading agents graph for a company on a specific date.
@@ -174,47 +146,30 @@ class FinBotAgentsGraph:
         successful node on a subsequent invocation with the same ticker+date.
 
         Returns ``(final_state, signal)`` where current ratings are Buy, Hold or Sell.
-        Guard
-        against unreadable decisions with ``is_review``.
+        Use ``is_review`` for an unreadable or conflicting decision.
         """
         with market_clock(asset_type):
             trade_date = _validate_trade_date(trade_date)
 
-            with run_config(self.config), \
-                    self.checkpoint_scope(company_name, trade_date, asset_type) as thread_id_value:
-                return self._run_graph(
-                    company_name, trade_date, asset_type=asset_type,
-                    checkpoint_thread_id=thread_id_value,
-                )
+            with run_config(self.config):
+                return self._run_graph(company_name, trade_date, asset_type)
 
     def begin_checkpoint(self, company_name, trade_date, asset_type: str = "stock") -> str | None:
-        """Recompile the graph with a per-ticker checkpointer and return the
-        ``thread_id`` to inject into the stream/invoke ``config`` (or ``None``
-        when checkpointing is disabled).
-
-        Pair every call with :meth:`end_checkpoint` in a ``finally``. Both
-        ``propagate`` (via :meth:`checkpoint_scope`) and the CLI stream path use
-        this so ``--checkpoint`` actually resumes (#1249); previously the setup
-        lived only inside ``propagate`` and the CLI streamed the checkpointer-less
-        graph, making the flag a no-op.
-        """
+        """Install a temporary graph only after all checkpoint setup succeeds."""
         self._resuming = False
         if not self.config.get("checkpoint_enabled"):
             return None
-        signature = self._run_signature(asset_type)
-        self._checkpointer_ctx = get_checkpointer(self.config["data_cache_dir"], company_name)
-        saver = self._checkpointer_ctx.__enter__()
-        self.graph = self.workflow.compile(checkpointer=saver)
-
-        step = checkpoint_step(
-            self.config["data_cache_dir"], company_name, str(trade_date), signature
-        )
-        self._resuming = step is not None
-        if step is not None:
-            logger.info("Resuming from step %d for %s on %s", step, company_name, trade_date)
-        else:
-            logger.info("Starting fresh for %s on %s", company_name, trade_date)
-        return thread_id(company_name, str(trade_date), signature)
+        tid = thread_id(company_name, str(trade_date), self._run_signature(asset_type))
+        with ExitStack() as stack:
+            saver = stack.enter_context(get_checkpointer(self.config["data_cache_dir"], company_name))
+            previous = saver.get_tuple({"configurable": {"thread_id": tid}})
+            compiled = self.workflow.compile(checkpointer=saver)
+            stack.callback(setattr, self, "graph", self.graph)
+            self._checkpointer_ctx = stack.pop_all()
+            self.graph = compiled
+            self._resuming = previous is not None
+        logger.info("%s %s on %s", "Resuming" if self._resuming else "Starting", company_name, trade_date)
+        return tid
 
     def checkpoint_input(self, init_state):
         """The value to stream/invoke: ``None`` to resume an existing checkpoint,
@@ -228,11 +183,10 @@ class FinBotAgentsGraph:
 
     def end_checkpoint(self):
         """Restore the plain uncheckpointed graph after a checkpointed run."""
-        if self._checkpointer_ctx is not None:
-            self._checkpointer_ctx.__exit__(None, None, None)
-            self._checkpointer_ctx = None
-            self.graph = self.workflow.compile()
+        stack, self._checkpointer_ctx = self._checkpointer_ctx, None
         self._resuming = False
+        if stack is not None:
+            stack.close()
 
     @contextmanager
     def checkpoint_scope(self, company_name, trade_date, asset_type: str = "stock"):
@@ -284,7 +238,11 @@ class FinBotAgentsGraph:
 
     def default_report_path(self, ticker) -> Path:
         """Where a run's reports go unless told otherwise: under results_dir, stamped now."""
-        return default_report_path(Path(self.config["results_dir"]), ticker, datetime.now())
+        path = default_report_path(Path(self.config["results_dir"]), ticker, datetime.now())
+        if self.run_directory is not None:
+            # Two CLI runs can finish in the same second.
+            return path.with_name(f"{path.name}_{self.run_directory.name}")
+        return path
 
     def create_run_state(self, company_name, trade_date, asset_type: str = "stock"):
         """Build a run's initial state; propagate() and the CLI both start here.
@@ -353,40 +311,12 @@ class FinBotAgentsGraph:
         if self.device_memory is not None and final_state.get("final_trade_decision"):
             self.device_memory.publish(final_state, self.config)
 
-    def _run_graph(self, company_name, trade_date, asset_type: str = "stock",
-                   checkpoint_thread_id: str | None = None):
-        """Execute the graph and write the resulting state to disk and optional central memory."""
-        init_agent_state = self.create_run_state(company_name, trade_date, asset_type)
-        self.agent_stats.reset()
-        args = self.propagator.get_graph_args(callbacks=[self.agent_stats])
-
-        # Inject the checkpoint thread_id (from checkpoint_scope) so the same
-        # ticker+date+graph-shape resumes; a different one starts fresh (#1089).
-        if checkpoint_thread_id is not None:
-            args.setdefault("config", {}).setdefault("configurable", {})["thread_id"] = checkpoint_thread_id
-
-        # None resumes an existing checkpoint; init_agent_state starts fresh (#1249).
-        graph_input = self.checkpoint_input(init_agent_state)
-        if self.debug:
-            # A state repeats the messages before it, so each prints once (#1027).
-            final_state, printed = {}, set()
-            for messages, _ in stream_into(self, graph_input, final_state, **args):
-                for msg in messages:
-                    key = getattr(msg, "id", None) or (type(msg).__name__, getattr(msg, "content", None))
-                    if key not in printed:
-                        printed.add(key)
-                        msg.pretty_print()
-        else:
-            final_state = self.graph.invoke(graph_input, **args)
-
-        final_state["agent_stats"] = self.agent_stats.snapshot()
-        final_state["statistics_metadata"] = self.statistics_metadata()
-        self.record_decision(company_name, trade_date, final_state)
-
-        # Clear checkpoint on successful completion to avoid stale state.
-        self.clear_checkpoint_on_success(company_name, trade_date, asset_type)
-
-        return final_state, run_rating(final_state)
+    def _run_graph(self, company_name, trade_date, asset_type="stock"):
+        state = execute_analysis(
+            self, company_name, trade_date, asset_type,
+            on_event=debug_printer() if self.debug else None,
+        )
+        return state, run_rating(state)
 
     def stream_run(self, graph_input, **args):
         """Stream a run as ``(messages, state)`` pairs.
@@ -424,52 +354,8 @@ class FinBotAgentsGraph:
             context.run(stream.close)
 
     def _log_state(self, trade_date, final_state):
-        """Write a run's final state to JSON under the run's own ticker."""
-        entry = {
-            "company_of_interest": final_state["company_of_interest"],
-            "trade_date": final_state["trade_date"],
-            "analysis_horizon": final_state["analysis_horizon"],
-            "market_report": final_state["market_report"],
-            "market_data_vendor": final_state.get("market_data_vendor"),
-            "market_data_adjustment": final_state.get("market_data_adjustment"),
-            "market_data_provenance": final_state.get("market_data_provenance"),
-            "macro_report": final_state["macro_report"],
-            "news_report": final_state["news_report"],
-            "fundamentals_report": final_state["fundamentals_report"],
-            "investment_debate_state": {
-                "rounds": final_state["investment_debate_state"].get("rounds", []),
-                "bull_update": final_state["investment_debate_state"].get("bull_update", ""),
-                "bear_update": final_state["investment_debate_state"].get("bear_update", ""),
-                "bull_initial": final_state["investment_debate_state"].get("bull_initial", ""),
-                "bear_initial": final_state["investment_debate_state"].get("bear_initial", ""),
-                "bull_response": final_state["investment_debate_state"].get("bull_response", ""),
-                "bear_response": final_state["investment_debate_state"].get("bear_response", ""),
-                "bull_history": final_state["investment_debate_state"]["bull_history"],
-                "bear_history": final_state["investment_debate_state"]["bear_history"],
-                "history": final_state["investment_debate_state"]["history"],
-                "current_response": final_state["investment_debate_state"][
-                    "current_response"
-                ],
-            },
-            "trader_proposal": final_state.get("trader_proposal"),
-            "trader_investment_plan": final_state["trader_investment_plan"],
-            "investment_plan": final_state["investment_plan"],
-            "final_trade_decision": final_state["final_trade_decision"],
-            "final_rating": run_rating(final_state),
-            "run_settings": self.run_settings(),
-            "agent_stats": final_state.get("agent_stats", []),
-        }
-
-        # A ticker that would escape the results directory is rejected.
-        safe_ticker = safe_ticker_component(final_state["company_of_interest"])
-        directory = Path(self.config["results_dir"]) / safe_ticker / "FinBotAgentsStrategy_logs"
-        directory.mkdir(parents=True, exist_ok=True)
-
-        horizon = parse_analysis_horizon(final_state["analysis_horizon"])
-        log_path = directory / f"full_states_log_{trade_date}_{horizon}.json"
-        with open(log_path, "w", encoding="utf-8") as f:
-            # Reports can be in any language and this file is read by a person.
-            json.dump(entry, f, indent=4, ensure_ascii=False)
-
-
-# Retain the original public name for callers using the upstream API.
+        directory = self.run_directory
+        if directory is None:
+            ticker = safe_ticker_component(final_state["company_of_interest"])
+            directory = Path(self.config["results_dir"]) / ticker / "FinBotAgentsStrategy_logs"
+        write_state_log(directory, trade_date, final_state, self.run_settings())

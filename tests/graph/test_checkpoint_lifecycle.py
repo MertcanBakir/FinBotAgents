@@ -168,3 +168,20 @@ def test_clearing_removes_the_database_sidecars(tmp_path):
 
     assert cleared == 1
     assert list(cp.iterdir()) == []
+
+
+def test_compile_failure_keeps_original_graph_and_allows_retry(tmp_path, monkeypatch):
+    graph = _bare_graph(tmp_path)
+    plain = graph.graph
+
+    def fail(**kwargs):
+        raise RuntimeError("compile failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(graph.workflow, "compile", fail)
+        with pytest.raises(RuntimeError, match="compile failed"), graph.checkpoint_scope("NVDA", "2026-01-10"):
+            pytest.fail("unexpected execution")
+    assert graph.graph is plain and graph._checkpointer_ctx is None
+    with graph.checkpoint_scope("NVDA", "2026-01-10") as thread:
+        assert thread and graph.graph is not plain
+    assert graph.graph is plain

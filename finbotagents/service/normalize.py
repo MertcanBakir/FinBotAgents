@@ -28,7 +28,6 @@ TITLES = {
         "Boğa görüşü",
         "Ayı görüşü",
         "İşlem planı",
-        "Risk değerlendirmesi",
         "Nihai değerlendirme",
         "Kullanılan veri ve modeller",
         "Yasal uyarı",
@@ -42,7 +41,6 @@ TITLES = {
         "Bull case",
         "Bear case",
         "Trade plan",
-        "Risk assessment",
         "Final assessment",
         "Data and models",
         "Disclaimer",
@@ -54,6 +52,17 @@ DISCLAIMER = {
     "en": "AI-generated research may contain errors or missing data. It is not personalized "
     "investment advice. Past outcomes do not guarantee future performance.",
 }
+
+
+def _v1_sections(values, language):
+    """Preserve the deprecated ninth slot only in the version-1 wire format."""
+    sections = []
+    for (code, text, parts), title in zip(values, TITLES[language], strict=True):
+        if code == "final_assessment":
+            legacy_title = "Risk değerlendirmesi" if language == "tr" else "Risk assessment"
+            sections.append(ReportSection(code="risk", title=legacy_title))
+        sections.append(ReportSection(code=code, title=title, content_markdown=text, parts=parts))
+    return tuple(sections)
 
 
 def _text(value) -> str | None:
@@ -142,15 +151,11 @@ def normalize_result(
             trade,
             {"research_manager": text} if (text := _text(state.get("investment_plan"))) else {},
         ),
-        ("risk", None, {}),
         ("final_assessment", redact_text(decision), {}),
         ("provenance", redact_text(provenance), {}),
         ("disclaimer", DISCLAIMER[request.language], {}),
     ]
-    sections = tuple(
-        ReportSection(code=code, title=title, content_markdown=text, parts=parts)
-        for (code, text, parts), title in zip(values, TITLES[request.language], strict=True)
-    )
+    sections = _v1_sections(values, request.language)
     requested = {
         "market": "technical",
         "fundamentals": "fundamentals",

@@ -6,6 +6,7 @@ Per-ticker SQLite databases so concurrent tickers don't contend.
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -97,3 +98,43 @@ def clear_checkpoint(data_dir: str | Path, ticker: str, date: str, signature: st
         pass
     finally:
         conn.close()
+
+
+# Config keys that do not change what a run writes: where it keeps its files,
+# whether it checkpoints, and how often it retries a provider.
+_NOT_IN_SIGNATURE = frozenset({
+    "results_dir", "data_cache_dir", "checkpoint_enabled", "llm_max_retries",
+})
+
+
+def settings_digest(config: dict) -> str:
+    """Identify result-affecting settings without persisting the settings themselves."""
+    settings = {k: v for k, v in config.items() if k not in _NOT_IN_SIGNATURE}
+    return hashlib.sha256(json.dumps(settings, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def run_signature(config, selected_analysts, asset_type: str) -> str:
+    """Run inputs that must invalidate a checkpoint if changed.
+
+    Keyed into the checkpoint thread ID so a resume under a different analyst
+    selection, debate depth, or asset mode starts fresh instead of
+    silently continuing the previous graph (#1089). The rest of the config
+    counts too (provider, models, endpoint, language, vendors, limits): a
+    resume must not carry reports that other settings produced. Only where
+    the run keeps its files and how it retries are left out.
+    """
+    digest = settings_digest(config)[:12]
+    return "|".join([
+        "analysts=" + ",".join(selected_analysts),
+        f"debate={config['max_debate_rounds']}",
+        "risk_team=removed",
+        f"asset={asset_type}",
+        # The layout itself: a checkpoint saved when analysts ran one after
+        # another has pending nodes this graph no longer has, and one saved
+        # before the Central Memory step would resume without the lessons.
+        "analysts=parallel",
+        "news=prefetched",
+        "market_clock=v1",
+        "memory=central-v1",
+        f"settings={digest}",
+    ])

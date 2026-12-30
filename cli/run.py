@@ -28,7 +28,7 @@ from finbotagents.default_config import DEFAULT_CONFIG, brand_env
 from finbotagents.graph.analyst_execution import (
     build_analyst_execution_plan,
 )
-from finbotagents.graph.propagation import stream_into
+from finbotagents.graph.runner import execute_analysis
 from finbotagents.graph.trading_graph import FinBotAgentsGraph
 
 
@@ -208,7 +208,9 @@ def _run_selected(selections, checkpoint, flags, started, requested):
 
     graph.device_memory = device
     directory = _run_directory(config, selections["ticker"], selections["analysis_date"])
-    message_buffer = MessageBuffer(writer=RunWriter(directory))
+    writer = RunWriter(directory)
+    graph.run_directory = writer.directory
+    message_buffer = MessageBuffer(writer=writer)
     message_buffer.init_for_analysis(selected_analyst_keys)
 
     # Track start time for elapsed display
@@ -246,14 +248,19 @@ def _run_selected(selections, checkpoint, flags, started, requested):
         spinner_text = f"Analyzing {selections['ticker']} on {selections['analysis_date']}..."
         refresh(spinner_text)
 
-        final_state = _stream_analysis(
-            graph,
-            selections,
-            trade_date,
-            stats_handler,
-            message_buffer,
-            analyst_wall_time_tracker,
-            refresh,
+        def on_event(messages, chunk):
+            _update_progress(message_buffer, messages, chunk, analyst_wall_time_tracker)
+            refresh()
+
+        final_state = execute_analysis(
+            graph, selections["ticker"], trade_date, selections["asset_type"],
+            request_date=selections["analysis_date"],
+            horizon=selections["analysis_horizon"],
+            callbacks=[stats_handler],
+            on_event=on_event,
+            on_checkpoint=lambda: _announce_checkpoint_state(
+                graph, message_buffer, selections["ticker"], selections["analysis_date"]
+            ),
         )
 
         for agent in message_buffer.agent_status:
@@ -294,52 +301,3 @@ def _run_selected(selections, checkpoint, flags, started, requested):
         show=flags.get("show"),
         html=flags.get("html"),
     )
-
-
-def _stream_analysis(
-    graph, selections, trade_date, stats_handler, message_buffer, tracker, refresh
-):
-    """Keep interrupted checkpoints and record each successful decision once."""
-    init_agent_state = graph.create_run_state(
-        selections["ticker"], trade_date, selections["asset_type"]
-    )
-    args = graph.propagator.get_graph_args(callbacks=[stats_handler])
-    # The public request date identifies the checkpoint even across market time zones.
-    final_state = {}
-    try:
-        checkpoint_tid = graph.begin_checkpoint(
-            selections["ticker"], selections["analysis_date"], selections["asset_type"]
-        )
-        if checkpoint_tid is not None:
-            args.setdefault("config", {}).setdefault("configurable", {})["thread_id"] = (
-                checkpoint_tid
-            )
-            _announce_checkpoint_state(
-                graph, message_buffer, selections["ticker"], selections["analysis_date"]
-            )
-
-        for messages, chunk in stream_into(
-            graph, graph.checkpoint_input(init_agent_state), final_state, **args
-        ):
-            _update_progress(message_buffer, messages, chunk, tracker)
-            refresh()
-
-        final_state["analysis_horizon"] = selections["analysis_horizon"]
-        final_state["agent_stats"] = graph.agent_stats.snapshot()
-        final_state["statistics_metadata"] = getattr(graph, "statistics_metadata", lambda: {})()
-
-        if graph.device_memory and getattr(graph, "_resuming", False):
-            final_state["statistics_metadata"]["resumed"] = True
-
-        # Clean run: log the decision, then drop this run's checkpoint so a
-        # later run starts fresh. A mid-stream failure skips both, keeping
-        # the checkpoint for resume.
-        graph.record_decision(selections["ticker"], trade_date, final_state)
-        final_state["analysis_date"] = str(selections["analysis_date"])
-        graph.clear_checkpoint_on_success(
-            selections["ticker"], selections["analysis_date"], selections["asset_type"]
-        )
-    finally:
-        # Always restore the plain uncheckpointed graph, even on failure.
-        graph.end_checkpoint()
-    return final_state

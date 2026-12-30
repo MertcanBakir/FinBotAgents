@@ -22,6 +22,14 @@ For analyst responsibilities see [analyst architecture](analyst-architecture.md)
 
 ## Analysis lifecycle
 
+The CLI, headless service and programmatic graph use `graph/runner.py` for
+checkpoint setup, execution, statistics, recording and cleanup. The request
+date identifies a CLI checkpoint while the market date scopes the evidence.
+The CLI stores the full state log in its private run directory alongside
+the working files. Default CLI exports append the run directory name to the
+timestamp so same-second exports stay separate. Programmatic runs retain
+their existing paths.
+
 The CLI constructs a `FinBotAgentsGraph` directly. Each invocation owns its
 `MessageBuffer` and a `RunWriter` for intermediate files. The writer filters
 tool arguments and redacts log text before writing. The terminal keeps the
