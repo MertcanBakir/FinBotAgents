@@ -25,9 +25,9 @@ def submit_context(pool, fn, *args, **kwargs):
 
 def fetch_evidence(tool, **args):
     try:
-        return tool.func(**args) or "No data returned."
+        return tool(**args) or "No data returned."
     except Exception as exc:
-        logger.warning("News Analyst could not fetch %s (%s)", tool.name, type(exc).__name__)
+        logger.warning("News Analyst could not fetch %s (%s)", getattr(tool, "__name__", type(tool).__name__), type(exc).__name__)
         reason = ('provider_not_configured' if isinstance(exc, VendorNotConfiguredError)
                   else 'provider_unavailable' if isinstance(exc, VendorUnavailableError)
                   else 'provider_error')

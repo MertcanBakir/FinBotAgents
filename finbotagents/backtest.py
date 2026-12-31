@@ -96,6 +96,12 @@ def _check_run(directory, config, asset_type, analysts, *, resume):
     # Storage locations and retry limits do not affect backtest scores.
     ignored = {"results_dir", "data_cache_dir", "llm_max_retries"}
     settings = {k: v for k, v in config.items() if k not in ignored}
+    # Keep existing run.json digests resumable after retiring unused router defaults.
+    if "data_vendors" in settings:
+        settings["data_vendors"] = {
+            "core_stock_apis": "yfinance", "technical_indicators": "yfinance",
+            **settings["data_vendors"],
+        }
     encoded = json.dumps(settings, sort_keys=True, default=str).encode()
     expected = {
         "asset_type": asset_type,

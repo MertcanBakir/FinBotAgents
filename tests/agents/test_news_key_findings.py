@@ -157,13 +157,11 @@ def test_alpha_news_filters_future_undated_and_later_revisions(monkeypatch):
 
 
 def test_missing_api_key_error_is_preserved_without_secret_text():
-    from types import SimpleNamespace
-
     from finbotagents.agents.analyst_support.collection import fetch_evidence
     from finbotagents.dataflows.errors import VendorNotConfiguredError
     def missing(**kwargs):
         raise VendorNotConfiguredError('secret')
-    result = fetch_evidence(SimpleNamespace(func=missing, name='news'))
+    result = fetch_evidence(missing)
     assert result.reason == 'provider_not_configured'
     assert 'secret' not in result
 

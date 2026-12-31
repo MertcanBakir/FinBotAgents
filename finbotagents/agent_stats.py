@@ -233,6 +233,17 @@ class AgentStatsHandler(BaseCallbackHandler):
                 self._runs[owner]["fundamentals_performance"] = performance
                 self._runs[owner]["errors"] = max(self._runs[owner]["errors"], performance.get("source_errors", 0))
 
+    def get_stats(self):
+        """Read live totals under the same lock as the final report."""
+        with self._lock:
+            rows = self._runs.values()
+            return {
+                "llm_calls": sum(row["llm_calls"] for row in rows),
+                "tool_calls": sum(sum(row["tools"].values()) for row in rows),
+                "tokens_in": sum(row["tokens_in"] for row in rows),
+                "tokens_out": sum(row["tokens_out"] for row in rows),
+            }
+
     def snapshot(self):
         with self._lock:
             grouped = {}

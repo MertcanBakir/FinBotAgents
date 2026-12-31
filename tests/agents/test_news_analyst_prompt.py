@@ -13,7 +13,7 @@ def test_news_collects_social_for_thirty_days_and_calls_model_once(monkeypatch):
     monkeypatch.setattr(news_findings, 'is_historical', lambda day: False)
     calls = []
     monkeypatch.setattr(news_analyst, 'fetch_evidence', lambda tool, **kw:
-                        calls.append((tool.name, kw)) or 'evidence')
+                        calls.append((tool.__name__, kw)) or 'evidence')
     for name in ('fetch_stocktwits_messages',):
         monkeypatch.setattr(news_analyst, name, lambda *a, _name=name, **kw:
                             calls.append((_name, kw)) or '<source unavailable>')
@@ -47,7 +47,7 @@ def test_macro_collects_six_series_and_global_news_once(monkeypatch):
     monkeypatch.setattr(macro_findings, '_fetch', lambda name, day, days:
                         calls.append(('get_macro_indicators', {})) or {'reason': 'no_observations'})
     monkeypatch.setattr(macro_findings, 'fetch_evidence', lambda tool, **kw:
-                        calls.append((tool.name, kw)) or 'macro evidence')
+                        calls.append((tool.__name__, kw)) or 'macro evidence')
     llm = MagicMock()
     llm.invoke.return_value = AIMessage(content='Macro report')
     result = macro_analyst.create_macro_analyst(llm)({

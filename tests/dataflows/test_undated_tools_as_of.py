@@ -36,14 +36,11 @@ def test_yfinance_insider_without_a_date_is_unfiltered():
 
 
 @pytest.mark.unit
-def test_insider_trade_date_is_injected_not_model_visible():
-    tool = tools.get_insider_transactions
-    assert "trade_date" in tool.func.__code__.co_varnames
-    props = tool.tool_call_schema.model_json_schema()["properties"]
-    assert "trade_date" not in props and "curr_date" not in props
+def test_insider_trade_date_passes_to_vendor():
+    with mock.patch.object(tools, "route_to_vendor") as route:
+        tools.get_insider_transactions("NVDA", "2026-01-02")
+        route.assert_called_once_with("get_insider_transactions", "NVDA", "2026-01-02")
 
-
-# --- the instrument's identity -------------------------------------------------
 
 @pytest.mark.unit
 def test_a_historical_run_gets_the_current_name_only_as_an_identifier(monkeypatch):
@@ -70,19 +67,6 @@ def test_a_current_run_is_not_cluttered_with_a_vintage_note(monkeypatch):
                                      trade_date=get_current_date())
     assert "Example Corp" in today
     assert "current name" not in today
-
-
-@pytest.mark.unit
-def test_an_indicator_that_could_not_be_read_is_not_shown_as_a_blank_value():
-    """The per-day fallback returned an empty string for a failed read, so the
-    table rendered a row per day with nothing after the colon: an analyst reads
-    that as "no value on that day" rather than "could not be obtained"."""
-    from finbotagents.dataflows.errors import VendorError
-
-    with mock.patch.object(yahoo_market, "get_stock_stats",
-                           side_effect=RuntimeError("cache parse failed")), \
-            pytest.raises(VendorError):
-        yahoo_market.get_stockstats_indicator("AAPL", "rsi", "2026-05-08")
 
 
 @pytest.mark.unit
@@ -172,22 +156,22 @@ def test_the_price_path_also_tells_an_outage_from_an_unknown_symbol(monkeypatch)
 
     from finbotagents.dataflows.errors import NoMarketDataError, VendorUnavailableError
     from finbotagents.dataflows.vendors.yahoo import common
+    from finbotagents.dataflows.vendors.yahoo.ohlcv import load_ohlcv
 
     monkeypatch.setattr(yahoo_market.yf, "Ticker", lambda s: mock.Mock(history=lambda **k: pd.DataFrame()))
 
     monkeypatch.setattr(common, "vendor_reachable", lambda url: False)
     with pytest.raises(VendorUnavailableError, match="unreachable"):
-        yahoo_market.get_YFin_data_online("AAPL", "2026-09-01", "2026-09-10")
+        load_ohlcv("AAPL", "2026-09-10", history_rows=5)
 
     monkeypatch.setattr(common, "vendor_reachable", lambda url: True)
     with pytest.raises(NoMarketDataError):
-        yahoo_market.get_YFin_data_online("AAPL", "2026-09-01", "2026-09-10")
+        load_ohlcv("AAPL", "2026-09-10", history_rows=5)
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("func, args", [
     pytest.param(f, a, id=f.__name__) for f, a in (
-        (yahoo_market.get_YFin_data_online, ("AAPL", "2025-06-02", "2025-06-06")),
         (yahoo_fundamentals.get_balance_sheet, ("AAPL", "quarterly", "2025-06-06")),
         (yahoo_fundamentals.get_cashflow, ("AAPL", "quarterly", "2025-06-06")),
         (yahoo_fundamentals.get_income_statement, ("AAPL", "quarterly", "2025-06-06")),

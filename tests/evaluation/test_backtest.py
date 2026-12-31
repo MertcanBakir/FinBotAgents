@@ -450,3 +450,16 @@ def test_nonfinite_returns_remain_pending(tmp_path, monkeypatch):
     )
     result = run_backtest(["NVDA"], ["2026-01-05"], _config(tmp_path))
     assert result.settlement_failures and summarize(result).pending == 1
+
+
+@pytest.mark.unit
+def test_resume_after_retiring_unused_market_vendor_defaults(tmp_path):
+    from finbotagents.backtest import _check_run
+
+    config = {"analysis_horizon": "medium_3m", "data_vendors": {"news_data": "yfinance"}}
+    old = config | {"data_vendors": config["data_vendors"] | {
+        "core_stock_apis": "yfinance", "technical_indicators": "yfinance",
+    }}
+    _check_run(tmp_path, old, "stock", ["market"], resume=False)
+    _check_run(tmp_path, config, "stock", ["market"], resume=True)
+    assert config["data_vendors"] == {"news_data": "yfinance"}

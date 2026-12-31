@@ -32,17 +32,9 @@ def _is_us_listing(profile):
     return profile.get("market") == "us_market" or profile.get("exchange") in _US_EXCHANGES
 
 
-def compare_pe_benchmarks(fundamentals, benchmarks):
-    """Use the report's Yahoo trailing P/E as the numerator for both comparisons."""
-    label = "PE Ratio (TTM): "
-    current = None
-    if isinstance(fundamentals, str):
-        for line in fundamentals.splitlines():
-            if line.startswith(label):
-                with suppress(ValueError):
-                    current = _positive(float(line[len(label):]))
-                break
-
+def compare_pe_benchmarks(trailing_pe, benchmarks):
+    """Use the captured profile value, independent of report presentation."""
+    current = _positive(trailing_pe)
     result = dict(benchmarks)
     for section, reference, difference in (
         ("industry", "median_trailing_pe", "company_vs_peer_median_pct"),

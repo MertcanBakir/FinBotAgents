@@ -30,7 +30,7 @@ def evidence_statuses(state, selected):
     }
 
 
-def _summary(decision):
+def _legacy_summary(decision):
     match = re.search(
         r"(?ims)^\s*\*\*(?:Decisive Evidence|Executive Summary)\*\*\s*:[ \t]*(.*?)"
         r"(?=^\s*\*\*[^\n]+\*\*\s*:|\Z)",
@@ -56,7 +56,16 @@ def assess_report(state, selected):
     if action is None:
         warnings.append("TRADE_ACTION_UNPARSEABLE")
 
-    summary = _summary(state.get("final_trade_decision") or "")
+    research_plan = state.get("research_plan")
+    if research_plan is None:
+        summary = _legacy_summary(state.get("final_trade_decision") or "")
+    else:
+        evidence = (
+            research_plan.get("decisive_evidence")
+            if isinstance(research_plan, dict)
+            else getattr(research_plan, "decisive_evidence", None)
+        )
+        summary = evidence.strip() if isinstance(evidence, str) else None
     debate = state.get("investment_debate_state") or {}
     required = {
         "executive_summary": summary,

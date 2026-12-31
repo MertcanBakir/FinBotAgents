@@ -43,7 +43,7 @@ def test_fmp_uses_own_profile_and_exact_snapshot(monkeypatch, tmp_path):
         get_info=lambda: pytest.fail("Yahoo peer fallback was called"),
     ))
     with run_config({"data_cache_dir": str(tmp_path)}):
-        report = get_valuation_benchmarks.func("NVDA", trade_date=DAY)
+        report = get_valuation_benchmarks("NVDA", trade_date=DAY)
     assert report["industry"]["aggregate_pe"] == 24
     assert calls == [
         ("profile", {"symbol": "NVDA"}),
@@ -83,8 +83,8 @@ def test_yahoo_fallback_keeps_peer_and_company_history_separate(monkeypatch, tmp
         top_companies=pd.DataFrame(index=["NVDA", "A", "B", "B", "C", "D", "E"]),
     ))
     with run_config({"data_cache_dir": str(tmp_path)}):
-        result = get_valuation_benchmarks.func("NVDA", trade_date=DAY)
-        past = get_valuation_benchmarks.func("NVDA", trade_date="2026-11-12")
+        result = get_valuation_benchmarks("NVDA", trade_date=DAY)
+        past = get_valuation_benchmarks("NVDA", trade_date="2026-11-12")
     assert result["industry"]["peers"] == ["A", "B"]
     assert result["industry"]["median_trailing_pe"] == 24
     assert "company_trailing_pe" not in result["industry"]

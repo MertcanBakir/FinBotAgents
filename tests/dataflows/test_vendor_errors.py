@@ -42,7 +42,7 @@ class HierarchyTests(unittest.TestCase):
 
 @pytest.mark.unit
 class RouterHandlesBaseTypesTests(unittest.TestCase):
-    @run_config({"data_vendors": {"core_stock_apis": "alpha_vantage,yfinance"}})
+    @run_config({"data_vendors": {"news_data": "alpha_vantage,yfinance"}})
     def test_rate_limit_subclass_caught_by_base(self):
         # A vendor-named rate-limit error skips to the next vendor in the chain.
 
@@ -51,13 +51,13 @@ class RouterHandlesBaseTypesTests(unittest.TestCase):
 
         with mock.patch.dict(
             router.VENDOR_METHODS,
-            {"get_stock_data": {"alpha_vantage": _throttled, "yfinance": lambda *a, **k: "YF"}},
+            {"get_news": {"alpha_vantage": _throttled, "yfinance": lambda *a, **k: "YF"}},
             clear=False,
         ):
-            out = router.route_to_vendor("get_stock_data", "AAPL", "2026-01-01", "2026-01-10")
+            out = router.route_to_vendor("get_news", "AAPL", "2026-01-01", "2026-01-10")
         self.assertEqual(out, "YF")
 
-    @run_config({"data_vendors": {"core_stock_apis": "alpha_vantage,yfinance"}})
+    @run_config({"data_vendors": {"news_data": "alpha_vantage,yfinance"}})
     def test_not_configured_falls_through_to_next_vendor(self):
 
         def _unconfigured(*a, **k):
@@ -65,13 +65,13 @@ class RouterHandlesBaseTypesTests(unittest.TestCase):
 
         with mock.patch.dict(
             router.VENDOR_METHODS,
-            {"get_stock_data": {"alpha_vantage": _unconfigured, "yfinance": lambda *a, **k: "YF"}},
+            {"get_news": {"alpha_vantage": _unconfigured, "yfinance": lambda *a, **k: "YF"}},
             clear=False,
         ):
-            out = router.route_to_vendor("get_stock_data", "AAPL", "2026-01-01", "2026-01-10")
+            out = router.route_to_vendor("get_news", "AAPL", "2026-01-01", "2026-01-10")
         self.assertEqual(out, "YF")
 
-    @run_config({"data_vendors": {"core_stock_apis": "alpha_vantage"}})
+    @run_config({"data_vendors": {"news_data": "alpha_vantage"}})
     def test_sole_unconfigured_vendor_surfaces_the_error(self):
         # With no fallback, the not-configured condition must surface (not vanish).
 
@@ -80,10 +80,10 @@ class RouterHandlesBaseTypesTests(unittest.TestCase):
 
         with mock.patch.dict(
             router.VENDOR_METHODS,
-            {"get_stock_data": {"alpha_vantage": _unconfigured}},
+            {"get_news": {"alpha_vantage": _unconfigured}},
             clear=False,
         ), self.assertRaises(AlphaVantageNotConfiguredError):
-            router.route_to_vendor("get_stock_data", "AAPL", "2026-01-01", "2026-01-10")
+            router.route_to_vendor("get_news", "AAPL", "2026-01-01", "2026-01-10")
 
     def test_an_unavailable_vendor_keeps_absence_from_being_claimed(self):
         # The throttled vendor's coverage was never learned, so "no usable data
@@ -101,10 +101,10 @@ class RouterHandlesBaseTypesTests(unittest.TestCase):
                       {"yfinance": not_covered, "alpha_vantage": throttled},
                       {"alpha_vantage": timed_out, "yfinance": not_covered}):
             with (
-                run_config({"data_vendors": {"core_stock_apis": ",".join(chain)}}),
-                mock.patch.dict(router.VENDOR_METHODS, {"get_stock_data": chain}),
+                run_config({"data_vendors": {"news_data": ",".join(chain)}}),
+                mock.patch.dict(router.VENDOR_METHODS, {"get_news": chain}),
             ):
-                out = router.route_to_vendor("get_stock_data", "AAPL", "2026-01-01", "2026-01-10")
+                out = router.route_to_vendor("get_news", "AAPL", "2026-01-01", "2026-01-10")
             self.assertTrue(out.startswith("DATA_UNAVAILABLE"), out)
 
 

@@ -11,14 +11,14 @@ from finbotagents.dataflows.config import get_config, run_config
 @pytest.mark.unit
 def test_config_reads_and_overrides_do_not_share_nested_values():
     defaults = get_config()
-    override = {"data_vendors": {"core_stock_apis": "alpha_vantage"}}
+    override = {"data_vendors": {"news_data": "alpha_vantage"}}
     with run_config(override):
         override["data_vendors"].clear()
         current = get_config()
-        assert current["data_vendors"]["core_stock_apis"] == "alpha_vantage"
-        assert current["data_vendors"]["news_data"] == defaults["data_vendors"]["news_data"]
+        assert current["data_vendors"]["news_data"] == "alpha_vantage"
+        assert current["data_vendors"]["fundamental_data"] == defaults["data_vendors"]["fundamental_data"]
         current["data_vendors"].clear()
-        assert get_config()["data_vendors"]["core_stock_apis"] == "alpha_vantage"
+        assert get_config()["data_vendors"]["news_data"] == "alpha_vantage"
     assert get_config() == defaults
     defaults["data_vendors"].clear()
     assert get_config()["data_vendors"]

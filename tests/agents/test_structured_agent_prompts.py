@@ -34,6 +34,8 @@ def test_fundamentals_prefetches_all_sources_once_and_writes_one_report(monkeypa
         if method == "get_balance_sheet":
             raise RuntimeError("vendor failed")
         if method == "get_fundamentals":
+            from finbotagents.dataflows.vendors.yahoo.fundamentals import profile_capture
+            profile_capture.get()["fields"] = {"trailingPE": 21.01}
             return "PE Ratio (TTM): 21.01\nForward PE: 10.49"
         if method == "get_industry_pe":
             return {"median_trailing_pe": 46.53, "company_trailing_pe": 21.01,

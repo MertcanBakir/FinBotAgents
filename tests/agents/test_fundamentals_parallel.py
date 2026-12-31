@@ -1,7 +1,6 @@
 import contextlib
 from contextvars import ContextVar
 from threading import Barrier
-from types import SimpleNamespace
 
 from finbotagents.agents.analyst_support.fundamentals import evidence
 from finbotagents.dataflows.vendors import sec_edgar
@@ -21,7 +20,7 @@ def install_tools(monkeypatch, fetch):
     from functools import partial
 
     for name in TOOLS:
-        tool = SimpleNamespace(name=name, func=partial(fetch, name))
+        tool = partial(fetch, name)
         monkeypatch.setattr(evidence.tools, name, tool)
 
 
@@ -39,7 +38,7 @@ def test_parallel_groups_preserve_context_and_isolate_errors(monkeypatch):
                 raise RuntimeError("failure")
             return {} if name == "get_valuation_benchmarks" else name
 
-        return SimpleNamespace(name=name, func=fetch)
+        return fetch
 
     for name in TOOLS:
         monkeypatch.setattr(evidence.tools, name, make_tool(name))
@@ -138,7 +137,7 @@ def test_router_sentinel_counts_as_failure(monkeypatch):
         monkeypatch.setattr(
             evidence.tools,
             name,
-            SimpleNamespace(name=name, func=lambda **kwargs: "DATA_UNAVAILABLE: timeout"),
+            lambda **kwargs: "DATA_UNAVAILABLE: timeout",
         )
     monkeypatch.setattr(evidence.tools, "route_to_vendor", lambda *args: {"value": 1})
     monkeypatch.setattr(evidence, "compare_pe_benchmarks", lambda *args: {})
