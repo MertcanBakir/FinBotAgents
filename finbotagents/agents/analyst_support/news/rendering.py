@@ -2,7 +2,6 @@
 
 import html
 import json
-import re
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -76,21 +75,19 @@ def insider_table(evidence, trade_date, tr=False):
 
 
 def social_sample_line(evidence, tr=False):
-    counts = re.search(r'Bullish: (\d+) .*?Bearish: (\d+)', evidence)
-    total = re.search(r'Total: (\d+)', evidence)
-    span = re.search(r'Sample timestamps: (\S+) to (\S+); span: ([\d.]+) seconds', evidence)
-    if not (counts and total and span):
+    sample = getattr(evidence, "sample", None)
+    if not sample:
         return ('Örneklem: Kullanılabilir etiketli sosyal veri yok.' if tr
                 else 'Sample: No usable labeled social data.')
-    up, down, n = int(counts[1]), int(counts[2]), int(total[1])
+    up, down, n = sample["bullish"], sample["bearish"], sample["total"]
     upper = 100 * up / n if n else 0
     lower = 100 * down / n if n else 0
     if tr:
         return (f'Örneklem: {n} etiketli mesaj; {up} yükseliş (%{upper:.1f}), '
-                f'{down} düşüş (%{lower:.1f}); {span[1]}–{span[2]} '
-                f'({_number(span[3], tr)} saniye) — yalnızca etiketli örneklemdir, aylık eğilim değildir.')
+                f'{down} düşüş (%{lower:.1f}); {sample["first"]}–{sample["last"]} '
+                f'({_number(sample["seconds"], tr)} saniye) — yalnızca etiketli örneklemdir, aylık eğilim değildir.')
     return (f'Sample: {n} labeled posts; {up} bullish ({upper:.1f}%), {down} bearish ({lower:.1f}%); '
-            f'{span[1]}–{span[2]} ({span[3]} seconds) — labeled sample only, not a monthly trend.')
+            f'{sample["first"]}–{sample["last"]} ({sample["seconds"]} seconds) — labeled sample only, not a monthly trend.')
 
 
 def compose_news_report(text, table, sample, tr=False):

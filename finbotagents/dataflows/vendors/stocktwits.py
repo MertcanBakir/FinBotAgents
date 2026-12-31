@@ -37,9 +37,10 @@ _UA = "finbotagents/0.2 (+https://github.com/TauricResearch/TradingAgents)"
 
 
 class SocialEvidence(str):
-    def __new__(cls, text, statistics):
+    def __new__(cls, text, statistics, sample=None):
         result = super().__new__(cls, text)
         result.statistics = statistics
+        result.sample = sample
         return result
 
 
@@ -235,7 +236,12 @@ def fetch_stocktwits_messages(
         "Label-only, time-balanced sample: ratios do not represent all users or the full feed. "
         f"Recent feed, not guaranteed monthly coverage. {fetch_note}"
     )
-    return SocialEvidence(summary + "\n\n" + "\n".join(lines), statistics)
+    sample = {
+        "bullish": bullish, "bearish": bearish, "total": total,
+        "first": min(dates).isoformat(), "last": max(dates).isoformat(),
+        "seconds": f"{(max(dates)-min(dates)).total_seconds():g}",
+    }
+    return SocialEvidence(summary + "\n\n" + "\n".join(lines), statistics, sample)
 
 
 def _label(message):

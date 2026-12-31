@@ -20,6 +20,12 @@ Dataflow routing selects configured providers and applies the existing fallback 
 
 For analyst responsibilities see [analyst architecture](analyst-architecture.md); for service contracts see [local analysis service](local-analysis-service.md).
 
+## Evidence and reporting
+
+Collectors call Python functions directly. Fundamentals schedules independent source groups under one deadline. Statements share a per-group SEC cache. Only completed results and eligible cached profiles enter the report. Valuation comparisons read the captured trailing P/E, and social sample counts are kept separate from full-pool statistics.
+
+The CLI reads live totals from the graph's agent statistics handler. Report quality uses the research plan's decisive evidence for the executive summary. Older runs without a structured plan can still supply a summary through the formatted decision. Debate history parsing is limited to incomplete structured debates.
+
 ## Analysis lifecycle
 
 The CLI, headless service and programmatic graph use `graph/runner.py` for

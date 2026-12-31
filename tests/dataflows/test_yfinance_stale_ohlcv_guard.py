@@ -57,7 +57,8 @@ class StaleGuardUnitTests(unittest.TestCase):
 
 @pytest.mark.unit
 class StaleGuardPropagationTests(unittest.TestCase):
-    def test_get_yfin_data_online_raises_on_stale_frame(self):
+    def test_load_ohlcv_raises_on_stale_frame(self):
+        from finbotagents.dataflows.vendors.yahoo.ohlcv import load_ohlcv
         stale = pd.DataFrame(
             {
                 "Open": [280.0], "High": [286.0], "Low": [278.0],
@@ -70,17 +71,17 @@ class StaleGuardPropagationTests(unittest.TestCase):
             def __init__(self, symbol):
                 pass
 
-            def history(self, start, end):
+            def history(self, start, end, **kwargs):
                 return stale
 
         with mock.patch.object(yahoo_market.yf, "Ticker", DummyTicker), \
                 self.assertRaises(NoMarketDataError):
-            yahoo_market.get_YFin_data_online("CB", "2026-06-01", "2026-06-11")
+            load_ohlcv("CB", "2026-06-11", history_rows=10)
 
 
 @pytest.mark.unit
 class StaleGuardRoutingTests(unittest.TestCase):
-    @run_config({"data_vendors": {"core_stock_apis": "yfinance"}})
+    @run_config({"data_vendors": {"news_data": "yfinance"}})
     def test_router_sentinel_surfaces_stale_reason(self):
 
         def _stale(symbol, *a, **k):
@@ -90,11 +91,11 @@ class StaleGuardRoutingTests(unittest.TestCase):
 
         with mock.patch.dict(
             router.VENDOR_METHODS,
-            {"get_stock_data": {"yfinance": _stale}},
+            {"get_news": {"yfinance": _stale}},
             clear=False,
         ):
             out = router.route_to_vendor(
-                "get_stock_data", "CB", "2026-06-01", "2026-06-11"
+                "get_news", "CB", "2026-06-01", "2026-06-11"
             )
         self.assertIn("NO_DATA_AVAILABLE", out)
         self.assertIn("stale", out)  # the typed detail is surfaced to the agent

@@ -33,4 +33,6 @@ The CLI and service apply their own selections and request validation. See [loca
 | Persistence | `FINBOTAGENTS_RESULTS_DIR`, `FINBOTAGENTS_CACHE_DIR`. |
 | Data routing | `data_vendors` sets category chains and `tool_vendors` overrides individual tools in the graph configuration. |
 
+Market analysis loads Yahoo prices and can use Tiingo for unavailable or short histories. Indicators are calculated locally. The retired `core_stock_apis` and `technical_indicators` routing keys can be removed from custom configurations. Backtest resume checks preserve the previous default values when computing the settings digest.
+
 The default configuration also includes news limits, recursion limit, holding period and benchmark mapping. Consult `build_default_config()` for their current values and `_ENV_OVERRIDES` for the exact environment-to-key mapping; not every dictionary setting has an environment override. Environment values are coerced against the type of the default and invalid values raise an error. Provider API keys and hosted backend settings have separate configuration paths, documented in `.env.example` and the deployment guides.

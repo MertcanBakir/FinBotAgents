@@ -30,7 +30,7 @@ def create_fundamentals_analyst(llm):
         findings = build_fundamentals_findings(state, collected)
         data_by_source = dict(collected["sources"])
         for tool in (get_income_statement, get_balance_sheet, get_cashflow):
-            data_by_source[tool.name] = limit_statement_history(data_by_source[tool.name], months)
+            data_by_source[tool.__name__] = limit_statement_history(data_by_source[tool.__name__], months)
         evidence = [
             f"### {name}\n{data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)}"
             for name, data in data_by_source.items()

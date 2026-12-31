@@ -60,9 +60,11 @@ def test_missing_currency_renders_usd_with_a_brief_default_note():
 
 
 def test_social_counts_are_composed_once_in_the_correct_section():
-    evidence = ('Bullish: 17 (57%) · Bearish: 13 (43%) · Total: 30\n'
-                'Sample timestamps: 2026-01-15T10:00:00+00:00 to '
-                '2026-01-15T11:00:00+00:00; span: 3600 seconds')
+    from finbotagents.dataflows.vendors.stocktwits import SocialEvidence
+    evidence = SocialEvidence("unrelated text", {"eligible_message_count": 90},
+                              {"bullish":17, "bearish":13,"total":30,
+                               "first":"2026-01-15T10:00:00+00:00",
+                               "last":"2026-01-15T11:00:00+00:00", "seconds":"3600"})
     sample = social_sample_line(evidence, tr=True)
     assert '%56.7' in sample and '3.600 saniye' in sample
     report = compose_news_report('### NEWS\nEvents\n### REACTION\nThemes\n### CATALYSTS\nNext',
@@ -75,7 +77,7 @@ def test_social_counts_are_composed_once_in_the_correct_section():
 
 def test_news_model_does_not_receive_or_reproduce_the_sales_table(monkeypatch):
     def fetch(tool, **kwargs):
-        if tool.name == 'get_insider_transactions':
+        if tool.__name__ == 'get_insider_transactions':
             return {'data': [{'transaction_date': '2026-01-14', 'transaction_type': 'Sale',
                              'executive': 'Secret executive', 'shares': '10',
                              'transaction_value': '100', 'currency': 'USD'}]}

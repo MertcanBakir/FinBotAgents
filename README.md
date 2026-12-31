@@ -1,4 +1,4 @@
-# FinBotAgents — v1.4.0
+# FinBotAgents — v1.4.1
 
 ![FinBotAgents](assets/finbotagents.png)
 
@@ -184,7 +184,7 @@ See the [documentation index](docs/README.md) for guides and operational referen
 | `finbotagents/memory/` | Live report contracts, central context limits and CLI outbox |
 | `finbotagents/service/` | Headless engine, contracts and hosted backend |
 | `finbotagents/service/backend/repositories/` | Provider, catalog and decision-memory persistence |
-| `finbotagents/backtest.py`, `finbotagents/portfolio.py` | Backtesting and portfolio context |
+| `finbotagents/backtest.py` | Backtest scoring |
 | `tests/`, `tests/support/` | Offline tests and shared fixtures |
 | `examples/`, `docs/` | Examples and reference guides |
 | `deploy/` | Database migrations and deployment tooling |

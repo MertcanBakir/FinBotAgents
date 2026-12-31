@@ -22,7 +22,6 @@ from cli.display_buffer import MessageBuffer
 from cli.reports import offer_reports
 from cli.run_writer import RunWriter
 from cli.selections import get_user_selections, unattended_gaps
-from cli.stats_handler import StatsCallbackHandler
 from finbotagents.agents.rating import is_review, run_rating
 from finbotagents.dataflows.symbols import safe_ticker_component
 from finbotagents.default_config import DEFAULT_CONFIG, brand_env
@@ -162,14 +161,9 @@ def _run_selected(selections, flags, started, requested):
 
     config = _build_run_config(selections)
     trade_date = analysis_market_day(requested, started, selections["asset_type"]).isoformat()
-    config["market_date"] = trade_date
     device = None
-    config["cli_memory_scope"] = "isolated"
     if not flags.get("no_memory") and requested == application_day(started):
         device = DeviceMemory(started=started)
-        config["cli_memory_scope"] = device.scope
-
-    stats_handler = StatsCallbackHandler()
 
     # Normalize analyst selection to predefined order (selection is a 'set', order is fixed)
     selected_set = {analyst.value for analyst in selections["analysts"]}
@@ -181,7 +175,6 @@ def _run_selected(selections, flags, started, requested):
         selected_analyst_keys,
         config=config,
         debug=True,
-        callbacks=[stats_handler],
     )
 
     graph.device_memory = device
@@ -197,7 +190,7 @@ def _run_selected(selections, flags, started, requested):
 
     def refresh():
         update_display(
-            layout, message_buffer, stats_handler=stats_handler, start_time=start_time
+            layout, message_buffer, stats_handler=graph.agent_stats, start_time=start_time
         )
 
     # The alternate screen keeps a layout taller than the window from redrawing
@@ -227,7 +220,6 @@ def _run_selected(selections, flags, started, requested):
             graph, selections["ticker"], trade_date, selections["asset_type"],
             request_date=selections["analysis_date"],
             horizon=selections["analysis_horizon"],
-            callbacks=[stats_handler],
             on_event=on_event,
         )
 

@@ -1,19 +1,9 @@
-"""Dated tools take the analysis date from graph state, not from the model.
-
-Every point-in-time guard behind a tool trusts the date it is given. A model that
-omits the date, or passes today's instead of the analysis date, would otherwise
-walk past them. The run's trade_date is injected from state and hidden from the
-model-visible schema.
-"""
-
+"""Collector data functions enforce the analysis cutoff."""
 from __future__ import annotations
 
 from unittest import mock
 
 import pytest
-from langchain_core.messages import AIMessage
-from langgraph.graph import END, START, MessagesState, StateGraph
-from langgraph.prebuilt import ToolNode
 
 from finbotagents.agents import tools
 from finbotagents.dataflows.date_window import as_of, as_of_window
@@ -51,61 +41,9 @@ def test_as_of_window(start, end, expected):
     assert as_of_window(start, end, TRADE_DATE) == expected
 
 
-DATED_TOOLS = [
-    tools.get_fundamentals,
-    tools.get_balance_sheet,
-    tools.get_cashflow,
-    tools.get_income_statement,
-    tools.get_news,
-    tools.get_global_news,
-    tools.get_macro_indicators,
-]
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("tool", DATED_TOOLS, ids=lambda t: t.name)
-def test_trade_date_is_hidden_from_the_model(tool):
-    assert "trade_date" not in tool.tool_call_schema.model_json_schema()["properties"]
-
-
-INSTRUMENT_TOOLS = [
-    tools.get_fundamentals, tools.get_balance_sheet, tools.get_cashflow,
-    tools.get_income_statement, tools.get_news, tools.get_insider_transactions,
-]
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("tool", INSTRUMENT_TOOLS, ids=lambda t: t.name)
-def test_the_instrument_is_hidden_from_the_model(tool):
-    """The model once passed an indicator name as the symbol ("rsi", "atr" are
-    real tickers), and another company's data reached the report."""
-    properties = tool.tool_call_schema.model_json_schema()["properties"]
-    assert "symbol" not in properties and "ticker" not in properties
-
-
-@pytest.mark.unit
-def test_a_tool_serves_the_run_instrument_whatever_the_model_passes():
-    args = _run(tools.get_fundamentals, {"ticker": "RSI", "curr_date": TRADE_DATE}, tools)
-    assert args[1] == "NVDA"
-
-
-class _State(MessagesState):
-    trade_date: str
-    company_of_interest: str
-
-
 def _run(tool, args, module):
-    """Call the tool through a ToolNode in a graph carrying the run's trade_date."""
-    graph = StateGraph(_State)
-    graph.add_node("tools", ToolNode([tool]))
-    graph.add_edge(START, "tools")
-    graph.add_edge("tools", END)
     with mock.patch.object(module, "route_to_vendor", return_value="ok") as routed:
-        graph.compile().invoke({
-            "messages": [AIMessage("", tool_calls=[{"name": tool.name, "args": args, "id": "1"}])],
-            "trade_date": TRADE_DATE,
-            "company_of_interest": "NVDA",
-        })
+        tool(ticker="NVDA", trade_date=TRADE_DATE, **args)
     return routed.call_args.args
 
 
@@ -116,13 +54,13 @@ def test_statement_tool_with_omitted_date_uses_the_run_date():
 
 
 @pytest.mark.unit
-def test_future_curr_date_from_the_model_is_clamped():
+def test_future_curr_date_is_clamped():
     args = _run(tools.get_fundamentals, {"curr_date": "2026-09-14"}, tools)
     assert args == ("get_fundamentals", "NVDA", TRADE_DATE)
 
 
 @pytest.mark.unit
-def test_future_window_from_the_model_is_clamped():
+def test_future_window_is_clamped():
     args = _run(tools.get_news, {"start_date": "2026-08-01", "end_date": "2026-09-14"}, tools)
     assert args == ("get_news", "NVDA", "2026-08-01", TRADE_DATE)
 
@@ -141,14 +79,14 @@ def test_an_unpadded_date_reaches_the_vendor_in_canonical_form():
 @pytest.mark.parametrize("tool", [tools.get_balance_sheet, tools.get_cashflow, tools.get_income_statement])
 def test_a_statement_frequency_is_one_the_vendors_serve(tool):
     # Any other word was served annual figures under the word asked for.
-    schema = tool.tool_call_schema.model_json_schema()["properties"]["freq"]
-    assert schema["enum"] == ["annual", "quarterly"]
+    with pytest.raises(ValueError):
+        tool("NVDA", freq="other", trade_date=TRADE_DATE)
 
 
 @pytest.mark.unit
 def test_direct_call_without_state_is_unchanged():
     with mock.patch.object(tools, "route_to_vendor", return_value="ok") as routed:
-        tools.get_news.func("AAPL", "2026-09-01", "2026-09-08")
+        tools.get_news("AAPL", "2026-09-01", "2026-09-08")
     assert routed.call_args.args == ("get_news", "AAPL", "2026-09-01", "2026-09-08")
 
 
@@ -158,7 +96,7 @@ def test_a_start_date_that_is_not_a_date_is_sent_back_to_the_model(tool):
     # A model can append a stray character to a date (#1476). No window can be
     # guessed from it, so the vendor is not called and the model is told the form.
     with mock.patch.object(tools, "route_to_vendor", return_value="ok") as routed:
-        out = getattr(tools, tool).func("NVDA", "2026-09-26\u0629", "2026-10-03", trade_date="2026-10-03")
+        out = getattr(tools, tool)("NVDA", "2026-09-26\u0629", "2026-10-03", trade_date="2026-10-03")
     assert not routed.called
     assert "YYYY-MM-DD" in out and "start_date" in out
 
@@ -167,7 +105,7 @@ def test_a_start_date_that_is_not_a_date_is_sent_back_to_the_model(tool):
 def test_a_window_that_ends_before_it_starts_is_sent_back_to_the_model():
     # A reversed window reached the vendor, which then reported no data for it.
     with mock.patch.object(tools, "route_to_vendor", return_value="ok") as routed:
-        out = tools.get_news.func("NVDA", "2026-08-12", "2026-08-01", trade_date=TRADE_DATE)
+        out = tools.get_news("NVDA", "2026-08-12", "2026-08-01", trade_date=TRADE_DATE)
     assert not routed.called
     assert "start_date" in out and "end_date" in out
 
@@ -198,3 +136,12 @@ def test_propagate_rejects_a_future_date(monkeypatch):
     monkeypatch.setattr(tg, "get_current_date", lambda: "2026-09-10")
     with pytest.raises(ValueError, match="future"):
         object.__new__(tg.FinBotAgentsGraph).propagate("AAPL", "2026-09-11")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("statement", [tools.get_balance_sheet, tools.get_income_statement, tools.get_cashflow])
+def test_invalid_frequency_is_rejected_before_vendor_call(statement):
+    with mock.patch.object(tools, "route_to_vendor") as routed:
+        with pytest.raises(ValueError, match="frequency"):
+            statement("NVDA", freq="monthly", trade_date=TRADE_DATE)
+        routed.assert_not_called()

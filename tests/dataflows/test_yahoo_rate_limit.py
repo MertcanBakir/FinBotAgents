@@ -51,7 +51,7 @@ def test_a_rate_limit_that_outlasts_the_retries_is_reported_as_one(yahoo, tool, 
     yahoo.setattr(yf, "Search", _rate_limited)
 
     # Dated today: a past run is not served insider trades at all.
-    out = tool.func(*args, trade_date=get_current_date())
+    out = tool(*args, trade_date=get_current_date())
 
     assert out.startswith("DATA_UNAVAILABLE"), out
     assert "delisted" not in out
@@ -158,7 +158,7 @@ def _yahoo_calls():
         pytest.param(lambda: fundamentals.get_company_profile("AAPL"), id="profile"),
         pytest.param(lambda: news.get_news_yfinance("AAPL", "2026-09-10", DAY), id="news"),
         pytest.param(lambda: news.get_global_news_yfinance(DAY, 7, 5), id="global_news"),
-        pytest.param(lambda: market.get_YFin_data_online("AAPL", "2026-09-10", DAY), id="stock_data"),
+        pytest.param(lambda: ohlcv.load_ohlcv("AAPL", DAY, history_rows=10), id="stock_data"),
         pytest.param(lambda: market.get_closes("AAPL", "2026-09-10", DAY), id="closes"),
     ]
 
@@ -252,7 +252,6 @@ def test_only_yahoo_saying_a_window_has_no_prices_is_no_data(yahoo, debug, reaso
     from yfinance.exceptions import YFPricesMissingError
 
     from finbotagents.dataflows.errors import NoMarketDataError
-    from finbotagents.dataflows.vendors.yahoo import market
 
     def no_prices(self, **kwargs):
         raise YFPricesMissingError("AAPL", debug, yahoo_reason=reason)
@@ -260,7 +259,7 @@ def test_only_yahoo_saying_a_window_has_no_prices_is_no_data(yahoo, debug, reaso
     yahoo.setattr(yf.Ticker, "history", no_prices)
 
     with pytest.raises(NoMarketDataError if absent else VendorUnavailableError):
-        market.get_YFin_data_online("AAPL", "2026-09-21", "2026-09-25")
+        ohlcv.load_ohlcv("AAPL", "2026-09-25", history_rows=10)
 
 
 @pytest.mark.unit
@@ -268,7 +267,6 @@ def test_a_missing_time_zone_is_not_taken_for_an_answer(yahoo):
     """yfinance reports a failed time-zone lookup the same way as a symbol without one."""
     from yfinance.exceptions import YFTzMissingError
 
-    from finbotagents.dataflows.vendors.yahoo import market
 
     def no_tz(self, **kwargs):
         raise YFTzMissingError("AAPL")
@@ -276,4 +274,4 @@ def test_a_missing_time_zone_is_not_taken_for_an_answer(yahoo):
     yahoo.setattr(yf.Ticker, "history", no_tz)
 
     with pytest.raises(VendorUnavailableError):
-        market.get_YFin_data_online("AAPL", "2026-09-21", "2026-09-25")
+        ohlcv.load_ohlcv("AAPL", "2026-09-25", history_rows=10)

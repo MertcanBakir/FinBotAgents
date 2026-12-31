@@ -65,19 +65,11 @@ class TestPricesKeepTheirDigits:
         assert price_text(value) == text
 
     def test_the_price_table_shows_a_sub_cent_close(self, monkeypatch):
-        from finbotagents.dataflows.vendors.yahoo import market
+        from finbotagents.technical_analysis.reporting import price_context
 
         days = pd.bdate_range("2026-05-11", "2026-05-15")
         frame = pd.DataFrame({"Open": 0.00000501, "High": 0.00000512, "Low": 0.00000499,
                               "Close": 0.00000503, "Volume": 10**9}, index=days)
 
-        class _Ticker:
-            def __init__(self, symbol):
-                pass
-
-            def history(self, **kwargs):
-                return frame
-
-        monkeypatch.setattr(market.yf, "Ticker", _Ticker)
-        text = market.get_YFin_data_online("SHIB-USD", "2026-05-11", "2026-05-15")
-        assert "0.00000503" in text and ",0.0," not in text
+        text = price_context(frame.rename_axis("Date").reset_index(), 5)
+        assert "0.00000503" in text

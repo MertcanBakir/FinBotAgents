@@ -60,10 +60,10 @@ class TestRouteToVendorSentinel(unittest.TestCase):
 
         patched = {"yfinance": raises_no_data, "alpha_vantage": raises_no_data}
         with mock.patch.dict(
-            router.VENDOR_METHODS, {"get_stock_data": patched}, clear=False
+            router.VENDOR_METHODS, {"get_news": patched}, clear=False
         ):
             result = router.route_to_vendor(
-                "get_stock_data", "XAUUSD+", "2026-01-01", "2026-01-10"
+                "get_news", "XAUUSD+", "2026-01-01", "2026-01-10"
             )
         self.assertIn("NO_DATA_AVAILABLE", result)
         self.assertIn("XAUUSD+", result)
@@ -82,10 +82,10 @@ class TestRouteToVendorSentinel(unittest.TestCase):
 
         patched = {"yfinance": raises_no_data, "alpha_vantage": raises_unavailable}
         with mock.patch.dict(
-            router.VENDOR_METHODS, {"get_stock_data": patched}, clear=False
+            router.VENDOR_METHODS, {"get_news": patched}, clear=False
         ):
             result = router.route_to_vendor(
-                "get_stock_data", "FAKE", "2026-01-01", "2026-01-10"
+                "get_news", "FAKE", "2026-01-01", "2026-01-10"
             )
         self.assertIn("NO_DATA_AVAILABLE", result)
 

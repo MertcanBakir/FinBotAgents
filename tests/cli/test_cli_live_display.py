@@ -4,7 +4,7 @@ import pytest
 from rich.console import Console
 
 from cli import display
-from cli.stats_handler import StatsCallbackHandler
+from finbotagents.agent_stats import AgentStatsHandler
 
 
 @pytest.fixture
@@ -43,7 +43,7 @@ def test_live_display_renders_agent_states(buffer, status):
     buffer.update_agent_status("Market Analyst", status)
     buffer.update_agent_status("News Analyst", status)
     layout = display.create_layout()
-    display.update_display(layout, buffer, stats_handler=StatsCallbackHandler(), start_time=1)
+    display.update_display(layout, buffer, stats_handler=AgentStatsHandler(), start_time=1)
     text = render(layout)
     assert "Market Analyst" in text and "News Analyst" in text
     assert "Reports: 0/" in text and "Tokens: --" in text
@@ -55,8 +55,13 @@ def test_live_display_shows_report_messages_tools_and_tokens(buffer):
     buffer.update_agent_status("Market Analyst", "completed")
     buffer.add_message("Info", "message")
     buffer.add_tool_call("lookup", {"ticker": "ABC"})
-    stats = StatsCallbackHandler()
-    stats.tokens_in, stats.tokens_out = 1200, 20
+    stats = AgentStatsHandler()
+    stats.on_chain_start({}, {}, run_id="a", metadata={"langgraph_node": "Trader"})
+    stats.on_llm_start({}, [], run_id="b", parent_run_id="a")
+    from langchain_core.outputs import LLMResult
+    stats.on_llm_end(LLMResult(generations=[], llm_output={"usage": {
+        "prompt_tokens": 1200, "completion_tokens": 20,
+    }}), run_id="b")
     layout = display.create_layout()
     display.update_display(layout, buffer, stats_handler=stats)
     text = render(layout)

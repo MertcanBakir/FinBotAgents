@@ -37,6 +37,9 @@ def test_random_sampling_uses_filtered_pool_and_removes_usernames():
     assert len(selected) == 30
     assert any(int(line.split('message-')[1].split()[0]) >= 30 for line in selected)
     bullish = sum(' · Bullish]' in line for line in selected)
+    assert result.sample["bullish"] == bullish
+    assert result.sample["bearish"] == 30 - bullish
+    assert result.sample["total"] == 30
     assert f'Bullish: {bullish} ' in result
     assert f'bullish {100 * bullish / 30:.1f}%' in result
     assert 'span:' in result

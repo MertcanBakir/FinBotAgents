@@ -13,7 +13,6 @@ import pytest
 import finbotagents.dataflows.net as net
 import finbotagents.dataflows.vendors.alpha_vantage.common as av
 import finbotagents.dataflows.vendors.alpha_vantage.fundamentals as avf
-import finbotagents.dataflows.vendors.alpha_vantage.stock as avs
 
 
 class _FakeResponse:
@@ -81,8 +80,8 @@ def test_a_rejected_request_is_unavailable_not_data(monkeypatch):
         av._make_api_request("TIME_SERIES_DAILY", {"symbol": "ZZZZ"})
     assert "k-secret" not in str(raised.value)
 
-    with run_config({"data_vendors": {"core_stock_apis": "alpha_vantage"}}):
-        out = router.route_to_vendor("get_stock_data", "ZZZZ", "2026-01-02", "2026-01-09")
+    with run_config({"data_vendors": {"news_data": "alpha_vantage"}}):
+        out = router.route_to_vendor("get_news", "ZZZZ", "2026-01-02", "2026-01-09")
         assert out.startswith("DATA_UNAVAILABLE"), out
 
 
@@ -123,42 +122,8 @@ def test_fundamentals_no_curr_date_passes_through(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Date trim (see the rationale on the unguarded trim in alpha_vantage.common)
-# ---------------------------------------------------------------------------
-
-_DAILY_CSV = (
-    "timestamp,open,high,low,close,volume\n"
-    "2024-05-13,1,1,1,1,10\n"   # after end_date -> must never be served
-    "2024-05-10,1,1,1,1,10\n"
-    "2024-05-09,1,1,1,1,10\n"
-)
-
 
 @pytest.mark.unit
-def test_stock_data_is_trimmed_to_the_requested_window(monkeypatch):
-    monkeypatch.setattr(avs, "_make_api_request", lambda *a, **k: _DAILY_CSV)
-    out = avs.get_stock("IBM", "2024-05-09", "2024-05-10")
-    assert "2024-05-10" in out and "2024-05-09" in out
-    assert "2024-05-13" not in out, "bar after end_date leaked into the window"
-
-
-@pytest.mark.unit
-def test_unparseable_body_is_never_served_untrimmed(monkeypatch):
-    """The trim used to swallow the failure and return the whole body, putting
-    bars after end_date into a backtest. It must raise instead."""
-    monkeypatch.setattr(avs, "_make_api_request",
-                        lambda *a, **k: "timestamp,close\nnot-a-date,1\n")
-
-    with pytest.raises(ValueError):
-        avs.get_stock("IBM", "2024-05-09", "2024-05-10")
-
-
-@pytest.mark.unit
-def test_empty_body_still_passes_through(monkeypatch):
-    monkeypatch.setattr(avs, "_make_api_request", lambda *a, **k: "")
-    assert avs.get_stock("IBM", "2024-05-09", "2024-05-10") == ""
-
-
 def test_request_error_message_carries_no_key(monkeypatch):
     # Alpha Vantage also sends its key in the URL (#1324).
     import requests
@@ -214,19 +179,7 @@ def test_the_news_window_includes_the_analysis_day(monkeypatch):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("indicator", ["vwma", "mfi"])
-def test_an_indicator_this_vendor_lacks_lets_the_next_one_serve_it(indicator):
-    """Returning prose counts as success to the router, so the chain stops at a
-    vendor that cannot compute the indicator while the next one can."""
-    from finbotagents.dataflows.errors import VendorError
-    from finbotagents.dataflows.vendors.alpha_vantage import indicator as alpha_vantage_indicator
-
-    with pytest.raises(VendorError):
-        alpha_vantage_indicator.get_indicator("AAPL", indicator, "2026-05-08", 30)
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("use_defaults", [True, False], ids=["configured-default", "custom"])
+@pytest.mark.parametrize("use_defaults", [True, False])
 def test_ticker_news_asks_for_only_as_many_articles_as_configured(monkeypatch, use_defaults):
     """The endpoint returns 50 articles with per-article sentiment arrays by
     default, and the whole payload went into the prompt."""

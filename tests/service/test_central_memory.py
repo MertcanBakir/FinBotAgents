@@ -122,7 +122,7 @@ def test_real_graph_queue_and_replay(tmp_path, monkeypatch, offline):
     monkeypatch.setenv("FINBOTAGENTS_MEMORY_API_KEY", key)
     client = DeviceMemory(tmp_path / "queue")
     client.started = datetime.fromisoformat(TRADE_DATE + "T16:00:00+00:00")
-    graph = _graph(tmp_path, monkeypatch, ScriptedModel(), cli_memory_scope=client.scope)
+    graph = _graph(tmp_path, monkeypatch, ScriptedModel())
     graph.device_memory = client
     owner = str(uuid4())
     request = MagicMock(
@@ -185,7 +185,7 @@ def test_hosted_graph_uses_only_live_reports(monkeypatch, offline, live):
 
 
 def test_isolated_cli_does_not_request_context(tmp_path, monkeypatch, offline):
-    graph = _graph(tmp_path, monkeypatch, ScriptedModel(), cli_memory_scope="isolated")
+    graph = _graph(tmp_path, monkeypatch, ScriptedModel())
     graph.device_memory = None
     state, _ = graph.propagate("NVDA", TRADE_DATE)
     assert state["past_context"] == ""
@@ -229,7 +229,7 @@ def test_unverified_outbox_cannot_move_between_credentials(tmp_path, monkeypatch
     monkeypatch.setenv("FINBOTAGENTS_MEMORY_API_KEY", generate_key())
     device = DeviceMemory(tmp_path / "queue")
     device.started = datetime.fromisoformat(TRADE_DATE + "T16:00:00+00:00")
-    graph = _graph(tmp_path, monkeypatch, ScriptedModel(), cli_memory_scope=device.scope)
+    graph = _graph(tmp_path, monkeypatch, ScriptedModel())
     graph.device_memory = device
     monkeypatch.setattr(device, "_request", MagicMock(side_effect=TimeoutError()))
     graph.propagate("NVDA", TRADE_DATE)

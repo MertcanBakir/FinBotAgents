@@ -539,9 +539,11 @@ def test_research_plan_disagreement_requires_review_across_channels(
         ),
         ({"investment_plan": "  "}, "partial", "MISSING_RESEARCH_PLAN"),
         ({"trader_investment_plan": ""}, "partial", "MISSING_SECTION_TRADE_PLAN"),
-        ({"final_trade_decision": "Rating: Hold"}, "partial", "MISSING_SECTION_EXECUTIVE_SUMMARY"),
+        ({"final_trade_decision": "Rating: Hold"}, "complete", None),
+        ({"research_plan": None, "final_trade_decision": "Rating: Hold"}, "partial", "MISSING_SECTION_EXECUTIVE_SUMMARY"),
         (
             {
+                "research_plan": None,
                 "final_trade_decision": "**Rating**: Hold\n**Decisive Evidence**:\n**Risk**: Volatility"
             },
             "partial",
